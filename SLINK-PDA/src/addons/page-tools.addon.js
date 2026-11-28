@@ -9,6 +9,11 @@
   const controller=global.SLINK_QOL_UI.create({
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
     save:value=>{const task=queue.then(async()=>{const old={...settings()};Object.assign(settings(),value);try{await api.save();}catch(error){Object.assign(settings(),old);throw error;}});queue=task.catch(()=>{});return task;},
+    bindMuggingScoreSwitch(input,onError){
+      if(!api.hasScope('slink.mugging'))return false;
+      api.bindMuggingScoreSwitch(input,onError);
+      return true;
+    },
     profile,cached:async()=>cache(),
     info:async force=>{if(!api.hasScope('slink.adhd.alerts'))throw Error('Your Efficiency permission is required.');const c=cache();if(!force&&c.catalog&&c.perks&&Date.now()-c.catalogAt<86400000&&Date.now()-c.perksAt<15*60000)return c;if(infoTask)return infoTask;
       infoTask=(async()=>{const catalog=!force&&c.catalog&&Date.now()-c.catalogAt<86400000?c.catalog:{items:Q.catalog(await api.tornJson('/v2/torn/items?cat=All&sort=ASC','SLINK page tools')).map(x=>({...x,effect:/medical|alcohol|candy|drug|energy|booster|supply/i.test(x.type)?x.effect:''}))};const perks=await api.tornJson('/v2/user/perks','SLINK page tools');const context=await profile(false);Object.assign(cache(),{catalog,perks,context,catalogAt:catalog===c.catalog?c.catalogAt:Date.now(),perksAt:Date.now(),profileAt:Date.now()});await api.save();return cache();})().finally(()=>infoTask=null);return infoTask;},

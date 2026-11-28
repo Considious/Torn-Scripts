@@ -232,8 +232,9 @@
             route = global.location.href;
             root = main;
             mini = overlay;
-            const page = global.location.pathname;
-            const sid = new URL(route).searchParams.get('sid')?.toLowerCase();
+            const {pathname:page, hash, searchParams} = new URL(route);
+            if (page === '/factions.php' && /^#\/war\/rank(?:[/?]|$)/i.test(hash)) return;
+            const sid = searchParams.get('sid')?.toLowerCase();
             const supported = page === '/profiles.php' || page === '/travelagency.php' || page === '/people.php' ||
                 (page === '/page.php' ? listPages.has(sid) : Object.hasOwn(hosts, page) && page !== '/messages.php');
             selector = [common, hosts[page], page === '/profiles.php' && 'h1'].filter(Boolean).join(',');
@@ -359,5 +360,47 @@
         };
     }
 
-    global.SLINK_MUGGING_SCORES = Object.freeze({create, fromUrl, watchPayouts});
+    function createPreference(save, enabled = null) {
+        const controls = new Set();
+        let pending = false, revision = 0;
+        function update(input) {
+            input.checked = enabled === true;
+            input.disabled = enabled === null || pending;
+        }
+        function refresh() {
+            for (const input of controls) {
+                if (input.isConnected) update(input);
+                else controls.delete(input);
+            }
+        }
+        function sync(value) {
+            if (enabled === value) return;
+            revision++;
+            enabled = value;
+            refresh();
+        }
+        function bind(input, onError) {
+            refresh();
+            controls.add(input);
+            update(input);
+            input.addEventListener('change', async () => {
+                if (pending || enabled === null) { update(input); return; }
+                const next = input.checked, startedAt = revision;
+                pending = true;
+                refresh();
+                try {
+                    const saved = await save(next);
+                    if (revision === startedAt) sync(saved);
+                } catch (error) {
+                    onError(error);
+                } finally {
+                    pending = false;
+                    refresh();
+                }
+            });
+        }
+        return Object.freeze({bind, sync});
+    }
+
+    global.SLINK_MUGGING_SCORES = Object.freeze({create, fromUrl, watchPayouts, createPreference});
 })(globalThis);

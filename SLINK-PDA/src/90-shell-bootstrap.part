@@ -1929,6 +1929,13 @@ global.clearInterval(targetPollingTimer);global.clearInterval(targetStakeoutTime
 global.clearTimeout(targetPollingKickoff);global.clearTimeout(targetStakeoutKickoff);
 targetPollingTimer=null;targetStakeoutTimer=null;targetPollingKickoff=null;targetStakeoutKickoff=null;
 }
+const pdaMuggingScorePreference = global.SLINK_MUGGING_SCORES.createPreference(async enabled => {
+    if (!hasScope('slink.mugging')) throw Error('Mugging permission is required.');
+    dataState.settings.mugging.scoresEnabled = enabled;
+    syncPdaMuggingScores();
+    await savePdaChanges();
+    return dataState.settings.mugging.scoresEnabled !== false;
+}, dataState.settings.mugging.scoresEnabled !== false);
 const pdaMuggingScores = global.SLINK_MUGGING_SCORES.create((ids, signal) => muggingRequest('/api/targets/scores', {
     method:'POST', body:JSON.stringify({player_ids:ids}), headers:{'Content-Type':'application/json'}, signal
 }));
@@ -1939,8 +1946,11 @@ const syncPdaPayoutCapture = global.SLINK_MUGGING_SCORES.watchPayouts(payout => 
     void syncMuggingContributorReports(false);
 });
 function syncPdaMuggingScores(active = pdaDomActive()) {
-    syncPdaPayoutCapture(active && dataState.settings.mugging.enabled === true && hasScope('slink.mugging'));
-    pdaMuggingScores.sync(dataState.settings.mugging.enabled === true && hasScope('slink.mugging'), active);
+    const muggingEnabled = dataState.settings.mugging.enabled === true && hasScope('slink.mugging');
+    const scoresEnabled = dataState.settings.mugging.scoresEnabled !== false;
+    pdaMuggingScorePreference.sync(scoresEnabled);
+    syncPdaPayoutCapture(active && muggingEnabled);
+    pdaMuggingScores.sync(muggingEnabled && scoresEnabled, active);
 }
 function syncPdaForeground(active=pdaDomActive()) {
 syncPdaMuggingScores(active);
@@ -2074,6 +2084,7 @@ const result=await access().central(path,force);if(path==='token')endpoint=globa
 return Object.freeze({central,view:Object.freeze({async get(){return state.factionNodeView||{};},async save(record){if(record.visible===false&&Object.keys(record).length===1){state.factionNodeView={...state.factionNodeView,visible:false};await writeState();return state.factionNodeView;}state.factionNodeView={visible:record.visible===true,view:['home','chat','admin'].includes(record.view)?record.view:'home',userId:Number(record.userId)||0,factionId:Number(record.factionId)||0,roomId:typeof record.roomId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(record.roomId)?record.roomId:null,windows:(Array.isArray(record.windows)?record.windows:[]).filter(item=>item&&typeof item.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(item.id)).slice(0,12).map(item=>({id:item.id,minimized:item.minimized===true}))};await writeState();return state.factionNodeView;}}),request(url,options){const parsed=new URL(url);if(!endpoint||parsed.origin!==endpoint||!parsed.pathname.startsWith('/api/'))throw new Error('Faction chat request does not match the verified node.');return requestJson(url,options);},theme(){const style=global.getComputedStyle(host),out={};for(let i=0;i<style.length;i++){const key=style[i];if(key.startsWith('--slink-'))out[key]=style.getPropertyValue(key).trim();}out['--slink-panel']=out['--slink-panel-bg']||out['--slink-bg']||style.getPropertyValue('--s-panel').trim();return out;}});
 })();
 global.SLINK_PDA_PLUGIN_API = Object.freeze({
+bindMuggingScoreSwitch(input, onError) { pdaMuggingScorePreference.bind(input, onError); },
 kal:Object.freeze({
  enabled:()=>moduleMonitoringEnabled('kal'),
  async monitor(enabled){const old=dataState.settings.monitoring.kal;dataState.settings.monitoring.kal=enabled===true;try{await savePdaChanges();}catch(error){dataState.settings.monitoring.kal=old;throw error;}},

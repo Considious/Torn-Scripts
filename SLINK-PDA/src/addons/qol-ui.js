@@ -44,6 +44,12 @@
       for(const [key,label]of [['enabled','Enable page tools'],['quickItems','Quick-use favorites'],['customLinks','Custom links'],['effects','Item effects'],['values','Item values'],['hideBazaarDescription','Hide Bazaar description'],['timers','Enable SLINK timers']]){
         const l=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});input.checked=config[key];input.addEventListener('change',()=>void mutate(s=>({...s,[key]:input.checked})).catch(e=>notice(e.message)));l.append(input,doc.createTextNode(label));manager.append(l);
       }
+      if(host.bindMuggingScoreSwitch && allowed){
+        const label=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});
+        label.append(input,doc.createTextNode('Show Mugging Score'));
+        manager.append(label);
+        if(!host.bindMuggingScoreSwitch(input,error=>notice(error.message)))label.remove();
+      }
       const row=node('div',undefined,{class:'slink-qol-row'}),blood=node('select',undefined,{'aria-label':'Your Torn blood type'});blood.append(node('option','Choose Torn blood type',{value:''}));for(const type of Q.BLOOD)blood.append(node('option',type,{value:type}));blood.value=config.bloodType||'';
       blood.addEventListener('change',()=>void mutate(s=>({...s,bloodType:blood.value})).catch(e=>notice(e.message)));row.append(node('span','Your Torn blood type'),blood);manager.append(row,node('small','Blood shortcuts are disabled until your Torn blood type is known. No action is used to discover it.'));
       manager.append(button('Refresh item information',()=>refreshInfo(true)),node('small',' Item data and perk bonuses load automatically on Items and Armory; use Refresh to retry.'),node('h3','Quick-use favorites'));
