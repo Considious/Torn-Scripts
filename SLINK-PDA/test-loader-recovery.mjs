@@ -37,7 +37,7 @@ async function run({cache=null,checked=null,hint='',refuse=false,denyAll=false,n
  const context={console:{error(){},warn(){},debug(){}},Date,Promise,URL,TextEncoder,setTimeout,clearTimeout,
   localStorage:store(local),sessionStorage:store(session),location:{reload(){reloads++;}},
   document:{getElementById:id=>id==='slink-pda-dashboard-host'?host:banner,addEventListener(){},
-   createElement:()=>({style:{},addEventListener(){},remove(){banner=null;}}),body:{appendChild:node=>{banner=node;}}},
+   createElement:()=>({style:{},addEventListener(type,callback){if(type==='click')this.retry=callback;},remove(){banner=null;}}),body:{appendChild:node=>{banner=node;}}},
   GM_getValue:async(key,fallback)=>saved.has(key)?saved.get(key):fallback,GM_setValue:async(key,value)=>saved.set(key,value),
    PDA_evaluateJavascript:async code=>{executions++;events.push('execute');executedRevisions.push(code.match(/"sourceRevision":"([^"]+)"/)?.[1]);if(failExecution)throw Error('Bad fixture release');host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}};
  if(stageStore)Object.assign(context,{crypto:webcrypto,Response,caches:{open:async()=>({put:async(url,r)=>{await beforeCachePut?.();stageStore.set(url,await r.text());},match:async url=>stageStore.has(url)?new Response(stageStore.get(url)):null,delete:async url=>stageStore.delete(url)})}});
@@ -223,4 +223,17 @@ assert.deepEqual(legacyPda.deletes,[cacheKey]);
 const unlocked=nativeFixture();
 assert.equal((await run({pda:unlocked,hasLocks:false})).executions,1);
 assert.equal(unlocked.writes.length,0);
+const rejectedKey=cacheKey+':rejected';
+const retryDevice=nativeFixture();
+const retryBlocked=await run({pda:retryDevice,session:new Map([[rejectedKey,nativeRevision('A')]])});
+assert.equal(retryBlocked.executions,0,'Automatic startup must skip a rejected release');
+assert.match(retryBlocked.banner.textContent,/did not start/);
+await retryBlocked.banner.retry();
+assert.deepEqual(retryBlocked.executedRevisions,[nativeRevision('A')],'An explicit retry must attempt the release again');
+assert(!retryBlocked.session.get(rejectedKey),'A successful retry must clear the rejection');
+assert.deepEqual(retryDevice.data.get(retryDevice.settingsKey),retryDevice.settings);
+const stillBroken=await run({pda:nativeFixture(),failExecution:true,session:new Map([[rejectedKey,nativeRevision('A')]])});
+await stillBroken.banner.retry();
+assert.deepEqual(stillBroken.executedRevisions,[nativeRevision('A')]);
+assert.equal(stillBroken.session.get(rejectedKey),nativeRevision('A'),'A failed retry must keep the automatic-start guard');
 console.log('PDA verified runtime: warm and offline starts, interrupted writes, damaged-cache rollback, legacy retirement and no-lock startup passed.');
