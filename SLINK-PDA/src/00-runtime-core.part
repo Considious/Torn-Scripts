@@ -36,7 +36,8 @@ try {delete global.__SLINK_PDA_BOOTSTRAP__;} catch {}
 global.SLINK_PDA_DASHBOARD.open();
 return;
 }
-const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
+const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, normalizeChatHtml, fairFightNumber: ffNumber,
+  playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
 // PDA visibility is authoritative; WebView hasFocus() is not reliable.
 let pdaPagePresent = true;
 let pdaActivityGeneration = 0;

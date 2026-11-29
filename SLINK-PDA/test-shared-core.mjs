@@ -43,6 +43,37 @@ test('shared scalar and link helpers preserve numeric coercion and escape markup
   assert.equal(sessionAccountId({ userId: 42, user_id: 12 }), 42);
 });
 
+test('chat formatting quotes links and leaves the player ID outside the anchor', () => {
+  const { normalizeChatHtml } = context({}).SLINK_CORE.values;
+  const source = "Player <a href='https://www.torn.com/profiles.php?XID=42&mode=example'>A &amp; B [42]</a> " +
+    '<a href=https://www.torn.com/page.php?sid=attack&user2ID=42>Attack</a>';
+  const result = 'Player <a href="https://www.torn.com/profiles.php?XID=42&amp;mode=example">A &amp; B</a> [42] ' +
+    '<a href="https://www.torn.com/page.php?sid=attack&amp;user2ID=42">Attack</a>';
+  assert.equal(normalizeChatHtml(source),result);
+  assert.equal(normalizeChatHtml(result),result);
+  assert.equal(normalizeChatHtml(null),'');
+});
+
+test('Fair Fight scores and relative timestamps retain existing display boundaries', () => {
+  const now = 8_000_000;
+  const { fairFightNumber, formatRelativeTime, formatDetailedRelativeTime } =
+    context({Date:{now:()=>now}}).SLINK_CORE.values;
+  for (const input of [null, undefined, false, true, '', 'bad', 0.99, 3.01, -5, Infinity]) {
+    assert.equal(fairFightNumber(input),null);
+  }
+  for (const score of [1,1.75,3]) assert.equal(fairFightNumber(String(score)),score);
+  const cases = [
+    [null,'not checked yet','not checked yet'], ['bad','not checked yet','not checked yet'],
+    [now+1,'0s ago','0s ago'], [now-59_999,'59s ago','59s ago'],
+    [now-61_999,'1m ago','1m 1s ago'], [now-3_600_000,'1h ago','1h 0m ago'],
+    [now-3_779_999,'1h ago','1h 2m ago']
+  ];
+  for (const [timestamp,compact,detailed] of cases) {
+    assert.equal(formatRelativeTime(timestamp),compact);
+    assert.equal(formatDetailedRelativeTime(timestamp),detailed);
+  }
+});
+
 test('DOM helpers preserve literal text and scope stylesheet changes to their root', () => {
   const document = {
     createElement(localName) {

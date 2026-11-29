@@ -39,5 +39,39 @@
     return session?.userId ?? session?.user_id ?? null;
   }
 
-  core.values ??= Object.freeze({ finite, escapeHtml, playerId, profileUrl, attackUrl, sessionAccountId });
+  function normalizeChatHtml(value) {
+    // Torn accepts HTML input but may convert it to another internal format.
+    // Keep numeric IDs outside link labels to avoid nested square brackets.
+    return String(value ?? '').replace(/<a\b([^>]*?)\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+      (_match, before, doubleQuoted, singleQuoted, bare) => `<a${before}href="${String(doubleQuoted ?? singleQuoted ?? bare ?? '').replace(/&(?!(?:[a-z][a-z0-9]+|#\d+|#x[\da-f]+);)/gi, '&amp;').replaceAll('"', '&quot;')}"`)
+      .replace(/<a\b([^>]*\bhref="https:\/\/www\.torn\.com\/profiles\.php\?[^">]*"[^>]*)>([^<]*?)\s*(\[\d+\])\s*<\/a>/gi,
+        (_match, attributes, name, id) => `<a${attributes}>${name.trim()}</a> ${id}`);
+  }
+
+  function fairFightNumber(value) {
+    if (typeof value === 'boolean') return null;
+    const score = finite(value);
+    return score !== null && score >= 1 && score <= 3 ? score : null;
+  }
+
+  function formatRelativeTime(timestamp, detailed = false) {
+    if (!Number(timestamp)) return 'not checked yet';
+    const seconds = Math.max(0, Math.floor((Date.now() - Number(timestamp)) / 1000));
+    if (seconds < 60) return `${seconds}s ago`;
+    if (seconds < 3600) {
+      const minutes = Math.floor(seconds / 60);
+      return detailed ? `${minutes}m ${seconds % 60}s ago` : `${minutes}m ago`;
+    }
+    const hours = Math.floor(seconds / 3600);
+    return detailed ? `${hours}h ${Math.floor(seconds % 3600 / 60)}m ago` : `${hours}h ago`;
+  }
+
+  function formatDetailedRelativeTime(timestamp) {
+    return formatRelativeTime(timestamp, true);
+  }
+
+  core.values ??= Object.freeze({
+    finite, escapeHtml, playerId, profileUrl, attackUrl, sessionAccountId, normalizeChatHtml,
+    fairFightNumber, formatRelativeTime, formatDetailedRelativeTime
+  });
 })(globalThis);

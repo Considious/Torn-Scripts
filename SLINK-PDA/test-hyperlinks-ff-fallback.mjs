@@ -6,9 +6,9 @@ const part=(s,a,b)=>{const x=s.indexOf(a),y=s.indexOf(b,x);assert.ok(x>=0&&y>x,a
 const core=read('./src/00-runtime-core.part'),combat=read('./src/30-dashboard-combat.part'),market=read('./src/10-market-runtime.part');
 const ctx=vm.createContext({console,URL,number:(v,d=0)=>Number(v).toFixed(d),escapeHtml:v=>String(v).replaceAll('&','&amp;').replaceAll('"','&quot;'),structuredClone});ctx.global=ctx;
 vm.runInContext(read('./src/00-core-values.part'),ctx);
-const {finite,profileUrl,attackUrl}=ctx.SLINK_CORE.values;
-Object.assign(ctx,{finite,profileUrl,attackUrl});
-vm.runInContext(part(market,'function normalizeChatHtml(','function lockedModule('),ctx);
+const {finite,profileUrl,attackUrl,normalizeChatHtml,fairFightNumber}=ctx.SLINK_CORE.values;
+Object.assign(ctx,{finite,profileUrl,attackUrl,normalizeChatHtml,ffNumber:fairFightNumber});
+vm.runInContext(part(market,'function ffLabel(','function lockedModule('),ctx);
 vm.runInContext(part(combat,'function warRetalCallout(','function warInsideGate('),ctx);
 const result=ctx.warRetalCallout({attackerId:4055888,attackerName:'Skybr3aker'});
 assert.match(result,/<a href="https:\/\/www.torn.com\/profiles.php\?XID=4055888">Skybr3aker<\/a> \[4055888\]/);
