@@ -1,3 +1,5 @@
+(function installXanaxSafety(global) {
+'use strict';
 if (!global.__SLINK_XANAX_SAFETY_INSTALLED__) {
 Object.defineProperty(global, '__SLINK_XANAX_SAFETY_INSTALLED__', { value:true });
 const XANAX_SAFETY_ITEM_ID = '206';
@@ -14,7 +16,8 @@ const XANAX_SAFETY_SELECTOR = [
 ].join(',');
 const XANAX_ENERGY_SELECTOR = '#barEnergy,[id*="barEnergy"],[data-stat="energy"],[data-testid*="energy" i],[aria-label*="energy" i],[class*="barEnergy"],a[href*="gym.php"]';
 let xanaxSafetyPagePresent = true;
-function xanaxSafetyActive() { return xanaxSafetyPagePresent && pdaDomActive(); }
+const activity = global.SLINK_PDA_PAGE_ACTIVITY;
+function xanaxSafetyActive() { return xanaxSafetyPagePresent && activity.eligible(); }
 function xanaxSafetyInteger(value) {
 const parsed = Number(String(value ?? '').replace(/,/g, ''));
 return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : null;
@@ -128,7 +131,8 @@ xanaxSafetyPagePresent = false;
 xanaxSafetyObserver.disconnect();
 global.clearTimeout(xanaxSafetyDecorationTimer); xanaxSafetyDecorationTimer = null;
 });
-global.SLINK_PDA_PAGE_ACTIVITY.subscribe(syncXanaxSafetyActivity);
+activity.subscribe(syncXanaxSafetyActivity);
 syncXanaxSafetyActivity();
 }
+})(globalThis);
 
