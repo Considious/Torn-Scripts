@@ -167,12 +167,11 @@
         onload:r=>{try{resolve({status:r.status,body:JSON.parse(r.responseText)});}catch{reject(Error('Invalid response'));}},
         onerror:()=>reject(Error('Network error')),ontimeout:()=>reject(Error('Timeout'))});
     });
-    const controller = new AbortController(), timer = setTimeout(()=>controller.abort(),10000);
-    try {
-      const response = await global.fetch(url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal:controller.signal});
+    return global.SLINK_CORE.request.withDeadline(async signal => {
+      const response = await global.fetch(url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal});
       let body; try { body = await response.json(); } catch { body = null; }
       return {status:response.status,body,retryAfter:response.headers.get('Retry-After')};
-    } finally { clearTimeout(timer); }
+    }, {timeout:10_000, message:'GIPHY request timed out.'});
   }
   let pdaClient;
   function client() {

@@ -1,0 +1,38 @@
+(function installRequestUtilities(global) {
+  'use strict';
+
+  // Canonical PDA source for src/core/shared-request.js in the browser extension.
+  const core = global.SLINK_CORE ??= Object.create(null);
+
+  async function withDeadline(operation, { signal, timeout, message = 'The request timed out.' } = {}) {
+    signal?.throwIfAborted();
+    const delay = Number(timeout);
+    if (!signal && !(delay > 0 && Number.isFinite(delay))) return operation(undefined);
+
+    const controller = new global.AbortController();
+    let timer;
+    let abort;
+    const interrupted = new Promise((_, reject) => {
+      function interrupt(reason) {
+        reject(reason);
+        controller.abort(reason);
+      }
+      abort = () => interrupt(signal.reason);
+      signal?.addEventListener('abort', abort, { once: true });
+      if (delay > 0 && Number.isFinite(delay)) {
+        timer = global.setTimeout(() => interrupt(new Error(message)), delay);
+      }
+    });
+    try {
+      return await Promise.race([interrupted, Promise.resolve().then(() => {
+        controller.signal.throwIfAborted();
+        return operation(controller.signal);
+      })]);
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      if (timer !== undefined) global.clearTimeout(timer);
+    }
+  }
+
+  core.request ??= Object.freeze({ withDeadline });
+})(globalThis);

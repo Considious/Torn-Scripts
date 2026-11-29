@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import vm from 'node:vm';
 const pda=vm.createContext({URL,setTimeout,clearTimeout,console,AbortController});pda.global=pda;
+vm.runInContext(readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),pda);
+pda.sessionAccountId=pda.SLINK_CORE.values.sessionAccountId;
+pda.validSession=name=>pda.dataState.sessions[name];
 vm.runInContext(readFileSync(new URL('./src/00-ff-backup.part',import.meta.url),'utf8'),pda);
 const source=readFileSync(new URL('./src/00-runtime-core.part',import.meta.url),'utf8');
 const row={player_id:1,bs_estimate:12345,bss_public:400,last_updated:Math.floor(Date.now()/1000),source:'bss',fair_fight:2};

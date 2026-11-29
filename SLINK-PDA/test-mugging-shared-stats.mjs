@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { extractFunction } from './test-support/runtime.mjs';
 
 const core = fs.readFileSync(new URL('./src/00-runtime-core.part', import.meta.url), 'utf8');
 const combat = fs.readFileSync(new URL('./src/30-dashboard-combat.part', import.meta.url), 'utf8');
@@ -66,7 +67,7 @@ const adapterContext=vm.createContext({
   writeDataState:()=>new Promise((resolve,reject)=>writes.push({storageKey:'data',resolve,reject})),
   catalogItems(){},currentApiKey(){},tornJson(){},
 });
-vm.runInContext('let sharedDataProvider=null;'+core.slice(core.indexOf('function pdaSharedData()'),core.indexOf('function validPlayerIntelligenceId')),adapterContext);
+vm.runInContext('let sharedDataProvider=null;'+extractFunction('pdaSharedData','src/00-runtime-core.part'),adapterContext);
 const record={audience:'a',accountId:7,components:{strength:1,defense:1,speed:1,dexterity:1},total:4,statsAt:2};
 let acknowledged=false;
 const save=adapterContext.pdaSharedData().write({personal:{a:record}}).then(()=>{acknowledged=true;});

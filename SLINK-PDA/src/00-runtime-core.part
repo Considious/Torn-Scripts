@@ -29,7 +29,6 @@
 // ==/UserScript==
 (function installSlinkPdaDashboard(global) {
 'use strict';
-const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
 const BUILD = String(global.__SLINK_PDA_BOOTSTRAP__?.sourceRevision || 'direct-source').slice(0, 24);
 const HOST_ID = 'slink-pda-dashboard-host';
 if (global.SLINK_PDA_DASHBOARD?.build===BUILD && document.getElementById(HOST_ID)?.dataset?.slinkReady==='true') {
@@ -37,6 +36,7 @@ try {delete global.__SLINK_PDA_BOOTSTRAP__;} catch {}
 global.SLINK_PDA_DASHBOARD.open();
 return;
 }
+const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
 // PDA visibility is authoritative; WebView hasFocus() is not reliable.
 let pdaPagePresent = true;
 let pdaActivityGeneration = 0;
@@ -1654,7 +1654,8 @@ if (method === 'GET') return typeof PDA_httpGet === 'function' ? PDA_httpGet : g
 if (method === 'POST') return typeof PDA_httpPost === 'function' ? PDA_httpPost : global.PDA_httpPost;
 return null;
 }
-async function pdaHttpRequest(method, url, headers, body) {
+async function pdaHttpRequest(method, url, headers, body, signal) {
+signal?.throwIfAborted();
 const handlerName = `PDA_http${method[0]}${method.slice(1).toLowerCase()}`;
 const direct = pdaHttpHandler(method);
 const path=new URL(url).pathname;
@@ -1670,6 +1671,7 @@ const invoke=async()=>{
  // once if the helper supplied no response. Never replay product mutations.
  if(response==null&&typeof direct==='function'&&typeof bridge==='function'&&(readTerms||signIn)){
   await global.__PDA_platformReadyPromise;
+  signal?.throwIfAborted();
   response=await global.flutter_inappwebview.callHandler(handlerName,url,headers,...(body===undefined?[]:[body]));
  }
  if(response==null)throw Object.assign(new Error('PDA’s native HTTP bridge returned no response'+(readTerms?' while loading SLINK terms':signIn?' while signing in':'')+'. No HTTP status was received. Keep your saved key and settings; retry once. [SLINK_PDA_HTTP_BRIDGE]'),{code:'SLINK_PDA_HTTP_BRIDGE'});
@@ -1730,41 +1732,45 @@ let pdaFfBackup=null;
 function fairFightBackup(){
 if(!global.SLINK_FF_BACKUP)return null;
 return pdaFfBackup||=(global.SLINK_FF_BACKUP.create({store:global.SLINK_FF_BACKUP.openStore(),active:()=>global.SLINK_PDA_PAGE_ACTIVITY.eligible(),
-session:async()=>{const s=dataState.sessions.permission;return s?.token&&Number(s.expiresAt)>Date.now()?s:null;},
-ownScore:async()=>{const s=dataState.sessions.permission,own=dataState.caches.ownBattleStats;return Number(own?.accountId)===Number(s?.userId??s?.user_id)?Number(own?.score)||null:null;},
+session:async()=>validSession('permission',0),
+ownScore:async()=>{const accountId=sessionAccountId(validSession('permission',0)),own=dataState.caches.ownBattleStats;return accountId!=null&&Number(own?.accountId)===Number(accountId)?Number(own?.score)||null:null;},
 transport:(action,body,token)=>requestJsonRaw('https://slinkcontributionworker.richard-johnson554.workers.dev/api/fair-fight/backup/'+action,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body),timeout:4000})}));
 }
 async function requestJson(url, options = {}) {
 if (new URL(url).hostname !== 'ffscouter.com') return requestJsonRaw(url, options);
-if(/\/get-(stats|targets)$/.test(new URL(url).pathname)&&fairFightBackup())return fairFightBackup().run(url,async()=>{
-let timer;try{return await Promise.race([requestJsonRaw(url,{...options,timeout:5000}),new Promise((_,reject)=>{timer=global.setTimeout(()=>reject(Error('FFScouter timed out.')),5000);})]);}finally{global.clearTimeout(timer);}
-});
+const load = () => requestJsonRaw(url, { ...options, timeout:5_000, timeoutMessage:'FFScouter timed out.' });
+options.signal?.throwIfAborted();
+if(/\/get-(stats|targets)$/.test(new URL(url).pathname)&&fairFightBackup())return fairFightBackup().run(url, load, {signal:options.signal});
 const audience = new URL(url).searchParams.get('key') || '';
 if (Date.now() < (ffScouterRetryAt.get(audience) || 0)) throw new Error('FFScouter temporarily unavailable; using cached estimates or N/A.');
-let timer;
 try {
-const timeout = new Promise((_, reject) => { timer = global.setTimeout(() => reject(new Error('FFScouter timed out.')), 5_000); });
-const response = await Promise.race([requestJsonRaw(url, { ...options, timeout:5_000 }), timeout]);
+const response = await load();
 if (!response || response.error) throw new Error('FFScouter could not provide estimates.');
 if (new URL(url).pathname.endsWith('/get-stats') && !Array.isArray(response) && !Array.isArray(response.data) && !Array.isArray(response.results)) throw new Error('Invalid FFScouter estimates response.');
 ffScouterRetryAt.delete(audience);
 return response;
 } catch (error) {
+if(options.signal?.aborted)throw error;
 ffScouterRetryAt.set(audience, Date.now() + Math.max(60_000, Math.min(30 * 60_000, Number(error.retryAfterMs) || 0)));
 throw error;
-} finally { global.clearTimeout(timer); }
+}
 }
 async function requestJsonRaw(url, options = {}) {
 let provider='SLINK';
 try {
  const host=new URL(url).hostname;
  provider=host==='api.torn.com'?'tornApi':host==='ffscouter.com'?'ffscouter':host==='weav3r.dev'?'weaver':host;
- const result=await requestJsonTransport(url,options);
+ const result=await global.SLINK_CORE.request.withDeadline(
+   signal=>requestJsonTransport(url,{...options,signal}),
+   {signal:options.signal,timeout:options.timeout,message:options.timeoutMessage}
+ );
  return global.SLINK_ERRORS?.annotateBody(result,{provider}) ?? result;
 } catch(error){if(error&&typeof error==='object')error.provider=provider;throw error;}
 }
 async function requestJsonTransport(url, options = {}) {
 const method = String(options.method || 'GET').toUpperCase();
+const { signal } = options;
+signal?.throwIfAborted();
 const headers = { Accept:'application/json', ...(options.headers || {}) };
 const body = options.body === undefined
 ? undefined
@@ -1773,31 +1779,41 @@ if (body !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'a
 const pdaDirect = pdaHttpHandler(method);
 if (typeof pdaDirect === 'function' || typeof global.flutter_inappwebview?.callHandler === 'function') {
 try {
-return await pdaHttpRequest(method, url, headers, body);
+return await pdaHttpRequest(method, url, headers, body, signal);
 } catch (error) {
+signal?.throwIfAborted();
 const missingOrigin = /No HTTP origin is configured for\s+\w+/i.test(String(error?.message||error));
-if (!missingOrigin || typeof GM_API.request !== 'function') throw error;
+if (!missingOrigin || !['GET','HEAD'].includes(method) || typeof GM_API.request !== 'function') throw error;
 }
 }
 if (typeof GM_API.request === 'function') {
 return new Promise((resolve, reject) => {
-GM_API.request({
+let handle;
+function settle(done, value) {
+signal?.removeEventListener('abort', cancel);
+done(value);
+}
+function cancel() {
+try { handle?.abort?.(); } finally { settle(reject, signal.reason); }
+}
+signal?.addEventListener('abort', cancel, { once:true });
+try { handle = GM_API.request({
 method, url, headers, data:body, timeout:Number(options.timeout) || 30_000,
 onload(response) {
 let parsed = null;
-try { parsed = JSON.parse(String(response.responseText || 'null')); } catch { if(Number(response.status)>=200&&Number(response.status)<300){reject(pdaJsonResponseError(url,response,'invalid JSON','PDA userscript HTTP'));return;} }
+try { parsed = JSON.parse(String(response.responseText || 'null')); } catch { if(Number(response.status)>=200&&Number(response.status)<300){settle(reject,pdaJsonResponseError(url,response,'invalid JSON','PDA userscript HTTP'));return;} }
 if (Number(response.status) < 200 || Number(response.status) >= 300) {
-reject(pdaHttpFailure(url, Number(response.status) || 0, parsed, 'PDA userscript HTTP'));
+settle(reject,pdaHttpFailure(url, Number(response.status) || 0, parsed, 'PDA userscript HTTP'));
 return;
 }
-resolve(parsed ?? {});
+settle(resolve,parsed ?? {});
 },
-ontimeout() { reject(new Error('The request timed out.')); },
-onerror(response) { reject(new Error(response?.error || response?.statusText || 'The request failed.')); }
-});
+ontimeout() { settle(reject,new Error('The request timed out.')); },
+onerror(response) { settle(reject,new Error(response?.error || response?.statusText || 'The request failed.')); }
+}); } catch (error) { settle(reject,error); }
 });
 }
-return global.fetch(url, { method, headers, body, cache:'no-store', credentials:'omit' }).then(async response => {
+return global.fetch(url, { method, headers, body, signal, cache:'no-store', credentials:'omit' }).then(async response => {
 let parsed = null;
 try { parsed = await response.json(); } catch { if(response.ok)throw pdaJsonResponseError(url,{status:response.status,responseHeaders:response.headers},'invalid JSON','browser HTTP'); }
 if (!response.ok) {
@@ -2673,12 +2689,11 @@ function hasGrantedScope(required) {
 return (dataState.sessions.permission?.scopes || []).some(scope => scopeMatches(scope, required));
 }
 function hasScope(required) {
-const session = dataState.sessions.permission;
-return Boolean(session?.token && Number(session.expiresAt) > Date.now() && (hasAdminScope() || hasGrantedScope(required)));
+return Boolean(validSession('permission',0) && (hasAdminScope() || hasGrantedScope(required)));
 }
 function hasAdminScope() {
-const session = dataState.sessions.permission;
-return Boolean(session?.token && Number(session.expiresAt) > Date.now() && (session.scopes || []).some(scope => String(scope) === 'admin.*' || String(scope) === '*'));
+const session = validSession('permission',0);
+return Boolean(session && (session.scopes || []).some(scope => String(scope) === 'admin.*' || String(scope) === '*'));
 }
 function hasThemeScope(required) {
 return hasAdminScope() || hasScope(required);
@@ -2689,7 +2704,7 @@ const THEME_TOKEN_MAP = Object.freeze({
 '--slink-text':'--s-text', '--slink-muted':'--s-muted', '--slink-accent':'--s-accent', '--slink-accent-alt':'--s-alt',
 '--slink-ready':'--s-ready', '--slink-warning':'--s-warning', '--slink-error':'--s-error', '--slink-shadow':'--s-shadow', '--slink-page-bg':'--s-page'
 });
-const THEME_ASSET_ORIGIN='https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/';
+const THEME_ASSET_ORIGIN=global.SLINK_THEME_APPEARANCE.remoteAsset('');
 const THEME_DIRECT_ASSETS=Object.freeze(['background','iconSheet','brandIcon','chatIcon','frame','roseCorner','badgeIvory','panelSmoke','panelDamask','panelCrimson','dividerLeft','dividerMiddle','dividerRight']);
 const THEME_HEALTH_STATES=Object.freeze(['100','075','050','025','004']);
 function validateThemeAsset(raw,id,kind){

@@ -60,42 +60,56 @@ function create({store,transport,session=async()=>null,ownScore=async()=>null,no
   })().catch(()=>{}).finally(()=>{flushing=null;});return flushing;
  }
  async function capture(rows){const records=rows.map(r=>publicRecord(r,now())).filter(Boolean);if(!records.length)return;await store.putMany(records,true);void flush();}
- async function fallback(ids){
+ async function fallback(ids,signal){
+  signal?.throwIfAborted();
   const local=await safe(()=>store.getMany(ids),{}),absent=ids.filter(id=>!local[id]);
   const negatives=await safe(()=>store.negatives(absent),{}),missing=absent.filter(id=>now()>=Number(negatives[id]||0));
   if(missing.length&&now()>=lookupRetry&&active()){
    const auth=await safe(session,null);if(auth?.token)for(let i=0;i<missing.length;i+=MAX){
+    signal?.throwIfAborted();
     const batch=missing.slice(i,i+MAX),key=batch.join(',');let task=pendingLookups.get(key);
     if(!task){task=remote('lookup',{player_ids:batch},auth.token);pendingLookups.set(key,task);}
     try{const response=await task;if(response?.ok===false||!Array.isArray(response?.records))throw Error('Invalid backup response');const rows=response.records.map(r=>normalize(r,now())).filter(r=>r&&batch.includes(r.player_id));await store.putMany(rows,false);rows.forEach(r=>{local[r.player_id]=r;});await store.negatives(batch.filter(id=>!local[id]),now()+600000);}
     catch{lookupRetry=now()+600000;break;}finally{pendingLookups.delete(key);}
    }
   }
-  const score=await safe(ownScore,null);return ids.filter(id=>local[id]).map(id=>fallbackRow(local[id],score,now()));
+  signal?.throwIfAborted();
+  const score=await safe(ownScore,null);
+  signal?.throwIfAborted();
+  return ids.filter(id=>local[id]).map(id=>fallbackRow(local[id],score,now()));
  }
- async function run(url,primary){
+ async function run(url,primary,{signal}={}){
+  signal?.throwIfAborted();
+  async function readFallback(ids){
+   const rows=await safe(()=>fallback(ids,signal),[]);
+   signal?.throwIfAborted();
+   return rows;
+  }
   const u=new URL(url);
-  if(u.hostname==='ffscouter.com'&&u.pathname.endsWith('/get-targets')){const response=await primary();if(Array.isArray(response?.targets))await safe(()=>capture(response.targets),null,150);return response;}
+  if(u.hostname==='ffscouter.com'&&u.pathname.endsWith('/get-targets')){const response=await primary();signal?.throwIfAborted();if(Array.isArray(response?.targets))await safe(()=>capture(response.targets),null,150);signal?.throwIfAborted();return response;}
   if(u.hostname!=='ffscouter.com'||!u.pathname.endsWith('/get-stats'))return primary();
   const ids=[...new Set((u.searchParams.get('targets')||'').split(',').map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,205);
   if(!ids.length)return primary();
-  if(now()<openUntil||probe)return safe(()=>fallback(ids),[]);
+  if(now()<openUntil||probe)return readFallback(ids);
   const halfOpen=openUntil>0;if(halfOpen)probe=true;
   try{
    const response=await primary(),rows=Array.isArray(response)?response:response?.data??response?.results;
+   signal?.throwIfAborted();
    if(response?.error||!Array.isArray(rows))throw Error('Invalid FF response');
    failures=[];openUntil=0;await safe(()=>capture(rows.filter(r=>ids.includes(Number(r?.player_id)))),null,150);
+   signal?.throwIfAborted();
    const usable=new Set(rows.filter(r=>number(r?.bs_estimate)||number(r?.fair_fight)).map(r=>Number(r.player_id)));
    const absent=ids.filter(id=>!usable.has(id));if(!absent.length)return response;
-   const replacements=await safe(()=>fallback(absent),[]);if(!replacements.length)return response;
+   const replacements=await readFallback(absent);if(!replacements.length)return response;
    const replace=new Set(replacements.map(r=>r.player_id));const merged=[...rows.filter(r=>!replace.has(Number(r.player_id))),...replacements];
    return Array.isArray(response)?merged:{...response,[Array.isArray(response.data)?'data':'results']:merged};
   }catch(error){
+   signal?.throwIfAborted();
    // Invalid/revoked keys are not disguised as an outage.
    if([400,401,403].includes(Number(error.status)))throw error;
    failures=failures.filter(at=>now()-at<=60000);failures.push(now());
    if(failures.length>=3||halfOpen||Number(error.status)===429)openUntil=now()+Math.max(180000,Math.min(1800000,Number(error.retryAfterMs)||0));
-   const rows=await safe(()=>fallback(ids),[]);if(rows.length)return rows;throw error;
+   const rows=await readFallback(ids);if(rows.length)return rows;throw error;
   }finally{probe=false;}
  }
  return {run,capture,fallback,flush,status:()=>({degraded:now()<openUntil,retryAt:openUntil})};

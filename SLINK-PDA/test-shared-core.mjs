@@ -16,6 +16,8 @@ function context(bindings) {
   vm.runInContext(read(appearance), sandbox, { filename: appearance });
   const errors = isPda ? '00-errors.part' : 'errors.js';
   vm.runInContext(read(errors), sandbox, { filename: errors });
+  const request = isPda ? '00-core-request.part' : 'shared-request.js';
+  vm.runInContext(read(request), sandbox, { filename: request });
   return sandbox;
 }
 
@@ -99,6 +101,8 @@ test('DOM observation shares one native observer and frame, and isolates dispose
   });
   const { observeDom } = sandbox.SLINK_CORE.dom;
   const target = {};
+  let mutations = 0;
+  const immediate = observeDom({ target, onMutation: records => { mutations += records.length; } });
   const broken = observeDom({ target, onRender() { throw Error('private error detail'); } });
   const enabled = observeDom({ target, active: () => active, filter: records => records.includes('relevant'), onRender: () => renders++ });
   const distinct = observeDom({ target: {}, onRender() { throw Error('distinct target'); } });
@@ -112,6 +116,7 @@ test('DOM observation shares one native observer and frame, and isolates dispose
   }
   instances[0].emit(['irrelevant']);
   instances[0].emit(['relevant']);
+  assert.equal(mutations,2,'A mutation callback runs before the queued render frame');
   enabled.schedule();
   assert.equal(frames.size, 1);
   flush();
@@ -125,6 +130,7 @@ test('DOM observation shares one native observer and frame, and isolates dispose
   assert.equal(renders, 1);
   active = true;
   enabled.schedule();
+  immediate.dispose();
   enabled.dispose();
   assert.equal(instances[0].disconnected, true);
   assert.equal(frames.size, 0);
@@ -179,4 +185,34 @@ test('HTTP error messages redact credentials while preserving status and detail 
   assert.equal(httpMessage({ error: { message: 'Back off' }, detail: 'Retry window' }, 429, undefined, true), 'Back off (Retry window)');
   assert.equal(httpMessage({ error: 'Retry window', detail: 'Retry window' }, 429, undefined, true), 'Retry window');
   assert.equal(httpMessage({ error: 'Bearer fixture-secret', detail: 'key=fixture' }, 403, undefined, true), 'Bearer [redacted] (key=[redacted])');
+});
+
+test('request deadlines clear timers and propagate timeouts and caller cancellation', async () => {
+  const timers = new Map();
+  let next = 0;
+  const { withDeadline } = context({
+    AbortController,
+    setTimeout(fn, delay) { timers.set(++next, { fn, delay }); return next; },
+    clearTimeout(id) { timers.delete(id); }
+  }).SLINK_CORE.request;
+  assert.equal(await withDeadline(() => 42, { timeout:5 }),42);
+  assert.equal(timers.size,0);
+
+  let active;
+  const timed = withDeadline(signal => { active = signal; return new Promise(() => {}); }, { timeout:5, message:'Fixture deadline' });
+  await Promise.resolve();
+  [...timers.values()][0].fn();
+  await assert.rejects(timed,/Fixture deadline/);
+  assert.equal(active.aborted,true);
+  assert.equal(timers.size,0);
+
+  const caller = new AbortController();
+  const reason = new Error('Fixture cancellation');
+  const cancelled = withDeadline(signal => { active = signal; return new Promise(() => {}); }, { signal:caller.signal, timeout:10 });
+  await Promise.resolve();
+  caller.abort(reason);
+  await assert.rejects(cancelled,error=>error===reason);
+  assert.equal(active.reason,reason);
+  assert.equal(timers.size,0);
+  await assert.rejects(withDeadline(() => assert.fail('Already cancelled before dispatch'), { signal:caller.signal }),error=>error===reason);
 });

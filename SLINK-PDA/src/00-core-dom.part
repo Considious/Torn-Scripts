@@ -35,7 +35,10 @@
     return !node.closest('[hidden],[aria-hidden="true"]') && node.getClientRects().length > 0;
   }
 
-  function observeDom({ target, filter = () => true, active = () => !global.document.hidden, onRender }) {
+  function observeDom({ target, filter = () => true, active = () => !global.document.hidden, onRender, onMutation }) {
+    if ((typeof onRender === 'function') === (typeof onMutation === 'function')) {
+      throw new TypeError('DOM observation requires one callback.');
+    }
     let group = observations.get(target);
     if (!group) {
       const subscribers = new Set();
@@ -59,7 +62,11 @@
       }
       const observer = new global.MutationObserver(records => {
         for (const entry of subscribers) {
-          run(entry, 'filter', () => { if (entry.filter(records)) queue(entry); });
+          run(entry, 'filter', () => {
+            if (!entry.filter(records)) return;
+            if (entry.onMutation) run(entry, 'mutation', () => entry.onMutation(records));
+            else queue(entry);
+          });
         }
       });
       observer.observe(target, { childList: true, subtree: true });
@@ -71,11 +78,11 @@
       };
       observations.set(target, group);
     }
-    const subscriber = { filter, active, onRender };
+    const subscriber = { filter, active, onRender, onMutation };
     group.subscribers.add(subscriber);
     return Object.freeze({
       schedule() {
-        if (group.subscribers.has(subscriber)) group.run(subscriber, 'schedule', () => group.queue(subscriber));
+        if (onRender && group.subscribers.has(subscriber)) group.run(subscriber, 'schedule', () => group.queue(subscriber));
       },
       dispose() {
         if (!group.subscribers.delete(subscriber)) return;

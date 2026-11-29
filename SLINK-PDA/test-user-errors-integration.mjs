@@ -5,11 +5,12 @@ const read=p=>fs.readFileSync(new URL(p,import.meta.url),'utf8');
 const core=read('./src/00-runtime-core.part');
 let transport='native',kind='api';
 const payload=()=>kind==='api'?{status:200,responseText:JSON.stringify({error:{code:5,error:'Too many requests'}})}:kind==='html'?{status:200,responseText:'<html>not JSON</html>'}:{status:503,responseText:JSON.stringify({user_message:'SLINK Mugging is temporarily unavailable (HTTP 503). [SLINK_SERVICE_UNAVAILABLE]',error:'upstream'})};
-const context=vm.createContext({URL,console,
+const context=vm.createContext({URL,console,AbortController,setTimeout,clearTimeout,
  pdaHttpHandler:()=>transport==='native'?async()=>payload():null,
  GM_API:{},fetch:async()=>{const p=payload();return {ok:p.status===200,status:p.status,json:async()=>JSON.parse(p.responseText)}}
 });context.global=context;
 vm.runInContext(read('./src/00-errors.part'),context);
+vm.runInContext(read('./src/00-core-request.part'),context);
 vm.runInContext(core.slice(core.indexOf('async function pdaHttpRequest('),core.indexOf('const ffScouterRetryAt')),context);
 vm.runInContext(core.slice(core.indexOf('async function requestJsonRaw('),core.indexOf('function readApiLedger(')),context);
 for(const t of ['native','gm','fetch']){
@@ -22,6 +23,21 @@ for(const t of ['native','gm','fetch']){
 transport='native';context.pdaHttpHandler=()=>async()=>{throw Error('No HTTP origin is configured for muggingWorker.');};
 context.GM_API.request=options=>queueMicrotask(()=>options.onload({status:200,responseText:'{"ok":true}'}));
 assert.equal((await context.requestJsonRaw('https://api.torn.com/v2/user')).ok,true);
+let gmRequests = 0;
+context.GM_API.request=()=>{gmRequests++;};
+await assert.rejects(context.requestJsonRaw('https://api.torn.com/v2/user',{method:'POST',body:{}}),/No HTTP origin/);
+assert.equal(gmRequests,0,'A failed native write must not be attempted through a second transport');
+
+const controller = new AbortController();
+let aborts = 0;
+context.pdaHttpHandler=()=>null;
+context.GM_API.request=()=>{gmRequests++;return {abort(){aborts++;}};};
+const cancelled = context.requestJsonRaw('https://api.torn.com/v2/user',{signal:controller.signal});
+await Promise.resolve();
+controller.abort();
+await assert.rejects(cancelled,{name:'AbortError'});
+assert.equal(gmRequests,1);
+assert.equal(aborts,1);
 console.log('PDA native, GM and fetch transports: provider errors, readable HTTP failure, malformed JSON and native fallback passed.');
 
 context.pdaHttpHandler=()=>async()=>({status:200,data:{terms:{version:'current',sha256:'fingerprint'}}});

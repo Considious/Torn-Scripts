@@ -29,6 +29,7 @@ function setup({key='key',provider,targets,limit=2}={}){
   muggingRequest:(path,options)=>http('https://backend.invalid'+path,options),validPlayerIntelligenceId:v=>Number(v)||null,finite:v=>v==null?null:Number(v)
  });
  ctx.global=ctx;
+ if(pda){vm.runInContext(read('src/00-core-values.part'),ctx);Object.assign(ctx,ctx.SLINK_CORE.values);}
  vm.runInContext(ff,ctx);
  if(pda){
   ctx.muggingFairFightChecks=ctx.SLINK_MUGGING_FF.create({key:async()=>key,request:(_ids,_key,signal)=>http('https://ffscouter.com',{signal}),queue:async()=>{}});
@@ -66,7 +67,10 @@ let checked=await checker.check([{id:1},{id:2},{id:3}],true);assert(checked.scor
 // Check actual rendered target controls rather than merely inspecting source strings.
 const uiTargets=[{id:1,estimateKind:'bss',fairFight:1.8},{id:2,estimateKind:'rough',fairFight:1.1},{id:3,estimateKind:'unchecked',fairFight:null}];
 if(pda){
- let html='';const root={set innerHTML(v){html=v;}};
+ const switchInput={isConnected:true,addEventListener(){}};
+ let html='';const root={set innerHTML(v){html=v;},querySelector:selector=>selector==='[data-mugging-score-switch]'?switchInput:null};
+ vm.runInContext(read('src/00-mugging-scores.part'),env.ctx);
+ env.ctx.pdaMuggingScorePreference=env.ctx.SLINK_MUGGING_SCORES.createPreference(async enabled=>enabled,true);
  Object.assign(env.ctx,{shouldRenderPdaModule:()=>true,moduleRoot:()=>root,muggingCache:()=>({targets:uiTargets,pool:{},userLevel:50}),muggingLevelBadge:()=>'',PLAYER_INTELLIGENCE_TIMED_STATES:new Set(),escapeHtml:v=>String(v),number:v=>String(v),duration:v=>String(v),actionLink:(label,url)=>`<a href="${url}">${label}</a>`,moduleMessage:v=>v,muggingContributionMode:()=> 'active'});
  vm.runInContext(extract('renderMugging'),env.ctx);env.ctx.renderMugging();assert.match(html,/Estimated FF 1.8/);assert.equal((html.match(/>Attack</g)||[]).length,1);assert.equal((html.match(/>Save Target</g)||[]).length,3);assert.equal((html.match(/FF check pending/g)||[]).length,2);
 }

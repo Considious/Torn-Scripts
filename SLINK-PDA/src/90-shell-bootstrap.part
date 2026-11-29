@@ -1889,10 +1889,12 @@ toggleDashboard();
 global.addEventListener('resize', () => { if (!pdaDomActive()) return;clampLauncher(true); syncKeyboardState(); keepFocusedFieldVisible(shadow.activeElement); });
 global.visualViewport?.addEventListener('resize', () => { if (!pdaDomActive()) return;syncKeyboardState(); keepFocusedFieldVisible(shadow.activeElement); });
 global.addEventListener('orientationchange', () => global.SLINK_PDA_PAGE_ACTIVITY.defer(() => clampLauncher(true), 180));
-global.addEventListener('hashchange', schedulePurchaseOpportunityFormatting);
-global.addEventListener('hashchange', scheduleRacingScan);
-global.addEventListener('popstate', schedulePurchaseOpportunityFormatting);
-global.addEventListener('popstate', scheduleRacingScan);
+function schedulePdaRouteWork(event) {
+  schedulePurchaseOpportunityFormatting(event);
+  scheduleRacingScan(event);
+}
+global.addEventListener('hashchange', schedulePdaRouteWork);
+global.addEventListener('popstate', schedulePdaRouteWork);
 global.addEventListener('resize', scheduleQuickPurchaseControlSync);
 global.addEventListener('scroll', scheduleQuickPurchaseControlSync, true);
 const guardian = new MutationObserver(() => {if (pdaDomActive()) repairPdaHost();});
@@ -1908,13 +1910,12 @@ if (target?.closest?.(ignored)) return false;
 const changed = [...(mutation.addedNodes || []), ...(mutation.removedNodes || [])];
 return !changed.length || changed.some(node => node.nodeType !== 1 || !node.matches?.(ignored));
 }
-marketObserver = new MutationObserver(mutations => {
-if (!pdaDomActive() || !mutations.some(pdaGameplayMutation)) return;
+function onPdaGameplayMutation(mutations) {
 schedulePurchaseOpportunityFormatting(80);
 scanAttackMugResults();
 if (/^\/profiles\.php$/i.test(global.location.pathname)) void scanIntendedProfileDom();
 if (mutations.some(racingMutationRelevant)) scheduleRacingScan();
-});
+}
 let pdaForegroundActive=null;
 let targetPollingKickoff=null,targetStakeoutKickoff=null;
 function startPdaTargetTimers() {
@@ -1965,7 +1966,7 @@ syncPdaMuggingScores(active);
 global.SLINK_CRIME_LIFECYCLE.sync();
 if (active===pdaForegroundActive) return;
 pdaForegroundActive=active;
-marketObserver.disconnect();guardian.disconnect();racingStateObserver?.disconnect();
+marketObserver?.dispose();marketObserver=null;guardian.disconnect();racingStateObserver?.disconnect();
 if (!active) {
 global.SLINK_PDA_PAGE_ACTIVITY.cancel(attackMugScanTimer);attackMugScanTimer=null;
 global.SLINK_PDA_PAGE_ACTIVITY.cancel(racingScanTimer);racingScanTimer=null;
@@ -1975,7 +1976,12 @@ document.getElementById(RACING_HIGHLIGHT_STYLE_ID)?.remove();
 clearMarketPurchaseFormatting();unlockTornScroll();
 return;
 }
-if (document.body) marketObserver.observe(document.body,{childList:true,subtree:true});
+if (document.body) marketObserver=global.SLINK_CORE.dom.observeDom({
+  target:document.body,
+  active:pdaDomActive,
+  filter:mutations=>mutations.some(pdaGameplayMutation),
+  onMutation:onPdaGameplayMutation
+});
 if(typeof refreshPdaTargetRecords==='function')void refreshPdaTargetRecords();
 guardian.observe(document,{childList:true,subtree:true});
 repairPdaHost();
@@ -2085,7 +2091,30 @@ const result=await access().central(path,force);if(path==='token')endpoint=globa
 }
 return Object.freeze({central,view:Object.freeze({async get(){return state.factionNodeView||{};},async save(record){if(record.visible===false&&Object.keys(record).length===1){state.factionNodeView={...state.factionNodeView,visible:false};await writeState();return state.factionNodeView;}state.factionNodeView={visible:record.visible===true,view:['home','chat','admin'].includes(record.view)?record.view:'home',userId:Number(record.userId)||0,factionId:Number(record.factionId)||0,roomId:typeof record.roomId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(record.roomId)?record.roomId:null,windows:(Array.isArray(record.windows)?record.windows:[]).filter(item=>item&&typeof item.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(item.id)).slice(0,12).map(item=>({id:item.id,minimized:item.minimized===true}))};await writeState();return state.factionNodeView;}}),request(url,options){const parsed=new URL(url);if(!endpoint||parsed.origin!==endpoint||!parsed.pathname.startsWith('/api/'))throw new Error('Faction chat request does not match the verified node.');return requestJson(url,options);},theme(){const style=global.getComputedStyle(host),out={};for(let i=0;i<style.length;i++){const key=style[i];if(key.startsWith('--slink-'))out[key]=style.getPropertyValue(key).trim();}out['--slink-panel']=out['--slink-panel-bg']||out['--slink-bg']||style.getPropertyValue('--s-panel').trim();return out;}});
 })();
+async function requestPdaFactionOfficer(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const adminRoute = /^\/api\/admin\/factions\/([1-9]\d*)\/officer-access$/.exec(path);
+  const onboardingRoute = /^\/api\/faction\/onboarding\/(?:sync|[1-9]\d*\/verify)$/.test(path);
+  if (!(adminRoute && ['GET','POST'].includes(method)) && !(onboardingRoute && method === 'POST')) {
+    throw Error('Unsupported Faction Officers request.');
+  }
+  const requireEnabled = () => {
+    if (!moduleMonitoringEnabled('faction-officers')) throw Error('Faction Officers is paused.');
+  };
+  requireEnabled();
+  const session = await ensurePermissionSession(false);
+  requireEnabled();
+  if (!session?.token || !hasScope(adminRoute ? 'admin.*' : 'slink.war.officer') ||
+      (adminRoute && Number(adminRoute[1]) !== Number(session.factionId))) {
+    throw Error('Faction Officers permission is required.');
+  }
+  return requestJsonRaw(URLS.permission + path, {
+    method, body: options.body, signal: options.signal, timeout:30_000,
+    headers: { Authorization:'Bearer ' + session.token }
+  });
+}
 global.SLINK_PDA_PLUGIN_API = Object.freeze({
+requestFactionOfficer:requestPdaFactionOfficer,
 core:global.SLINK_CORE,
 bindMuggingScoreSwitch(input, onError) { pdaMuggingScorePreference.bind(input, onError); },
 kal:Object.freeze({
@@ -2131,7 +2160,7 @@ armoryFilter:Object.freeze({
 factionOfficerIdentity:()=>global.SLINK_OC_PARTICIPANTS?.identity(validSession('permission'))||'',
 factionMemberIntel:ids=>{
   const session=validSession('permission'),own=dataState.caches.ownBattleStats;
-  const observer=Number(session?.userId??session?.user_id);
+  const observer=Number(sessionAccountId(session));
   if(!observer||!Array.isArray(ids)||ids.length>200)return {};
   const ownAt=Number(own?.accountId)===observer?Number(own?.statsAt)||0:0;
   return Object.fromEntries([...new Set(ids)].filter(id=>/^[1-9]\d{0,9}$/.test(id)).map(id=>{
@@ -2145,7 +2174,7 @@ travelRunPlanning:()=>{
   if(!moduleMonitoringEnabled('travel-run'))throw Error('Travel Run is paused in Access.');
   const current=PDA_ABROAD.status();
   const session=validSession('permission');
-  const account=session?.userId??session?.user_id;
+  const account=sessionAccountId(session);
   const bloodType=account&&hasScope('slink.adhd.alerts')?dataState.settings.plugins?.pageTools?.accounts?.[account]?.bloodType:null;
   return {rows:current.rows||[],fetchedAt:Number(current.fetchedAt)||0,countries:ABROAD_STOCKS.COUNTRIES,
     settings:{travelMethod:current.settings.travelMethod},bloodType,
@@ -2209,7 +2238,7 @@ openDashboard();
 });
 function pdaRecipeOwner(){
   const session=validSession('permission');
-  return session?.token&&hasScope('slink.adhd.alerts')?String(session.userId??session.user_id??''):'';
+  return session?.token&&hasScope('slink.adhd.alerts')?String(sessionAccountId(session)??''):'';
 }
 function pdaRecipes(){
   return pdaCrimeRecipeJournal ||= global.SLINK_ARSON_PAGE?.recipeJournal({load:()=>pdaPluginCache('crime-recipes',{}),save:value=>{
