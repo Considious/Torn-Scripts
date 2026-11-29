@@ -1,0 +1,130 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Script } from 'node:vm';
+import { transform } from 'esbuild';
+
+const root = dirname(fileURLToPath(import.meta.url));
+const addonGroupStarts = [
+  'src/addons/money-property.addon.js',
+  'src/addons/chat-giphy.addon.js',
+  'src/addons/qol-core.js',
+  'src/addons/inline-status.addon.js',
+  'src/addons/gym-guide.addon.js',
+];
+const boundary = '\n;\n';
+const sha256 = source => createHash('sha256').update(source, 'utf8').digest('hex');
+
+function groupAddons(paths) {
+  const groups = [];
+  let start = 0;
+  for (const path of addonGroupStarts) {
+    const end = paths.indexOf(path, start + 1);
+    if (end < 0) throw Error('PDA distribution add-on group start is missing or out of order: ' + path);
+    groups.push(paths.slice(start, end));
+    start = end;
+  }
+  return [...groups, paths.slice(start)];
+}
+
+function splitRuntime(source, count) {
+  const chunks = [];
+  let offset = 0;
+  for (let index = 1; index < count; index++) {
+    let end = Math.floor(index * source.length / count);
+    // Avoid breaking a UTF-16 surrogate pair when each payload is encoded as UTF-8.
+    const next = source.charCodeAt(end);
+    if (next >= 0xdc00 && next <= 0xdfff) end++;
+    chunks.push(source.slice(offset, end));
+    offset = end;
+  }
+  return [...chunks, source.slice(offset)];
+}
+
+async function minify(source, filename) {
+  new Script(source, { filename });
+  const { code } = await transform(source, {
+    loader: 'js',
+    sourcefile: filename,
+    minifyWhitespace: true,
+    minifyIdentifiers: true,
+    legalComments: 'inline',
+    sourcemap: false,
+  });
+  new Script(code, { filename });
+  return code;
+}
+
+export async function buildDistribution(sourceManifest, readSource = path => readFile(resolve(root, path), 'utf8')) {
+  const fragments = sourceManifest?.fragments;
+  const addons = Array.isArray(sourceManifest?.startupAddons) ? sourceManifest.startupAddons.map(addon => addon?.source) : [];
+  if (sourceManifest?.mode !== 'direct-source' || ![2, 3].includes(sourceManifest.storageProtocol) ||
+      !Array.isArray(fragments) || !fragments.length || !addons.length ||
+      !/^sha256-[a-f0-9]{64}$/.test(sourceManifest.revision)) {
+    throw Error('PDA distribution requires a current direct-source manifest.');
+  }
+  const paths = [...fragments, ...addons];
+  if (paths.some(path => typeof path !== 'string' || !/^src\/[A-Za-z0-9._/-]+$/.test(path) || path.includes('..')) ||
+      new Set(paths).size !== paths.length) throw Error('PDA distribution source paths must be safe and unique.');
+
+  const addonGroups = groupAddons(addons);
+  const inputs = new Map(await Promise.all(paths.map(async path => {
+    try {
+      const source = await readSource(path);
+      if (typeof source !== 'string' || !source.trim()) throw Error('source is empty');
+      return [path, source];
+    } catch (error) {
+      throw Error('Cannot read PDA distribution input ' + path + ': ' + error.message, { cause: error });
+    }
+  })));
+  const runtime = fragments.map(path => inputs.get(path)).join('');
+  const addonInputs = addons.map(path => inputs.get(path));
+  if (sourceManifest.revision !== 'sha256-' + sha256([runtime, ...addonInputs].join(boundary))) {
+    throw Error('PDA distribution source revision is stale. Run node build.mjs --write.');
+  }
+  const [runtimeSource, addonSources] = await Promise.all([
+    minify(runtime, 'runtime.min.js'),
+    Promise.all(addonGroups.map((group, index) =>
+      minify(group.map(path => inputs.get(path)).join(boundary), 'addons-' + (index + 1) + '.min.js'))),
+  ]);
+  // The launcher will reconstruct its current runtime/add-on cache shape from these files.
+  const runtimeParts = splitRuntime(runtimeSource, 4);
+  const executionSource = [runtimeParts.join(''), ...addonSources].join(boundary);
+  new Script(executionSource, { filename: 'SLINK_PDA_Compiled_Distribution.js' });
+  const files = new Map([
+    ...runtimeParts.map((source, index) => ['runtime-' + (index + 1) + '.min.js.part', source]),
+    ...addonSources.map((source, index) => ['addons-' + (index + 1) + '.min.js', source]),
+  ]);
+  const bundles = [...files].map(([path, source], index) => ({
+    path,
+    kind: index < runtimeParts.length ? 'runtime' : 'addon',
+    bytes: Buffer.byteLength(source, 'utf8'),
+    sha256: sha256(source),
+  }));
+  return {
+    files,
+    manifest: {
+      schema: 1,
+      mode: 'compiled',
+      revision: 'sha256-' + sha256(executionSource),
+      sourceRevision: sourceManifest.revision,
+      storageProtocol: sourceManifest.storageProtocol,
+      clientVersion: sourceManifest.clientVersion,
+      bundles,
+    },
+  };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.length !== 4 || process.argv[2] !== '--out') {
+    throw Error('Usage: node build-distribution.mjs --out <new directory>');
+  }
+  const out = resolve(process.argv[3]);
+  const sourceManifest = JSON.parse(await readFile(resolve(root, 'source-manifest.json'), 'utf8'));
+  const { files, manifest } = await buildDistribution(sourceManifest);
+  await mkdir(out);
+  await Promise.all([...files].map(([path, source]) => writeFile(resolve(out, path), source, { flag: 'wx' })));
+  await writeFile(resolve(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
+  console.log('Built ' + files.size + ' PDA distribution bundles. ' + manifest.revision);
+}
