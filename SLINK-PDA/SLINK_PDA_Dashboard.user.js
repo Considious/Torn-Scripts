@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.284
+// @version      0.4.285
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -430,6 +430,7 @@ async function collectBootstrap(){const[nativeData,e,catalog]=await Promise.all(
     set:(k,value)=>withNativeQuota('runtime cache metadata write',()=>store.set(k,value)),
     setMany:typeof store.setMany==='function'?values=>withNativeQuota('runtime cache segment write',()=>store.setMany(values)):null,
     list:typeof store.list==='function'?()=>store.list():null,
+    usage:typeof store.usage==='function'?()=>store.usage():null,
     delete:typeof store.delete==='function'?k=>store.delete(k):null,
     lock:globalThis.navigator?.locks?.request?lock:null
    },
@@ -685,6 +686,7 @@ function nativeRuntimeText(bundle){
 }
 function validRuntimeEntry(entry){
  return isRecord(entry)&&runtimeDigestPattern.test(entry.digest)&&typeof entry.revision==='string'&&
+  (entry.webOnly===undefined||entry.webOnly===true)&&
   [2,3].includes(entry.storageProtocol)&&Number.isSafeInteger(entry.length)&&entry.length>0&&
   Math.ceil(entry.length/runtimePartLength)<=runtimeMaxParts;
 }
@@ -741,8 +743,9 @@ async function readNativeRuntime(store){
  const rejected=sessionGet(rejectedRevision);
  for(const entry of [meta?.active,meta?.previous]){
   if(!entry||entry.revision===rejected)continue;
-  const web=await boundStartup((async()=>verifyRuntimeEntry(await readRuntimeWebCache(entry),entry))(),400).catch(()=>null);
+  const web=await boundStartup((async()=>verifyRuntimeEntry(await readRuntimeWebCache(entry),entry))(),entry.webOnly?1200:400).catch(()=>null);
   if(web)return{bundle:web,entry,meta};
+  if(entry.webOnly)continue;
   const native=await boundStartup((async()=>{
    const text=await readRuntimeParts(store,entry);
    const bundle=await verifyRuntimeEntry(text,entry);
@@ -772,6 +775,11 @@ async function persistNativeRuntime(store,bundle,observed){
  const text=nativeRuntimeText(bundle),digest=await stageDigest(text);
  const entry={revision:bundle.revision,storageProtocol:bundle.storageProtocol,digest,length:text.length};
  if(!validRuntimeEntry(entry))return false;
+ const usage=store.usage?await boundStartup(store.usage(),300).catch(()=>null):null;
+ if(Number.isSafeInteger(usage?.quota)&&usage.quota>0&&Number.isSafeInteger(usage?.used)&&usage.used>=0&&
+    new TextEncoder().encode(text).byteLength>usage.quota-usage.used){
+  return persistRuntimeWebOnly(store,text,entry,observed);
+ }
  const committed=await store.lock(async()=>{
   const current=await readRuntimeMetadata(store);
   // A slower page cannot replace a runtime published after that page read the index.
@@ -806,8 +814,28 @@ async function persistNativeRuntime(store,bundle,observed){
  if(committed)await boundStartup(writeRuntimeWebCache(text,digest),1000).catch(()=>{});
  return committed;
 }
+async function persistRuntimeWebOnly(store,text,entry,observed){
+ if(!globalThis.caches||typeof Response!=='function')return false;
+ // Verify the browser copy before choosing it in the native index. Keep the
+ // last native-backed runtime available if the WebView evicts the browser copy.
+ await boundStartup(writeRuntimeWebCache(text,entry.digest),1500);
+ if(!await boundStartup((async()=>verifyRuntimeEntry(await readRuntimeWebCache(entry),entry))(),1500))return false;
+ return store.lock(async()=>{
+  const current=await readRuntimeMetadata(store);
+  if(current?.active.digest!==observed.meta?.active.digest)return false;
+  if(current?.active.digest===entry.digest&&!current.active.webOnly)return true;
+  const previous=[observed.entry,current?.active,current?.previous].find(item=>item&&!item.webOnly)||null;
+  const next={schema:1,active:{...entry,webOnly:true},previous,legacyRetired:current?.legacyRetired===true};
+  await store.set(runtimeMetaKey,next);
+  const saved=await readRuntimeMetadata(store);
+  if(saved?.active.digest!==entry.digest||!saved.active.webOnly||saved.previous?.digest!==previous?.digest){
+   throw Error('PDA did not confirm the SLINK runtime index.');
+  }
+  return true;
+ });
+}
 async function retireLegacyRuntime(store,entry){
- if(!store.lock||!store.list||!store.delete)return;
+ if(entry.webOnly||!store.lock||!store.list||!store.delete)return;
  await store.lock(async()=>{
   const current=await readRuntimeMetadata(store);
   if(current?.active.digest!==entry.digest||current.legacyRetired)return;
@@ -831,9 +859,9 @@ async function saveStaged(bundle){
  if(store){
   if(!store.lock)return false;
   await verifyNativeRuntime(bundle);
+  await boundStartup(writeRuntimeWebCache(text,digest),1500);
   return store.lock(async()=>{
    const previous=await store.get(stageMeta);
-   await boundStartup(writeRuntimeWebCache(text,digest),1500);
    await store.set(stageMeta,{revision:bundle.revision,digest});
    const saved=await store.get(stageMeta);
    if(saved?.digest!==digest||saved?.revision!==bundle.revision)return false;

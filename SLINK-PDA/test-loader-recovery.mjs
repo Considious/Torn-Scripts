@@ -14,7 +14,7 @@ const bundle={schema:1,storageProtocol:3,revision:'new',signature:'cached',runti
 const sha256=text=>createHash('sha256').update(text,'utf8').digest('hex');
 const nativeSource=label=>'/*'+(label+'🙂').repeat(26000)+'*/';
 const nativeRevision=label=>'sha256-'+sha256([nativeSource(label).repeat(2),addon].join('\n;\n'));
-async function run({cache=null,checked=null,hint='',refuse=false,denyAll=false,native=true,stageStore=null,meta=null,failExecution=false,pda=null,session=new Map(),label='A',hasLocks=true,beforeManifest,waitForStage=false}={}) {
+async function run({cache=null,checked=null,hint='',refuse=false,denyAll=false,native=true,stageStore=null,meta=null,failExecution=false,pda=null,session=new Map(),label='A',hasLocks=true,beforeManifest,beforeCachePut,waitForStage=false}={}) {
  const saved=new Map([['slink-pda-dashboard:data:v1',{settings:{alerts:{off:true}},targets:{42:{note:'retain'}},_savedAt:10}]]);
  const original=JSON.stringify(saved.get('slink-pda-dashboard:data:v1'));
  if(cache)saved.set(cacheKey,cache);if(checked)saved.set(cacheKey+':update-check',checked);
@@ -40,7 +40,7 @@ async function run({cache=null,checked=null,hint='',refuse=false,denyAll=false,n
    createElement:()=>({style:{},addEventListener(){},remove(){banner=null;}}),body:{appendChild:node=>{banner=node;}}},
   GM_getValue:async(key,fallback)=>saved.has(key)?saved.get(key):fallback,GM_setValue:async(key,value)=>saved.set(key,value),
    PDA_evaluateJavascript:async code=>{executions++;events.push('execute');executedRevisions.push(code.match(/"sourceRevision":"([^"]+)"/)?.[1]);if(failExecution)throw Error('Bad fixture release');host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}};
- if(stageStore)Object.assign(context,{crypto:webcrypto,Response,caches:{open:async()=>({put:async(url,r)=>stageStore.set(url,await r.text()),match:async url=>stageStore.has(url)?new Response(stageStore.get(url)):null,delete:async url=>stageStore.delete(url)})}});
+ if(stageStore)Object.assign(context,{crypto:webcrypto,Response,caches:{open:async()=>({put:async(url,r)=>{await beforeCachePut?.();stageStore.set(url,await r.text());},match:async url=>stageStore.has(url)?new Response(stageStore.get(url)):null,delete:async url=>stageStore.delete(url)})}});
   if(pda)Object.assign(context,{PDA_storage:pda.store,crypto:webcrypto,navigator:hasLocks?{locks:pda.locks}:{}});
  if(native)context.PDA_httpGet=download;
  else context.fetch=async url=>{const response=await download(url);return{ok:true,status:response.status,text:async()=>response.data};};
@@ -164,6 +164,45 @@ assert.equal(discovered.events[0],'execute','Checking for updates must follow wa
 assert.equal(discovered.session.get(cacheKey+':pending'),'staged:'+nativeRevision('B'));
 const bootStaged=await run({pda:stagedPda,stageStore:nativeStaging,session:discovered.session,denyAll:true});
 assert.deepEqual(bootStaged.executedRevisions,[nativeRevision('B')]);assert.equal(bootStaged.requests.length,0);
+
+const cacheLockPda=nativeFixture(),slowBrowserCache=new Map();
+await run({pda:cacheLockPda,stageStore:slowBrowserCache});
+await cacheLockPda.idle();
+let markCacheWrite,releaseCacheWrite;
+const cacheWriteStarted=new Promise(resolve=>{markCacheWrite=resolve;});
+const cacheWriteBlocked=new Promise(resolve=>{releaseCacheWrite=resolve;});
+const stagingSlowly=run({pda:cacheLockPda,stageStore:slowBrowserCache,label:'B',waitForStage:true,
+ beforeCachePut:()=>{markCacheWrite();return cacheWriteBlocked;}});
+await cacheWriteStarted;
+try{
+ const settingsLockAvailable=await Promise.race([
+  cacheLockPda.locks.request('slink-pda-recovered-settings-v2',()=>true),
+  new Promise(resolve=>setTimeout(()=>resolve(false),200)),
+ ]);
+ assert.equal(settingsLockAvailable,true,'Slow browser cache I/O must not hold the native settings lock');
+}finally{releaseCacheWrite();}
+assert.equal((await stagingSlowly).session.get(cacheKey+':pending'),'staged:'+nativeRevision('B'));
+
+const nearlyFull=nativeFixture(),nearlyFullCache=new Map();
+await run({pda:nearlyFull,stageStore:nearlyFullCache});
+const lowSpacePrior=structuredClone(nearlyFull.data.get(indexKey));
+// A tiny remaining quota forces the browser cache path even with the small fixture runtime.
+nearlyFull.store.usage=async()=>({used:10484760,quota:10485760});
+nearlyFull.failParts=true;
+const writeCount=nearlyFull.writes.length;
+const lowSpaceUpdate=await run({pda:nearlyFull,stageStore:nearlyFullCache,hint:'fetch:'+nativeRevision('B'),label:'B'});
+assert.deepEqual(lowSpaceUpdate.executedRevisions,[nativeRevision('B')]);
+const lowSpaceIndex=nearlyFull.data.get(indexKey);
+assert.equal(lowSpaceIndex.active.revision,nativeRevision('B'));
+assert.equal(lowSpaceIndex.active.webOnly,true);
+assert.equal(lowSpaceIndex.previous.digest,lowSpacePrior.active.digest);
+assert(!nearlyFull.writes.slice(writeCount).some(key=>key.startsWith(partPrefix)),'Low-space promotion must not write new runtime segments');
+const lowSpaceReload=await run({pda:nearlyFull,stageStore:nearlyFullCache,session:new Map(lowSpaceUpdate.session),denyAll:true});
+assert.deepEqual(lowSpaceReload.executedRevisions,[nativeRevision('B')]);
+assert.equal(lowSpaceReload.requests.length,0);
+const afterEviction=await run({pda:nearlyFull,stageStore:new Map(),session:new Map(lowSpaceUpdate.session),denyAll:true});
+assert.deepEqual(afterEviction.executedRevisions,[nativeRevision('A')]);
+assert.deepEqual(nearlyFull.data.get(nearlyFull.settingsKey),nearlyFull.settings);
 
 const legacyPda=nativeFixture(),legacyWebCache=new Map();
 const legacySource=nativeSource('L').repeat(2);
