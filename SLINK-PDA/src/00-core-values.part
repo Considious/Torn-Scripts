@@ -1,0 +1,43 @@
+(function installCoreValues(global) {
+  'use strict';
+
+  // Authoritative source for src/core/shared-values.js in SLINK-Browser-Extension.
+  const core = global.SLINK_CORE ??= Object.create(null);
+  const tornOrigin = 'https://www.torn.com';
+
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+  }
+
+  function playerId(value) {
+    const id = Number(value);
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }
+
+  function profileUrl(value) {
+    const id = playerId(value);
+    return id === null ? '' : tornOrigin + '/profiles.php?XID=' + id;
+  }
+
+  function attackUrl(value) {
+    const id = playerId(value);
+    return id === null ? '' : tornOrigin + '/page.php?sid=attack&user2ID=' + id;
+  }
+
+  function sessionAccountId(session) {
+    return session?.userId ?? session?.user_id ?? null;
+  }
+
+  core.values ??= Object.freeze({ finite, escapeHtml, playerId, profileUrl, attackUrl, sessionAccountId });
+})(globalThis);

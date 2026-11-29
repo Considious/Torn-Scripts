@@ -6,7 +6,7 @@
   const compare=pda?.compare??ext.core.moneyProperty.bankComparison;
   const load=pda?.load??(async()=> (await ext.core.messaging.send('bank.preview.load')).planner);
   const isBank=()=>new URLSearchParams(location.hash.replace(/^#\/?\??/,'')).get('p')==='bank';
-  const create=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
+  const { el: create, observeDom } = g.SLINK_CORE.dom;
   const format=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
   let panel=null,observer=null;
   function mount(target){
@@ -53,10 +53,14 @@
     target.prepend(section);
   }
   function sync(){
-    if(!isBank()){observer?.disconnect();observer=null;panel?.remove();panel=null;return;}
+    if(!isBank()){observer?.dispose();observer=null;panel?.remove();panel=null;return;}
     const target=document.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap');
     if(target)mount(target);
-    if(!observer&&document.body){observer=new MutationObserver(sync);observer.observe(document.body,{childList:true,subtree:true});}
+    if (!observer && document.body) {
+      observer = observeDom({ target: document.body, active: () => !document.hidden && isBank(), onRender: sync });
+    }
   }
-  g.addEventListener('hashchange',sync);sync();
+  g.addEventListener('hashchange',sync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) observer?.schedule(); });
+  sync();
 })(globalThis);

@@ -29,6 +29,7 @@
 // ==/UserScript==
 (function installSlinkPdaDashboard(global) {
 'use strict';
+const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
 const BUILD = String(global.__SLINK_PDA_BOOTSTRAP__?.sourceRevision || 'direct-source').slice(0, 24);
 const HOST_ID = 'slink-pda-dashboard-host';
 if (global.SLINK_PDA_DASHBOARD?.build===BUILD && document.getElementById(HOST_ID)?.dataset?.slinkReady==='true') {
@@ -386,11 +387,6 @@ const countryByCode = new Map(COUNTRIES.map(country => [country.code, country]))
 const countryByName = new Map(COUNTRIES.map(country => [key(country.name), country]));
 function key(value) {
 return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
-}
-function finite(value) {
-if (value === null || value === undefined || value === '') return null;
-const number = Number(value);
-return Number.isFinite(number) ? number : null;
 }
 function timestamp(value, fallback = 0) {
 if (value === null || value === undefined || value === '') return Math.max(0, Number(fallback) || 0);
@@ -1700,12 +1696,14 @@ if(responseBody&&typeof responseBody==='object')parsed=responseBody;
 else try {parsed=JSON.parse(String(responseBody||'null'));}catch{if(!status||status>=200&&status<300)throw pdaJsonResponseError(url,response,'invalid JSON','PDA native');}
 if(parsed===null)throw pdaJsonResponseError(url,response,'empty response','PDA native');
 if (status && (status < 200 || status >= 300)) {
-const error = new Error(parsed?.user_message || parsed?.error?.message || parsed?.error || response?.statusText || `HTTP ${status}`);
-error.status = status;
-error.body = parsed;
-throw error;
+throw pdaHttpFailure(url, status, parsed, 'PDA native', response?.statusText);
 }
 return parsed ?? {};
+}
+function pdaHttpFailure(url, status, body, transport, statusText) {
+return Object.assign(new Error(global.SLINK_ERRORS.httpMessage(body, status, statusText)), {
+status, body, transport, hostname:new URL(url).hostname
+});
 }
 // Report only response metadata, never key-bearing URLs, headers, bodies or tokens.
 function pdaJsonResponseError(url,response,reason,transport) {
@@ -1789,10 +1787,7 @@ onload(response) {
 let parsed = null;
 try { parsed = JSON.parse(String(response.responseText || 'null')); } catch { if(Number(response.status)>=200&&Number(response.status)<300){reject(pdaJsonResponseError(url,response,'invalid JSON','PDA userscript HTTP'));return;} }
 if (Number(response.status) < 200 || Number(response.status) >= 300) {
-const error = new Error(parsed?.user_message || parsed?.error?.message || parsed?.error || `HTTP ${response.status}`);
-error.status = Number(response.status) || 0;
-error.body = parsed;
-reject(error);
+reject(pdaHttpFailure(url, Number(response.status) || 0, parsed, 'PDA userscript HTTP'));
 return;
 }
 resolve(parsed ?? {});
@@ -1806,10 +1801,7 @@ return global.fetch(url, { method, headers, body, cache:'no-store', credentials:
 let parsed = null;
 try { parsed = await response.json(); } catch { if(response.ok)throw pdaJsonResponseError(url,{status:response.status,responseHeaders:response.headers},'invalid JSON','browser HTTP'); }
 if (!response.ok) {
-const error = new Error(parsed?.user_message || parsed?.error?.message || parsed?.error || `HTTP ${response.status}`);
-error.status = response.status;
-error.body = parsed;
-throw error;
+throw pdaHttpFailure(url, response.status, parsed, 'browser HTTP');
 }
 return parsed ?? {};
 });
@@ -1878,13 +1870,13 @@ const ACCESS_HISTORY_KEY='slink-pda:access-usage:v1';
 const accessTelemetry=global.SLINK_ACCESS_USAGE;
 let accessHistory=[];
 let accessHistoryWriteAt=0;
-try{accessHistory=accessTelemetry.prune(JSON.parse(global.localStorage.getItem(ACCESS_HISTORY_KEY)||'[]'));}catch{}
+try{accessHistory=accessTelemetry.prune(global.SLINK_CORE.browserCache.read(ACCESS_HISTORY_KEY, []));}catch{}
 function noteAccessRequest(event){
  const observed=accessTelemetry.event(event);if(!observed)return;
  accessHistory.push(observed);
  if(event.at-accessHistoryWriteAt<10000)return;
  accessHistory=accessTelemetry.prune(accessHistory,event.at);accessHistoryWriteAt=event.at;
- try{global.localStorage.setItem(ACCESS_HISTORY_KEY,JSON.stringify(accessHistory));}catch{/* Telemetry is never required to reserve API capacity. */}
+ global.SLINK_CORE.browserCache.write(ACCESS_HISTORY_KEY, accessHistory);
 }
 function adminMaintenanceBlocked(){
  return Object.values(dataState.sessions||{}).some(session=>(session?.scopes||[]).some(scope=>scope==='admin.*'||scope==='*'));
@@ -1973,10 +1965,6 @@ request:(kind,key)=>tornJson(kind==='personal'?'/v2/user?selections=battlestats,
 return sharedDataProvider;
 }
 
-function validPlayerIntelligenceId(value) {
-const parsed = Number(value);
-return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
 function normalizePlayerIntelligenceState(value) {
 const text = String(value || '').trim();
 const lower = text.toLowerCase();
@@ -2480,8 +2468,8 @@ if (!current) return [];
 const previous = runtime.observed[id] || null;
 runtime.observed[id] = current;
 if (!previous) return [];
-const profile = `https://www.torn.com/profiles.php?XID=${target.playerId}`;
-const attack = `https://www.torn.com/page.php?sid=attack&user2ID=${target.playerId}`;
+const profile = profileUrl(target.playerId);
+const attack = attackUrl(target.playerId);
 const links = [['Profile', profile], ['Attack', attack]];
 const alerts = [];
 if (previous.state !== current.state && current.state !== 'Unknown') {

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {test} from 'node:test';import fs from 'node:fs';import vm from 'node:vm';
 const context=vm.createContext({module:{exports:{}}});vm.runInContext(fs.readFileSync(new URL('./src/addons/travel-run.js',import.meta.url),'utf8'),context);const raw=context.module.exports;const T={...raw,feedbackOutcome(...args){const result=raw.feedbackOutcome(...args);return result===null?null:JSON.parse(JSON.stringify(result));}};
-const runtime=fs.readFileSync(new URL('./src/00-runtime-core.part',import.meta.url),'utf8');let snippet='';for(const line of runtime.slice(runtime.indexOf('const ABROAD_STOCKS = (() => {')).split('\n')){snippet+=line+'\n';try{new vm.Script(snippet);break;}catch{}}const core=vm.createContext({});vm.runInContext(snippet+'globalThis.abroad=ABROAD_STOCKS;',core);
+const runtime=fs.readFileSync(new URL('./src/00-runtime-core.part',import.meta.url),'utf8');let snippet='';for(const line of runtime.slice(runtime.indexOf('const ABROAD_STOCKS = (() => {')).split('\n')){snippet+=line+'\n';try{new vm.Script(snippet);break;}catch{}}const core=vm.createContext({});
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),core);
+core.finite = core.SLINK_CORE.values.finite;
+vm.runInContext(snippet+'globalThis.abroad=ABROAD_STOCKS;',core);
 const now=Date.UTC(2026,10,22,12),countries=core.abroad.COUNTRIES;
 const row=(country,item,id,quantity,cost,at=now)=>({countryCode:country,itemName:item,itemId:id,sources:{yata:{quantity,cost,updatedAt:at}}});
 const snapshot={countries,settings:{travelMethod:'airstrip'},rows:[row('mex','Flower',1,30,100),row('can','Xanax',2,12,500),row('can','Flower',1,30,200)],catalog:{pricesAt:now,items:[{id:1,marketPrice:600},{id:2,marketPrice:1000}]}};

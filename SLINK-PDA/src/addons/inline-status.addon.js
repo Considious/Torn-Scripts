@@ -35,7 +35,7 @@
       war:scope('slink.war')&&war&&Number(war.ownFactionId)===Number(session.factionId)?war:null};
   }
 
- let data=null,virus=null,company=null,sidebar=null,running=false,dirty=false,queued=false,checking=false,lastVirusAttempt=0,companyAttempt='';
+ let data=null,virus=null,company=null,sidebar=null,running=false,dirty=false,checking=false,lastVirusAttempt=0,companyAttempt='';
  const visible=()=>document.visibilityState!=='hidden';
  function paint(){
   if(!visible())return;
@@ -112,9 +112,13 @@
   }while(dirty&&visible());}catch{data=null;}
   finally{running=false;paint();void checkData();}
  }
- function schedule(){if(queued||!visible())return;queued=true;requestAnimationFrame(()=>{queued=false;paint();});}
  function start(){
-  new MutationObserver(records=>{if(sidebar&&!sidebar.isConnected||records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches('[class*="userInformation___"]')||n.querySelector('[class*="userInformation___"]')))))schedule();}).observe(document.body,{childList:true,subtree:true});
+  g.SLINK_CORE.dom.observeDom({
+   target: document.body,
+   active: visible,
+   filter: records => sidebar&&!sidebar.isConnected||records.some(r=>[...r.addedNodes].some(n=>n.nodeType===1&&(n.matches('[class*="userInformation___"]')||n.querySelector('[class*="userInformation___"]')))),
+   onRender: paint
+  });
   void refresh();
  }
  if(ext)g.chrome?.storage?.onChanged?.addListener(changes=>{if(['access.session.v1','adhd.runtime.v1','company.runtime.v1','war.activeWar.v1',companyKey].some(k=>Object.hasOwn(changes,ext.core.storage.fullKey(k)))||data&&Object.hasOwn(changes,ext.core.storage.fullKey('qol.page-tools.v1:'+data.owner)))void refresh();});

@@ -41,7 +41,12 @@
   return {id:'SLINK_REQUEST_FAILED',message:text,provider:p,status,retryAfterMs};
  }
  function message(error,options){return describe(error,options).message;}
+ function httpMessage(body, status, statusText, includeDetail = false) {
+  const primary = redact(body?.user_message || body?.error?.message || body?.error || statusText || `HTTP ${status}`);
+  const detail = includeDetail && !body?.user_message && typeof body?.detail === 'string' ? redact(body.detail.trim()) : '';
+  return detail && !primary.includes(detail) ? `${primary} (${detail})` : primary;
+ }
  function annotateBody(data,options={}){if(!data||typeof data!=='object'||!data.error)return data;const info=describe({error:data.error,code:data.code,...options},options);return {...data,user_message:info.message,error_code:info.id,...(typeof data.error==='object'?{error:{...data.error,message:info.message}}:{})};}
  function response(data,status=200,options={}){if(!data||typeof data!=='object'||(!data.error&&data.ok!==false))return data;const info=describe({error:data.error||data.reason,status,...options},options);let err=data.error;if(typeof err==='string')err=redact(err);else if(err&&typeof err==='object'){err={...err};for(const k of ['message','error','detail'])if(typeof err[k]==='string')err[k]=redact(err[k]);}return {...data,...(data.error?{error:err}:{}),user_message:info.message,error_code:info.id};}
- global.SLINK_ERRORS=Object.freeze({raw,redact,describe,message,annotateBody,response});
+ global.SLINK_ERRORS=Object.freeze({raw,redact,describe,message,httpMessage,annotateBody,response});
 })(globalThis);

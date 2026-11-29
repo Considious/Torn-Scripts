@@ -1,6 +1,7 @@
 (function installCrimeLifecycle(global) {
   'use strict';
 
+  // Authoritative source for src/core/crime-lifecycle.js in SLINK-Browser-Extension.
   const doc = global.document;
   const helpers = new Set();
   let observer = null;
@@ -22,10 +23,28 @@
     return doc.querySelector('#mainContainer') || doc.body;
   }
 
+  function report(helper, phase) {
+    global.console?.warn?.('[SLINK] Crime helper ' + helper.name + ' failed during ' + phase + '.');
+  }
+
+  function eligible(helper, crime) {
+    if (helper.name !== crime) return false;
+    try { return helper.eligible(); }
+    catch { report(helper, 'eligibility'); return false; }
+  }
+
+  function stop(helper) {
+    helper.active = false;
+    helper.scope = null;
+    helper.root = null;
+    try { helper.stop(); }
+    catch { report(helper, 'cleanup'); }
+  }
+
   function visibleRoot(selector, scope = contentRoot()) {
     for (const candidate of [].concat(selector)) {
       const root = Array.from(scope?.querySelectorAll(candidate) || []).find(node =>
-        !node.closest('[hidden],[aria-hidden="true"]') && node.getClientRects().length > 0
+        global.SLINK_CORE.dom.isVisible(node)
       );
       if (root) return root;
     }
@@ -44,7 +63,7 @@
     const crime = currentCrime();
     const scope = contentRoot();
     for (const helper of helpers) {
-      const active = helper.name === crime && helper.eligible();
+      const active = eligible(helper, crime);
       if (active !== helper.active || active && scope !== helper.scope) {
         schedule();
         return;
@@ -81,18 +100,20 @@
     const crime = watching ? currentCrime() : null;
     const scope = watching ? contentRoot() : null;
     for (const helper of helpers) {
-      if (helper.name !== crime || !helper.eligible()) {
-        if (helper.active) helper.stop();
-        helper.active = false;
-        helper.scope = null;
-        helper.root = null;
+      if (!eligible(helper, crime)) {
+        if (helper.active) stop(helper);
         continue;
       }
-      if (helper.active && helper.scope !== scope) helper.stop();
+      if (helper.active && helper.scope !== scope) stop(helper);
       helper.active = true;
       helper.scope = scope;
-      helper.root = helper.selector ? visibleRoot(helper.selector, scope) : null;
-      helper.sync(helper.root);
+      try {
+        helper.root = helper.selector ? visibleRoot(helper.selector, scope) : null;
+        helper.sync(helper.root);
+      } catch {
+        report(helper, 'render');
+        stop(helper);
+      }
     }
   }
 
@@ -116,16 +137,16 @@
     [doc, 'visibilitychange', reconcile]
   ];
 
-  function connect(name, { eligible, sync, stop, selector }) {
+  function connect(name, { eligible, sync, stop: cleanup, selector }) {
     const matchSelector = selector ? [].concat(selector).join(',') : null;
-    const helper = { name, eligible, sync, stop, selector, matchSelector, active: false, scope: null, root: null };
+    const helper = { name, eligible, sync, stop: cleanup, selector, matchSelector, active: false, scope: null, root: null };
     if (!helpers.size) for (const [target, event, listener] of events) target?.addEventListener(event, listener);
     helpers.add(helper);
     return {
       sync: reconcile,
       dispose() {
         if (!helpers.delete(helper)) return;
-        stop();
+        stop(helper);
         if (!helpers.size) {
           for (const [target, event, listener] of events) target?.removeEventListener(event, listener);
           if (frame !== null) global.cancelAnimationFrame(frame);
@@ -137,5 +158,5 @@
     };
   }
 
-  global.SLINK_CRIME_LIFECYCLE = Object.freeze({ connect, currentCrime, contentRoot, visibleRoot });
+  global.SLINK_CRIME_LIFECYCLE = Object.freeze({ connect, currentCrime, contentRoot, visibleRoot, sync: reconcile });
 })(globalThis);

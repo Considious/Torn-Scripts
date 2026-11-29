@@ -10,7 +10,11 @@ const close = source.indexOf('\n})();', start);
 if (start < 0 || close < 0) throw new Error('Abroad Stocks core block was not found.');
 const snippet = source.slice(start, close + '\n})();'.length) + '\nglobalThis.__ABROAD_STOCKS__ = ABROAD_STOCKS;';
 const context = { globalThis:null, Intl, Date };
+vm.createContext(context);
 context.globalThis = context;
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
+context.finite = context.SLINK_CORE.values.finite;
+
 vm.runInNewContext(snippet, context, { filename:'src/00-runtime-core.part#abroad-stocks' });
 const abroad = context.__ABROAD_STOCKS__;
 const assert = (condition, message) => { if (!condition) throw new Error(message); };

@@ -5,6 +5,7 @@ import {runInNewContext} from 'node:vm';
 
 for(const path of ['./src/00-ranked-gear-panel.part']){
  const scope={URL,URLSearchParams};
+ runInNewContext(readFileSync(new URL('./src/00-core-cache.part',import.meta.url),'utf8'),scope);
  runInNewContext(readFileSync(new URL(path,import.meta.url),'utf8'),scope);
  const {bazaarLink,highlightBazaar,rankedConfirmationMatches}=scope.SLINK_RANKED_GEAR;
  test(path+' narrows Item Market search and marks only the opened exact roll',()=>{

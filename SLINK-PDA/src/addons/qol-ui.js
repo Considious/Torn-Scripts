@@ -10,7 +10,7 @@
     const changed=new Set();
     const active=()=>!stopped&&allowed&&(!host.allowed||host.allowed())&&doc.visibilityState!=='hidden'&&doc.hasFocus();
     const route=()=>{const u=new URL(global.location.href);return u.pathname==='/item.php'?'inventory':u.pathname==='/factions.php'&&(/armoury|armory/i.test(u.hash)||doc.querySelector('.armoury-tabs,.armoury-points-wrap,#faction-armoury-tabs'))?'armory':null;};
-    function node(tag,text,attrs={}){const el=doc.createElement(tag);if(text!==undefined)el.textContent=text;for(const [k,v]of Object.entries(attrs))el.setAttribute(k,String(v));return el;}
+    function node(tag, text, attrs) { return global.SLINK_CORE.dom.el(tag, text, attrs, doc); }
     function button(label,fn,attrs={}){const b=node('button',label,{type:'button',...attrs});b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();Promise.resolve(fn(event)).catch(error=>notice(error.message||String(error)));});return b;}
     function notice(text){status=String(text||'');for(const el of [tray?.querySelector('[role="status"]'),manager?.querySelector('[role="status"]')])if(el)el.textContent=status;}
     function emit(){for(const fn of changed)fn(config);global.dispatchEvent(new Event('slink:qol-settings'));}

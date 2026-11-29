@@ -54,7 +54,9 @@ await assert.rejects(provider.catalog({key:'a',category:'flowers'}),/All-categor
 const intelContext=vm.createContext({console});
 
 const pdaCore=fs.readFileSync(new URL('src/00-runtime-core.part',root),'utf8');
-vm.runInContext(pdaCore.slice(pdaCore.indexOf('function validPlayerIntelligenceId('),pdaCore.indexOf('function effectivePlayerIntelligenceStatus(')),intelContext);
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),intelContext);
+intelContext.validPlayerIntelligenceId = intelContext.SLINK_CORE.values.playerId;
+vm.runInContext(pdaCore.slice(pdaCore.indexOf('function normalizePlayerIntelligenceState('),pdaCore.indexOf('function effectivePlayerIntelligenceStatus(')),intelContext);
 const pdaIntel={normalizeRecord:intelContext.normalizePlayerIntelligenceRecord,mergeRecord:intelContext.mergePlayerIntelligenceRecord};
 function verifyIntel(core){
  let row=core.normalizeRecord({playerId:42,name:'Fresh',level:30,state:'Okay',battleStatsEstimate:500,bountyCount:3,bountyTotal:1000,observedAt:200,source:'new'});

@@ -15,7 +15,7 @@ vm.runInContext(core.slice(core.indexOf('async function requestJsonRaw('),core.i
 for(const t of ['native','gm','fetch']){
  transport=t;context.GM_API.request=t==='gm'?options=>queueMicrotask(()=>options.onload(payload())):null;
  kind='api';const body=await context.requestJsonRaw('https://api.torn.com/v2/user');assert.equal(body.error.code,5);assert.equal(body.error.error,'Too many requests');assert.match(body.error.message,/Torn request allowance/);
- kind='http';await assert.rejects(context.requestJsonRaw('https://api.torn.com/v2/user'),e=>{assert.equal(e.status,503);assert.match(context.SLINK_ERRORS.message(e),/HTTP 503/);return true;});
+ kind='http';await assert.rejects(context.requestJsonRaw('https://api.torn.com/v2/user'),e=>{assert.equal(e.status,503);assert.equal(e.hostname,'api.torn.com');assert.equal(e.transport,{native:'PDA native',gm:'PDA userscript HTTP',fetch:'browser HTTP'}[t]);assert.match(context.SLINK_ERRORS.message(e),/HTTP 503/);return true;});
  kind='html';await assert.rejects(context.requestJsonRaw('https://api.torn.com/v2/user'),e=>context.SLINK_ERRORS.describe(e).id==='SLINK_INVALID_RESPONSE');
 }
 // Retain native-to-GM fallback despite changing the user-facing wording.

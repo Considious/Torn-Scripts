@@ -1,5 +1,13 @@
 adoptPdaLegacyIntelligence();
-let pdaArsonHelper=null,pdaPickpocketHelper=null,pdaCrackingHelper=null,pdaDisposalHelper=null,pdaForgeryHelper=null,pdaHustlingHelper=null,pdaScammingHelper=null,pdaCrimeRecipeJournal=null,pdaCrimeRecipeSync=null;
+let pdaArsonHelper=null,pdaCrimeRecipeJournal=null,pdaCrimeRecipeSync=null;
+const pdaCrimeHelpers = {
+  disposal: { globalName: 'SLINK_DISPOSAL', controller: null },
+  forgery: { globalName: 'SLINK_FORGERY', controller: null },
+  hustling: { globalName: 'SLINK_HUSTLING', controller: null },
+  scamming: { globalName: 'SLINK_SCAMMING', controller: null },
+  cracking: { globalName: 'SLINK_CRACKING', controller: null },
+  pickpocket: { globalName: 'SLINK_PICKPOCKET', controller: null }
+};
 function shouldRenderPdaModule(name) {
 const dirty=shouldRenderPdaModule.dirty ||= new Set();
 if (!dashboardOpen || !pdaDomActive() || activeModuleName() !== name) { dirty.add(name); return false; }
@@ -1608,28 +1616,28 @@ scheduleRacingScan(0);
 listenPdaAction(overlay,'change', async event => {
 if(event.target.matches('[data-forgery-helper-enabled]')){
 dataState.settings.alerts.forgeryHelperEnabled=event.target.checked===true;
-syncPdaForgeryHelper();await savePdaChanges();return;
+syncPdaCrimeHelper('forgery');await savePdaChanges();return;
 }
 if(event.target.matches('[data-hustling-helper-enabled]')){
 dataState.settings.alerts.hustlingHelperEnabled=event.target.checked===true;
-syncPdaHustlingHelper();await savePdaChanges();return;
+syncPdaCrimeHelper('hustling');await savePdaChanges();return;
 }
 if(event.target.matches('[data-scamming-helper-enabled]')){
 dataState.settings.alerts.scammingHelperEnabled=event.target.checked===true;
-syncPdaScammingHelper();await savePdaChanges();return;
+syncPdaCrimeHelper('scamming');await savePdaChanges();return;
 }
 if(event.target.matches('[data-disposal-helper-enabled]')){
 dataState.settings.alerts.disposalHelperEnabled=event.target.checked===true;
-syncPdaDisposalHelper();await savePdaChanges();return;
+syncPdaCrimeHelper('disposal');await savePdaChanges();return;
 }
 if(event.target.matches('[data-cracking-helper-enabled]')){
 dataState.settings.alerts.crackingHelperEnabled=event.target.checked===true;
-syncPdaCrackingHelper();
+syncPdaCrimeHelper('cracking');
 await savePdaChanges();return;
 }
 if(event.target.matches('[data-pickpocket-helper-enabled]')){
 dataState.settings.alerts.pickpocketHelperEnabled=event.target.checked===true;
-syncPdaPickpocketHelper();
+syncPdaCrimeHelper('pickpocket');
 await savePdaChanges();return;
 }
 if(event.target.matches('[data-arson-helper-enabled]')){
@@ -1954,13 +1962,7 @@ function syncPdaMuggingScores(active = pdaDomActive()) {
 }
 function syncPdaForeground(active=pdaDomActive()) {
 syncPdaMuggingScores(active);
-if(pdaArsonHelper)pdaArsonHelper.sync();
-if(pdaPickpocketHelper)pdaPickpocketHelper.sync();
-if(pdaCrackingHelper)pdaCrackingHelper.sync();
-if(pdaDisposalHelper)pdaDisposalHelper.sync();
-pdaForgeryHelper?.sync();
-pdaHustlingHelper?.sync();
-pdaScammingHelper?.sync();
+global.SLINK_CRIME_LIFECYCLE.sync();
 if (active===pdaForegroundActive) return;
 pdaForegroundActive=active;
 marketObserver.disconnect();guardian.disconnect();racingStateObserver?.disconnect();
@@ -2084,6 +2086,7 @@ const result=await access().central(path,force);if(path==='token')endpoint=globa
 return Object.freeze({central,view:Object.freeze({async get(){return state.factionNodeView||{};},async save(record){if(record.visible===false&&Object.keys(record).length===1){state.factionNodeView={...state.factionNodeView,visible:false};await writeState();return state.factionNodeView;}state.factionNodeView={visible:record.visible===true,view:['home','chat','admin'].includes(record.view)?record.view:'home',userId:Number(record.userId)||0,factionId:Number(record.factionId)||0,roomId:typeof record.roomId==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(record.roomId)?record.roomId:null,windows:(Array.isArray(record.windows)?record.windows:[]).filter(item=>item&&typeof item.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(item.id)).slice(0,12).map(item=>({id:item.id,minimized:item.minimized===true}))};await writeState();return state.factionNodeView;}}),request(url,options){const parsed=new URL(url);if(!endpoint||parsed.origin!==endpoint||!parsed.pathname.startsWith('/api/'))throw new Error('Faction chat request does not match the verified node.');return requestJson(url,options);},theme(){const style=global.getComputedStyle(host),out={};for(let i=0;i<style.length;i++){const key=style[i];if(key.startsWith('--slink-'))out[key]=style.getPropertyValue(key).trim();}out['--slink-panel']=out['--slink-panel-bg']||out['--slink-bg']||style.getPropertyValue('--s-panel').trim();return out;}});
 })();
 global.SLINK_PDA_PLUGIN_API = Object.freeze({
+core:global.SLINK_CORE,
 bindMuggingScoreSwitch(input, onError) { pdaMuggingScorePreference.bind(input, onError); },
 kal:Object.freeze({
  enabled:()=>moduleMonitoringEnabled('kal'),
@@ -2158,7 +2161,7 @@ inlineStatus:()=>{
     company:hasScope('slink.qol.company')&&c?.userId===Number(session.userId)?c:null,
     war:hasScope('slink.war')&&String(w?.activeWar?.warId).startsWith('rw_'+Number(session.factionId)+'_')?{...w.activeWar,detectedAt:w.at}:null};
 },
-accountId:()=>validSession('permission')?.userId??validSession('permission')?.user_id??null,
+accountId:()=>sessionAccountId(validSession('permission')),
 clientVersion:global.__SLINK_PDA_BOOTSTRAP__?.clientVersion||'',
 releaseInfo:async()=>{const c=pdaPluginCache('releaseInfo',{});if(c.at&&Date.now()-c.at<(c.value?.error?300000:21600000))return c.value;let value;try{value=await requestJson(URLS.permission+'/api/releases');if(value?.schema!==1)throw Error('Release information unavailable.');}catch{value={schema:1,error:'Update information is temporarily unavailable.'};}c.value=value;c.at=Date.now();return value;},
 register:registerPdaPlugin,
@@ -2225,48 +2228,35 @@ function syncPdaCrimeRecipes(){
   }),allowed).finally(()=>{pdaCrimeRecipeSync=null;});
   return pdaCrimeRecipeSync;
 }
-function syncPdaPickpocketHelper(){
-  if(dataState.settings.alerts.pickpocketHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaPickpocketHelper?.dispose();pdaPickpocketHelper=null;return;}
-  pdaPickpocketHelper ||= global.SLINK_PICKPOCKET?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts')});
-  pdaPickpocketHelper?.setEnabled(true);
-}
-function syncPdaCrackingHelper(){
-  if(dataState.settings.alerts.crackingHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaCrackingHelper?.dispose();pdaCrackingHelper=null;return;}
-  pdaCrackingHelper ||= global.SLINK_CRACKING?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts'),
-    loadShard:({length,bucket,page})=>requestJson(URLS.permission+'/api/cracking-dictionary/v1/'+length+'/'+bucket+'/'+page,{credentials:'omit',retries:0}),
-    contribution:{owner:()=>pdaRecipeOwner(),send:batch=>{
-      const session=validSession('permission');if(!session?.token||!pdaDomActive())throw Error('Verify Access to share confirmed answers.');
-      return requestJson(URLS.permission+'/api/cracking-dictionary/contribute',{method:'POST',headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:JSON.stringify(batch),retries:0});
-    }}});
-  pdaCrackingHelper?.setEnabled(true);
-}
-function syncPdaForgeryHelper(){
-  if(dataState.settings.alerts.forgeryHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaForgeryHelper?.dispose();pdaForgeryHelper=null;return;}
-  pdaForgeryHelper ||= global.SLINK_FORGERY?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts')});
-  pdaForgeryHelper?.setEnabled(true);
-}
-function syncPdaHustlingHelper(){
-  if(dataState.settings.alerts.hustlingHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaHustlingHelper?.dispose();pdaHustlingHelper=null;return;}
-  pdaHustlingHelper ||= global.SLINK_HUSTLING?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts')});
-  pdaHustlingHelper?.setEnabled(true);
-}
-function syncPdaScammingHelper(){
-  if(dataState.settings.alerts.scammingHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaScammingHelper?.dispose();pdaScammingHelper=null;return;}
-  pdaScammingHelper ||= global.SLINK_SCAMMING?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts')});
-  pdaScammingHelper?.setEnabled(true);
-}
-function syncPdaDisposalHelper(){
-  if(dataState.settings.alerts.disposalHelperEnabled!==true||!hasScope('slink.adhd.alerts')){pdaDisposalHelper?.dispose();pdaDisposalHelper=null;return;}
-  pdaDisposalHelper ||= global.SLINK_DISPOSAL?.connect({eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts')});
-  pdaDisposalHelper?.setEnabled(true);
+function syncPdaCrimeHelper(name) {
+  const helper = pdaCrimeHelpers[name];
+  if (dataState.settings.alerts[name + 'HelperEnabled'] !== true || !hasScope('slink.adhd.alerts')) {
+    helper.controller?.dispose();
+    helper.controller = null;
+    return;
+  }
+  if (!helper.controller) {
+    const definition = global[helper.globalName];
+    if (!definition) return;
+    const eligible = () => pdaDomActive() && hasScope('slink.adhd.alerts');
+    const options = { eligible };
+    if (name === 'cracking') {
+      options.loadShard = ({length,bucket,page}) => requestJson(URLS.permission+'/api/cracking-dictionary/v1/'+length+'/'+bucket+'/'+page,{credentials:'omit',retries:0});
+      options.contribution = {
+        owner: pdaRecipeOwner,
+        send(batch) {
+          const session = validSession('permission');
+          if (!session?.token || !pdaDomActive()) throw Error('Verify Access to share confirmed answers.');
+          return requestJson(URLS.permission+'/api/cracking-dictionary/contribute',{method:'POST',headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:JSON.stringify(batch),retries:0});
+        }
+      };
+    }
+    helper.controller = definition.connect(options);
+  }
+  helper.controller.setEnabled(true);
 }
 function syncPdaArsonHelper(){
-  syncPdaDisposalHelper();
-  syncPdaForgeryHelper();
-  syncPdaHustlingHelper();
-  syncPdaScammingHelper();
-  syncPdaCrackingHelper();
-  syncPdaPickpocketHelper();
+  for (const name of Object.keys(pdaCrimeHelpers)) syncPdaCrimeHelper(name);
   if(dataState.settings.alerts.arsonHelperEnabled!==true){pdaArsonHelper?.dispose();pdaArsonHelper=null;return;}
   const arsonPage=global.SLINK_ARSON_PAGE;
   if(arsonPage&&!pdaArsonHelper)pdaArsonHelper=arsonPage.connect({

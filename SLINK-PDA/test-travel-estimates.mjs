@@ -6,6 +6,8 @@ let source=fs.readFileSync(new URL(pda?'./src/00-runtime-core.part':'../src/core
 if(pda){const start=source.indexOf('const ABROAD_STOCKS = (() => {'),end=source.indexOf('\n})();',start);assert(start>=0&&end>start);source=source.slice(start,end+6)+'\nthis.abroad=ABROAD_STOCKS;';}
 const api={core:{},define(group,name,value){this[group][name]=value;}};
 const context=vm.createContext({SLINK_EXTENSION:api,Intl,Date});
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
+context.finite = context.SLINK_CORE.values.finite;
 vm.runInContext(source,context);
 const abroad=pda?context.abroad:api.core.abroadStocks;
 // Official Torn Wiki without-book table, verified 2026-10-26. No arbitrary rounding formula.

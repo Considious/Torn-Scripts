@@ -8,6 +8,24 @@ const palettes={
  'slink-naughty-list':['#ece8dc','#fffaf0','#30231d','#5e4c42','#806d60','#781f38','#f6dfe4','#255438','#201410','#41312a','#4c392e','#fffdf7']
 };
 const bindings=new WeakMap();
+const assetBases = Object.freeze({
+ seasonal: 'https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/',
+ pda: 'https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/'
+});
+function remoteAsset(file, group = 'seasonal') {
+ return assetBases[group] + file;
+}
+function asset(file, group) {
+ return g.chrome?.runtime?.getURL ? g.chrome.runtime.getURL('assets/themes/' + file) : remoteAsset(file, group);
+}
+function alertGroup(value) {
+ const id = String(value || '');
+ if (/^abroad|^travel|^flight/i.test(id)) return 'flight';
+ if (/^rac/i.test(id)) return 'racing';
+ if (/^oc[:_-]|^organized/i.test(id)) return 'oc';
+ return '';
+}
+
 function declarations([bg,panel,text,muted,border,accent,control,ready]){
  const values={text,muted,border,accent,control,ready,card:panel,surface:panel,'bg-control':control,'border-soft':border,'panel-bg':panel,'topbar-bg':panel,'page-bg':bg,'button-bg':control,'selected-bg':control,link:accent,warning:'#733d00',error:'#8f1935'};
  const pda={bg,panel,card:panel,control,border,soft:border,text,muted,accent,alt:accent,ready,warning:'#733d00',error:'#8f1935',page:bg};
@@ -42,7 +60,7 @@ function attach(host,root=host?.shadowRoot||host?.ownerDocument){
  const ext=g.chrome?.storage?.local;
  const mq=g.matchMedia?.('(prefers-color-scheme: dark)');
  const contrastMedia=g.matchMedia?.('(prefers-contrast: more)');
- const style=d.createElement('style');style.textContent=css(root!==d);(root===d?d.head:root).append(style);
+ g.SLINK_CORE.dom.injectStyle('slink-theme-appearance-style', css(root!==d), root);
  const localGet=k=>{try{return g.localStorage?.getItem(k);}catch{return null;}};
  let contrast=ext?null:localGet(contrastKey),last=ext?null:localGet(modeKey),body,control,storedMode=null,storageReady=!ext;
  function refresh(){
@@ -69,5 +87,5 @@ function attach(host,root=host?.shadowRoot||host?.ownerDocument){
  mq?.addEventListener?.('change',refresh);contrastMedia?.addEventListener?.('change',refresh);
  const api={bind};bindings.set(host,api);refresh();return api;
 }
-g.SLINK_THEME_APPEARANCE=Object.freeze({attach});
+g.SLINK_THEME_APPEARANCE=Object.freeze({ attach, remoteAsset, asset, alertGroup });
 })(globalThis);

@@ -5,6 +5,7 @@ const source=fs.readFileSync(new URL('./src/00-torn-theme.part',import.meta.url)
 const context=vm.createContext({URL});
 vm.runInContext(fs.readFileSync(new URL('./src/00-torn-theme-variables.part',import.meta.url),'utf8'),context);
 vm.runInContext(fs.readFileSync(new URL('./src/00-torn-theme-pages.part',import.meta.url),'utf8'),context);
+vm.runInContext(fs.readFileSync(new URL('./src/00-theme-appearance.part',import.meta.url),'utf8'),context);
 vm.runInContext(source,context);
 const api=context.SLINK_TORN_THEME;
 const pageRules=context.SLINK_TORN_PAGE_RULES;

@@ -23,10 +23,9 @@
     prefs[account]=notes;
     try{await pda.save();}catch(e){const current=pda.settings('profileNotes',{});if(current[account]===notes){if(previous===undefined)delete current[account];else current[account]=previous;}throw e;}
   }
-  const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
-  let panel=null,queued=false,revision=0;
+  const { el, observeDom } = g.SLINK_CORE.dom;
+  let panel=null,observation=null,revision=0;
   function sync(){
-    queued=false;
     if(document.visibilityState==='hidden')return;
     const target=id(), host=document.querySelector('#mainContainer')||document.querySelector('.content-wrapper[role="main"]')||document.querySelector('#mainwrap');
     if(panel?.target===target&&panel.node.parentNode===host)return;
@@ -62,10 +61,15 @@
       finally{if(current())field.disabled=button.disabled=false;}
     });
   }
-  function schedule(){if(!queued&&document.visibilityState!=='hidden'){queued=true;requestAnimationFrame(sync);}}
+  function schedule(){observation?.schedule();}
   function reset(){panel?.node.remove();panel=null;revision++;schedule();}
   function start(){
-    new MutationObserver(schedule).observe(document.body,{childList:true,subtree:true});
+    observation = observeDom({
+      target: document.body,
+      active: () => document.visibilityState !== 'hidden',
+      filter: records => records.some(record => !panel?.node.contains(record.target)),
+      onRender: sync
+    });
     g.addEventListener('popstate',schedule);
     document.addEventListener('visibilitychange',()=>{
       if(document.visibilityState==='hidden')return;

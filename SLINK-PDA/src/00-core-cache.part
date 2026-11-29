@@ -1,0 +1,24 @@
+(function installBrowserCache(global) {
+  'use strict';
+
+  // Authoritative source for src/core/shared-cache.js in SLINK-Browser-Extension.
+  const core = global.SLINK_CORE ??= Object.create(null);
+
+  function read(key, fallback) {
+    try { return JSON.parse(global.localStorage.getItem(key)) ?? fallback; }
+    catch { return fallback; }
+  }
+
+  function write(key, value) {
+    try {
+      const serialized = JSON.stringify(value);
+      if (serialized === undefined) return false;
+      global.localStorage.setItem(key, serialized);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  core.browserCache ??= Object.freeze({ read, write });
+})(globalThis);

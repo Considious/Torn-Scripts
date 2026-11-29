@@ -662,14 +662,6 @@ function clearSessions() {
 dataState.sessions = {};
 writeDataState();
 }
-function escapeHtml(value) {
-return String(value ?? '').replace(/[&<>'"]/g, character => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[character]);
-}
-function finite(value) {
-if (value === null || value === undefined || value === '') return null;
-const number = Number(value);
-return Number.isFinite(number) ? number : null;
-}
 function number(value, digits = 0) {
 const parsed = finite(value);
 return parsed === null ? '—' : parsed.toLocaleString(undefined, { maximumFractionDigits:digits, minimumFractionDigits:digits });

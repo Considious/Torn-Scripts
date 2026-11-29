@@ -3,8 +3,7 @@
  const endpoint='https://slink-ranked-gear-preview.richard-johnson554.workers.dev';
  const key='slink.ranked-gear.preview.v1',seenKey=key+'.seen';
  const panels=new WeakMap(), ttl=300000;
- const read=(name,fallback)=>{try{return JSON.parse(g.localStorage.getItem(name))??fallback;}catch{return fallback;}};
- const write=(name,data)=>{try{g.localStorage.setItem(name,JSON.stringify(data));return true;}catch{return false;}};
+ const { read, write } = g.SLINK_CORE.browserCache;
  const dollars=n=>Number.isFinite(n)?'$'+Math.round(n).toLocaleString():'Unavailable';
  const perkKey=values=>values.map(([name,value])=>JSON.stringify([String(name).trim().toLowerCase(),value])).sort().join('|');
  const marketPerkIds=new Map(Object.entries({

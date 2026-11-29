@@ -1,0 +1,93 @@
+(function installCoreDom(global) {
+  'use strict';
+
+  // Authoritative source for src/core/shared-dom.js in SLINK-Browser-Extension.
+  const core = global.SLINK_CORE ??= Object.create(null);
+  const observations = new WeakMap();
+
+  function el(tag, text, attrs = {}, root = global.document) {
+    const document = root.ownerDocument || root;
+    const element = document.createElement(tag);
+    if (text !== undefined) element.textContent = text;
+    for (const [name, value] of Object.entries(attrs)) {
+      if (name === 'dataset') {
+        for (const [key, data] of Object.entries(value)) element.dataset[key] = String(data);
+      } else {
+        element.setAttribute(name, String(value));
+      }
+    }
+    return element;
+  }
+
+  function injectStyle(id, css, root = global.document) {
+    let style = root.getElementById(id);
+    if (style && style.localName !== 'style') return null;
+    if (!style) {
+      style = el('style', css, { id }, root);
+      (root.head || root).append(style);
+    } else if (style.textContent !== css) {
+      style.textContent = css;
+    }
+    return style;
+  }
+
+  function isVisible(node) {
+    return !node.closest('[hidden],[aria-hidden="true"]') && node.getClientRects().length > 0;
+  }
+
+  function observeDom({ target, filter = () => true, active = () => !global.document.hidden, onRender }) {
+    let group = observations.get(target);
+    if (!group) {
+      const subscribers = new Set();
+      const pending = new Set();
+      let frame = null;
+      function run(subscriber, phase, callback) {
+        try { if (subscriber.active()) callback(); }
+        catch { global.console?.warn?.('[SLINK] DOM observer subscriber failed during ' + phase + '.'); }
+      }
+      function queue(subscriber) {
+        pending.add(subscriber);
+        if (frame !== null) return;
+        frame = global.requestAnimationFrame(() => {
+          frame = null;
+          const batch = [...pending];
+          pending.clear();
+          for (const entry of batch) {
+            if (subscribers.has(entry)) run(entry, 'render', entry.onRender);
+          }
+        });
+      }
+      const observer = new global.MutationObserver(records => {
+        for (const entry of subscribers) {
+          run(entry, 'filter', () => { if (entry.filter(records)) queue(entry); });
+        }
+      });
+      observer.observe(target, { childList: true, subtree: true });
+      group = { subscribers, pending, queue, observer, run,
+        cancel() {
+          if (frame !== null) global.cancelAnimationFrame(frame);
+          frame = null;
+        }
+      };
+      observations.set(target, group);
+    }
+    const subscriber = { filter, active, onRender };
+    group.subscribers.add(subscriber);
+    return Object.freeze({
+      schedule() {
+        if (group.subscribers.has(subscriber)) group.run(subscriber, 'schedule', () => group.queue(subscriber));
+      },
+      dispose() {
+        if (!group.subscribers.delete(subscriber)) return;
+        group.pending.delete(subscriber);
+        if (!group.pending.size) group.cancel();
+        if (!group.subscribers.size) {
+          group.observer.disconnect();
+          observations.delete(target);
+        }
+      }
+    });
+  }
+
+  core.dom ??= Object.freeze({ el, injectStyle, isVisible, observeDom });
+})(globalThis);

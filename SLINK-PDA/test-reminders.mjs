@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 import { extractFunction } from './test-support/runtime.mjs';
-const extract = name => extractFunction(name, name === 'finite' ? 'src/00-runtime-core.part' : 'src/40-war.part');
+const extract = name => extractFunction(name, 'src/40-war.part');
 let now = 1_800_000_000_000;
 const settings = { stackModeSince:now, snoozedUntil:{}, timer24EndsAt:0 };
 const notifications = [];
@@ -21,7 +21,9 @@ const context = vm.createContext({
   googlePlayPointsAccess:() => ({ detail:'', links:[] }),
   showSystemAlert:alert => notifications.push(alert.id), updateAlertIndicator:() => {}
 });
-for (const name of ['finite', 'refillAvailable', 'cooldownSeconds', 'alertRows', 'endStackIfSpent', 'timer24Label', 'reconcileAlertNotifications']) {
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
+context.finite = context.SLINK_CORE.values.finite;
+for (const name of ['refillAvailable', 'cooldownSeconds', 'alertRows', 'endStackIfSpent', 'timer24Label', 'reconcileAlertNotifications']) {
   vm.runInContext(extract(name), context);
 }
 const snapshot = energy => ({ at:now, body:{ bars:{ energy:{ current:energy, maximum:150 } }, refills:{ energy:{ available:true } } } });

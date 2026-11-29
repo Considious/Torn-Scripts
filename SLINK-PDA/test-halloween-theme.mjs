@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import vm from 'node:vm';
-const read=p=>readFile(new URL('./'+p,import.meta.url),'utf8'),source=await read('src/00-halloween-theme.part'),c=vm.createContext({URL,console});vm.runInContext(source,c);
+const read=p=>readFile(new URL('./'+p,import.meta.url),'utf8'),source=await read('src/00-halloween-theme.part'),c=vm.createContext({URL,console});vm.runInContext(await read('src/00-theme-appearance.part'),c);vm.runInContext(source,c);
 assert.equal(c.SLINK_HALLOWEEN_THEME.definition.scope,'slink.theme.halloween');
 assert.equal(c.SLINK_HALLOWEEN_THEME.files.length,14);
 assert.doesNotMatch(source,/MutationObserver|setInterval|localStorage|fetch\(/);

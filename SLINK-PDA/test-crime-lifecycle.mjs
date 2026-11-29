@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = readFileSync(new URL('./src/00-crime-lifecycle.part', import.meta.url), 'utf8');
+const source = readFileSync(new URL('./src/00-core-dom.part', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('./src/00-crime-lifecycle.part', import.meta.url), 'utf8');
 const crimes = ['arson', 'pickpocket', 'cracking', 'disposal', 'forgery', 'hustling', 'scamming'];
 
 function fixture() {

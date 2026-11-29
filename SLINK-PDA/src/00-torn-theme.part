@@ -1,5 +1,6 @@
 (function installTornTheme(global) {
   'use strict';
+  const { remoteAsset } = global.SLINK_THEME_APPEARANCE;
   // Original SLINK implementation. Selector/variable reference: Verified-Madgod/
   // torn-theme-hub. We do not load its runtime, palettes or hardcoded-color overrides.
   const STORAGE_KEY='ui.tornTheme.v1', ATTRIBUTE='data-slink-torn-theme', STYLE_ID='slink-torn-page-theme';
@@ -14,15 +15,15 @@
     if(!value||value==='none')return 'none';
     const match=String(value).match(/^url\("([^"\\]+)"\)$/);if(!match)return 'none';
     try{const url=new URL(match[1]);
-      const remote=url.protocol==='https:'&&url.origin==='https://raw.githubusercontent.com'&&url.pathname.startsWith('/Considious/SLINK-Cloudflare-Services/main/themes/assets/');
+      const remote=url.protocol==='https:'&&url.href.startsWith(remoteAsset(''));
       const packaged=url.protocol==='chrome-extension:'&&url.pathname.startsWith('/assets/themes/');
       const candyAsset=[CANDY_WALLPAPER_BASE+'bg-portrait.webp',CANDY_WALLPAPER_BASE+'frame-chocolate-v2.webp'].includes(url.href);
       if((remote||packaged||candyAsset)&&!url.search&&!url.hash&&!url.username&&!url.password&&/\.(png|jpe?g|webp|svg)$/i.test(url.pathname)&&!/[\s<>;{}]/.test(match[1]))return 'url("'+url.href+'")';
     }catch{}return 'none';
   }
   const S='html['+ATTRIBUTE+']';
-  const HALLOWEEN_WALLPAPER_BASE='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/halloween-2026-haunted-background-';
-  const CANDY_WALLPAPER_BASE='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/candy-cartel-';
+  const HALLOWEEN_WALLPAPER_BASE=remoteAsset('halloween-2026-haunted-background-', 'pda');
+  const CANDY_WALLPAPER_BASE=remoteAsset('candy-cartel-', 'pda');
   const CSS=`
 ${S} body{
   --default-bg-panel-color:var(--slt-panel)!important;--default-bg-panel-active-color:var(--slt-control)!important;
