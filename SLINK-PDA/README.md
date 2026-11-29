@@ -2,6 +2,14 @@
 
 ## Cloudflare distribution preview
 
+### Launcher 0.4.285
+
+If Torn PDA reports too little space for a new native runtime copy, the
+launcher verifies and retains the update in the WebView cache. It keeps the
+last native-backed runtime available if the WebView cache is cleared.
+Settings continue to use the same native records. Update the existing
+preview userscript to pick up this launcher change.
+
 Run `npm ci`, `npm run test:distribution`, and
 `npm run build:distribution -- --out <new-directory>` from this folder to
 validate the compiled manifest and bundles locally. Pass
