@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { buildDistribution } from './build-distribution.mjs';
+import { buildCloudflareLauncher, buildDistribution } from './build-distribution.mjs';
 
 const boundary = '\n;\n';
 const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -27,6 +27,9 @@ function assemble({ files, manifest }) {
 }
 
 const original = JSON.parse(await readFile(new URL('source-manifest.json', import.meta.url), 'utf8'));
+const directLauncher = await readFile(new URL(original.output, import.meta.url), 'utf8');
+const origin = 'https://distribution.example.test';
+const launcher = buildCloudflareLauncher(directLauncher, origin);
 
 test('PDA distribution uses deterministic, verified downloads from the real source manifest', async () => {
   const first = await buildDistribution(original);
@@ -73,4 +76,123 @@ test('the build rejects missing, stale, and invalid source inputs', async () => 
   await assert.rejects(buildDistribution(manifest, path => sources.get(path)), /source revision is stale/);
   updateRevision();
   await assert.rejects(buildDistribution(manifest, path => sources.get(path)), SyntaxError);
+});
+
+test('Cloudflare launcher preserves the original identity and storage implementation', () => {
+  for (const key of ['name', 'namespace', 'version', 'match', 'grant']) {
+    const pattern = new RegExp('^// @[ ]*' + key + '\\s+.+$', 'gm');
+    assert.deepEqual(launcher.match(pattern), directLauncher.match(pattern));
+  }
+  assert.match(launcher, /@updateURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
+  assert.match(launcher, /@downloadURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
+  assert.match(launcher, /@connect\s+distribution\.example\.test/);
+  const tail = 'async function waitUntilReady()';
+  assert.equal(launcher.slice(launcher.indexOf(tail)), directLauncher.slice(directLauncher.indexOf(tail)));
+  assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
+});
+
+async function startLauncher(release, { corrupt = false, cache = null, native = true } = {}) {
+  const requests = [], executions = [], reads = [], writes = [];
+  const settingsKey = 'slink-pda-dashboard:data:v1';
+  const cacheKey = 'slink-pda-dashboard:runtime-cache:v1:main';
+  const settings = { settings: { theme: 'saved' }, apiKey: 'test-only', targets: { 42: { note: 'keep' } }, _savedAt: 10 };
+  const saved = new Map([[settingsKey, structuredClone(settings)]]);
+  if (cache) saved.set(cacheKey, cache);
+  const pending = new Map(cache ? [[cacheKey + ':pending', 'fetch:' + release.manifest.revision]] : []);
+  const local = new Map();
+  const domStore = records => ({
+    getItem: key => records.get(key) ?? null,
+    setItem: (key, value) => records.set(key, value),
+    removeItem: key => records.delete(key),
+  });
+  const get = async (key, fallback) => {
+    reads.push(key);
+    return structuredClone(saved.get(key) ?? fallback);
+  };
+  const set = async (key, value) => {
+    writes.push(key);
+    saved.set(key, structuredClone(value));
+  };
+  let host, banner;
+  const context = {
+    console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout, clearTimeout, crypto: webcrypto,
+    sessionStorage: domStore(pending), localStorage: domStore(local),
+    location: { reload() { assert.fail('A download failure must not trigger a page reload'); } },
+    document: {
+      getElementById: id => id === 'slink-pda-dashboard-host' ? host : banner,
+      addEventListener() {},
+      createElement: () => ({ style: {}, addEventListener() {} }),
+      body: { appendChild: element => { banner = element; } },
+    },
+    GM_getValue: get, GM_setValue: set,
+    PDA_httpGet: async input => {
+      const url = new URL(input);
+      requests.push(url.href);
+      assert.equal(url.origin, origin);
+      if (url.pathname === '/pda/manifest.json') return { status: 200, data: JSON.stringify(release.manifest) };
+      const prefix = '/pda/releases/' + release.manifest.releaseId + '/';
+      assert.ok(url.pathname.startsWith(prefix), 'Only immutable URLs for the selected release are allowed');
+      assert.equal(url.search, '');
+      const path = url.pathname.slice(prefix.length);
+      const source = release.files.get(path);
+      assert.ok(source, path);
+      const data = corrupt && path === 'runtime-1.min.js.part' ? '!' + source.slice(1) : source;
+      return { status: 200, data };
+    },
+    PDA_evaluateJavascript: async source => {
+      executions.push(source);
+      host = { dataset: { slinkReady: 'true', slinkAddonsReady: 'true' } };
+    },
+  };
+  if (native) {
+    context.navigator = { locks: { request: (_name, task) => task() } };
+    context.PDA_storage = {
+      get, set, list: async () => [...saved.keys()],
+      getMany: async keys => Object.fromEntries(await Promise.all(keys.map(async key => [key, await get(key)]))),
+      setMany: async records => { for (const [key, value] of Object.entries(records)) await set(key, value); },
+      delete: async key => saved.delete(key),
+    };
+  }
+  await runInNewContext(launcher, context);
+  assert.deepEqual(saved.get(settingsKey), settings);
+  if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
+  assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
+  return { requests, executions, writes, saved, cacheKey, banner };
+}
+
+test('Cloudflare launcher checks a complete compiled release before a single WebView injection', async () => {
+  const release = await buildDistribution(original);
+  const result = await startLauncher(release);
+  assert.equal(result.requests.length, 11);
+  assert.equal(result.executions.length, 1);
+  assert.match(result.executions[0], new RegExp(release.manifest.revision));
+  assert.ok(result.executions[0].includes(assemble(release).slice(0, 256)));
+  assert.equal(result.saved.get(result.cacheKey + ':verified:v1')?.active.revision, release.manifest.revision);
+  assert.equal(result.banner, undefined);
+});
+
+test('Cloudflare launcher rejects corrupt bytes and retains an existing cached release', async () => {
+  const release = await buildDistribution(original);
+  const result = await startLauncher(release, { corrupt: true });
+  assert.equal(result.executions.length, 0);
+  assert.equal(result.writes.length, 0);
+  assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
+  const oldCache = {
+    schema: 1, storageProtocol: 3, revision: 'older-github-build', signature: 'old-fixture',
+    runtimeSource: '/* old cached runtime ' + '.'.repeat(1200) + '*/',
+    addonSources: ['/*' + '.'.repeat(150) + '*/'],
+  };
+  const fallback = await startLauncher(release, { corrupt: true, cache: oldCache, native: false });
+  assert.equal(fallback.executions.length, 1);
+  assert.match(fallback.executions[0], /old cached runtime/);
+  assert.equal(fallback.saved.get(fallback.cacheKey).revision, oldCache.revision);
+});
+
+test('Cloudflare launcher rejects unexpected bundle paths before downloading them', async () => {
+  const release = await buildDistribution(original);
+  release.manifest.bundles[0].path = 'https://outside.example.test/runtime.js';
+  const result = await startLauncher(release);
+  assert.equal(result.requests.length, 1);
+  assert.equal(result.executions.length, 0);
+  assert.match(result.banner.textContent, /invalid bundle entry/);
 });

@@ -15,6 +15,36 @@ const addonGroupStarts = [
 ];
 const boundary = '\n;\n';
 const sha256 = source => createHash('sha256').update(source, 'utf8').digest('hex');
+const compiledLoader = await readFile(resolve(root, 'distribution-loader.part'), 'utf8');
+
+export function buildCloudflareLauncher(source, origin) {
+  const url = new URL(origin);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) {
+    throw Error('PDA distribution origin must be an HTTPS hostname without a path, credentials, or port.');
+  }
+  const installerUrl = new URL('/pda/dashboard.user.js', url).href;
+  const manifestUrl = new URL('/pda/manifest.json', url).href;
+  const directStart = 'function safeSourcePath(';
+  const directEnd = 'async function waitUntilReady()';
+  const start = source.indexOf(directStart);
+  const end = source.indexOf(directEnd);
+  const manifestMarker = 'COMPILED_MANIFEST_URL';
+  if (start < 0 || end <= start || source.split(directStart).length !== 2 || source.split(directEnd).length !== 2 ||
+      !source.slice(start, end).includes('async function fetchBundle(') ||
+      compiledLoader.split(manifestMarker).length !== 2 ||
+      !/^\/\/ @updateURL\s+\S+/m.test(source) ||
+      !/^\/\/ @downloadURL\s+\S+/m.test(source) ||
+      !/^\/\/ @run-at\s+document-end/m.test(source)) {
+    throw Error('Cannot generate the Cloudflare launcher from the current PDA userscript.');
+  }
+  const loader = compiledLoader.replace(manifestMarker, JSON.stringify(manifestUrl));
+  const launcher = (source.slice(0, start) + '\n' + loader + source.slice(end))
+    .replace(/^\/\/ @updateURL\s+\S+/m, '// @updateURL    ' + installerUrl)
+    .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl)
+    .replace(/^\/\/ @run-at\s+document-end/m, '// @connect      ' + url.hostname + '\n$&');
+  new Script(launcher, { filename: 'dashboard.user.js' });
+  return launcher;
+}
 
 function groupAddons(paths) {
   const groups = [];
@@ -102,12 +132,14 @@ export async function buildDistribution(sourceManifest, readSource = path => rea
     bytes: Buffer.byteLength(source, 'utf8'),
     sha256: sha256(source),
   }));
+  const revision = 'sha256-' + sha256(executionSource);
   return {
     files,
     manifest: {
       schema: 1,
       mode: 'compiled',
-      revision: 'sha256-' + sha256(executionSource),
+      revision,
+      releaseId: 'sha256-' + sha256(sourceManifest.revision + '\n' + revision),
       sourceRevision: sourceManifest.revision,
       storageProtocol: sourceManifest.storageProtocol,
       clientVersion: sourceManifest.clientVersion,
@@ -117,14 +149,23 @@ export async function buildDistribution(sourceManifest, readSource = path => rea
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 4 || process.argv[2] !== '--out') {
-    throw Error('Usage: node build-distribution.mjs --out <new directory>');
+  const [, , outFlag, outPath, originFlag, origin] = process.argv;
+  if (outFlag !== '--out' || !outPath ||
+      (process.argv.length !== 4 && (process.argv.length !== 6 || originFlag !== '--origin' || !origin))) {
+    throw Error('Usage: node build-distribution.mjs --out <new directory> [--origin <https origin>]');
   }
-  const out = resolve(process.argv[3]);
+  const out = resolve(outPath);
   const sourceManifest = JSON.parse(await readFile(resolve(root, 'source-manifest.json'), 'utf8'));
   const { files, manifest } = await buildDistribution(sourceManifest);
+  const bundleCount = files.size;
+  if (origin) {
+    const source = await readFile(resolve(root, sourceManifest.output), 'utf8');
+    const launcher = buildCloudflareLauncher(source, origin);
+    files.set('dashboard.user.js', launcher);
+    manifest.releaseId = 'sha256-' + sha256(manifest.releaseId + '\n' + sha256(launcher));
+  }
   await mkdir(out);
   await Promise.all([...files].map(([path, source]) => writeFile(resolve(out, path), source, { flag: 'wx' })));
   await writeFile(resolve(out, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' });
-  console.log('Built ' + files.size + ' PDA distribution bundles. ' + manifest.revision);
+  console.log('Built ' + bundleCount + ' PDA distribution bundles' + (origin ? ' and a Cloudflare launcher' : '') + '. ' + manifest.revision);
 }

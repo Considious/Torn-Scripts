@@ -1,0 +1,59 @@
+// The alternate launcher is generated from this same source and storage bridge.
+const compiledManifestUrl = COMPILED_MANIFEST_URL;
+async function readSourceManifest(timeoutMs=0){
+ const request=fetchSource(compiledManifestUrl+'?t='+Date.now());
+ const text=await (timeoutMs?boundStartup(request,timeoutMs):request);
+ let manifest;
+ try{manifest=JSON.parse(text);}catch{throw Error('The SLINK distribution manifest was not valid JSON.');}
+ if(manifest?.mode!=='compiled'||manifest.schema!==1||![2,3].includes(manifest.storageProtocol)||
+    typeof manifest.revision!=='string'||!/^sha256-[a-f0-9]{64}$/.test(manifest.revision)||
+    typeof manifest.releaseId!=='string'||!/^sha256-[a-f0-9]{64}$/.test(manifest.releaseId)||
+    (manifest.clientVersion!==undefined&&typeof manifest.clientVersion!=='string')||
+    !Array.isArray(manifest.bundles)||manifest.bundles.length>32){
+  throw Error('The SLINK distribution manifest is incomplete or incompatible.');
+ }
+ let runtime=0,addons=0;
+ for(const bundle of manifest.bundles){
+  const isRuntime=bundle?.kind==='runtime';
+  const expected=isRuntime?'runtime-'+(++runtime)+'.min.js.part':'addons-'+(++addons)+'.min.js';
+  if((isRuntime&&addons)||(bundle?.kind!=='runtime'&&bundle?.kind!=='addon')||
+     bundle.path!==expected||!Number.isSafeInteger(bundle.bytes)||bundle.bytes<1||
+     typeof bundle.sha256!=='string'||!runtimeDigestPattern.test(bundle.sha256)){
+   throw Error('The SLINK distribution manifest contains an invalid bundle entry.');
+  }
+ }
+ if(!runtime||!addons)throw Error('The SLINK distribution manifest is missing runtime or add-on bundles.');
+ return manifest;
+}
+async function fetchBundle(manifest){
+ if(!globalThis.crypto?.subtle)throw Error('SLINK cannot verify distribution files because SHA-256 is unavailable.');
+ manifest=manifest||await readSourceManifest();
+ const releaseRoot=new URL('releases/'+manifest.releaseId+'/',compiledManifestUrl);
+ const sources=new Array(manifest.bundles.length);
+ let nextIndex=0,failed=false;
+ await Promise.all(Array.from({length:Math.min(2,sources.length)},async()=>{
+  while(!failed&&nextIndex<sources.length){
+   const index=nextIndex++;
+   const bundle=manifest.bundles[index];
+   try{
+    const source=await fetchSource(new URL(bundle.path,releaseRoot).href);
+    if(new TextEncoder().encode(source).byteLength!==bundle.bytes||await stageDigest(source)!==bundle.sha256){
+     throw Error('Bundle size or SHA-256 did not match the release manifest.');
+    }
+    sources[index]=source;
+   }catch(error){
+    failed=true;
+    throw Error('SLINK distribution '+manifest.releaseId+'/'+bundle.path+': '+(error?.message||'Bundle download failed.'));
+   }
+  }
+ }));
+ const runtimeCount=manifest.bundles.filter(bundle=>bundle.kind==='runtime').length;
+ const runtimeSource=sources.slice(0,runtimeCount).join('');
+ const addonSources=sources.slice(runtimeCount);
+ const signature=await stageDigest([runtimeSource,...addonSources].join('\n;\n'));
+ if(manifest.revision!=='sha256-'+signature)throw Error('SLINK distribution '+manifest.releaseId+' did not match its assembled SHA-256 revision.');
+ const bundle={schema:1,storageProtocol:manifest.storageProtocol,revision:manifest.revision,
+  clientVersion:manifest.clientVersion,signature,runtimeSource,addonSources,savedAt:Date.now()};
+ if(!validBundle(bundle))throw Error('SLINK distribution '+manifest.releaseId+' did not contain a complete runtime.');
+ return bundle;
+}
