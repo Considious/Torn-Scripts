@@ -1,3 +1,4 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';import fs from 'node:fs';import {createRequire} from 'node:module';import {fileURLToPath} from 'node:url';import vm from 'node:vm';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const ext=new URL('../',import.meta.url),localPda=fs.existsSync(new URL('src/addons/travel-run.js',ext)),pda=process.env.SLINK_PDA_ROOT||(localPda?fileURLToPath(ext):null);
@@ -13,7 +14,7 @@ const read=path=>{
 const classic=(id,name,stock=6,cost=500)=>`<div class="row___fixture" data-stock="${stock}" data-price="${cost}"><button aria-controls="item-${id}-itemInfoWrapper">${name}</button><form id="item-${id}-form"><input type="button" aria-label="Click here to add the maximum amount" data-action="max"><input data-input-money-visible="true" placeholder="Qty" max="12"></form><button type="button" form="item-${id}-form" aria-controls="item-${id}-buyPanel" aria-expanded="false" data-action="open-buy" data-id="${id}">Buy</button></div>`;
 const variant=(id,name,stock=6,cost=500)=>`<article data-item-id="${id}" data-item-name="${name}" data-stock="${stock}" data-price="${cost}"><h3>${name}</h3><form id="item-${id}-form"><button type="button" data-action="max">Max</button><input type="number" name="quantity" min="1" max="12"></form><button type="button" aria-controls="purchase-${id}" aria-expanded="false" data-action="open-buy" data-id="${id}">Purchase</button></article>`;
 const inventory=`<ul class="inventoryPanel___fixture" aria-label="Inventory 2 items"><li class="inventorySlot___fixture"><button type="button" class="itemButton___fixture" aria-label="Opium slot 1" aria-expanded="false" data-action="select"><img class="torn-item" alt="Opium"></button></li></ul>`;
-const browser=await chromium.launch({headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{
  for(const platform of localPda?['pda']:['extension','pda'])for(const width of [390,960]){
   assert(platform!=='pda'||pda,'Set SLINK_PDA_ROOT to verify PDA independently');

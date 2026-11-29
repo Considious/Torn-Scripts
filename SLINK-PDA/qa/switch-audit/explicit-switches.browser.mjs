@@ -1,3 +1,4 @@
+import { launchFixtureBrowser } from '../../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
@@ -15,7 +16,7 @@ if(!local){
  }
 }
 const shellCss=new Function('SLINK','return `'+JSON.parse(read('shell-css.json'))+'`;')({core:{themes:{cssVariables:()=>''}}});
-const browser=await chromium.launch({headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{
  for(const mobile of [false,true]){
   const page=await browser.newPage({viewport:{width:mobile?390:1100,height:900},hasTouch:mobile}),errors=[];page.on('pageerror',e=>errors.push(e.message));

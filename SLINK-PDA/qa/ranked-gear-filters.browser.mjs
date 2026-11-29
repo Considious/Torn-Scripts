@@ -1,10 +1,11 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const extensionSource=new URL('../src/core/ranked-gear-panel.js',import.meta.url);
 const source=fs.readFileSync(process.argv[2]||(fs.existsSync(extensionSource)?extensionSource:new URL('../src/00-ranked-gear-panel.part',import.meta.url)),'utf8');
-const browser=await chromium.launch({headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{
  const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://slink.test/**',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}));await page.goto('https://slink.test/');

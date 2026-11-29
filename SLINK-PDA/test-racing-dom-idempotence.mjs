@@ -19,6 +19,7 @@ const hiddenCar=car('Fixture car');hiddenCar.getClientRects=()=>[];
 let cars=[hiddenCar,car('Fixture car')];
 const ctx={
  console,URL,context:{presentation:'full'},stopped:false,scanTimer:null,saveTimer:null,userState:{},
+ dataState:{settings:{monitoring:{racing:true}}},
  highlightedNode:null,recommendationLabel:null,recommendationKey:'',assistantRoot:null,assistantSignature:'',
  HIGHLIGHT_CLASS:'fixture-highlight',LABEL_ATTRIBUTE:'data-slink-racing-label',
  RACING_HIGHLIGHT_CLASS:'fixture-highlight',RACING_LABEL_ATTRIBUTE:'data-slink-pda-racing-label',HOST_ID:'slink-pda-dashboard-host',RACING_SCOPE:'slink.qol.racing',

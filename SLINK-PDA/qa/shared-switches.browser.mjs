@@ -1,10 +1,11 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const candidates=['./src__core__torn-components.js','../src/core/torn-components.js','../src/00-torn-components.part'];
 const source=fs.readFileSync(new URL(candidates.find(p=>fs.existsSync(new URL(p,import.meta.url))),import.meta.url),'utf8');
-const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{for(const mobile of [false,true]){
  const page=await browser.newPage({viewport:{width:mobile?360:1100,height:800},hasTouch:mobile}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.setContent('<label><input id="torn-native" type="checkbox">Torn native selection</label><section id="slink-owner" class="slink-page-ui"><label><input id="enabled" type="checkbox" role="switch" class="slink-switch">Enable helper</label><label><input id="off" type="checkbox" role="switch" class="slink-switch">Play sounds</label><label><input id="terms" type="checkbox">I agree to terms</label><label><input id="scope" type="checkbox">Grant API access</label><label><input id="completed" type="checkbox" data-racing-toggle data-switch-exempt checked>Completed</label><button class="slink-switch-button" role="switch" aria-checked="false">Stakeout</button></section>');

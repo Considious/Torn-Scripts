@@ -1,10 +1,11 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const base=fileURLToPath(new URL('../',import.meta.url));
-const browser=await chromium.launch({...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'}),headless:true});
+const browser=await launchFixtureBrowser(chromium, {...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'}),headless:true});
 try{
 const page=await browser.newPage({viewport:{width:1100,height:900}}),errors=[];
 page.on('console',msg=>{if(msg.type()==='error')console.log('CONSOLE',msg.text());});

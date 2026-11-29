@@ -1,9 +1,10 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.SLINK_BROWSER_PACKAGE||'playwright');
 const base=new URL('../',import.meta.url),manifest=JSON.parse(fs.readFileSync(new URL('source-manifest.json',base),'utf8'));
 const runtime=manifest.fragments.map(p=>fs.readFileSync(new URL(p,base),'utf8')).join('');
-const browser=await chromium.launch({executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+const browser=await launchFixtureBrowser(chromium, {executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 try{
 const page=await browser.newPage({viewport:{width:420,height:820},isMobile:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
 await page.route('**/*',r=>r.fulfill({contentType:'application/json',body:'{}'}));await page.goto('https://www.torn.com/');

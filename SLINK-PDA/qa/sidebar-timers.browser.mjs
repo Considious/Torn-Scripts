@@ -1,3 +1,4 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -12,7 +13,7 @@ const defaultTimers={alerts:{at:now,body:{cooldowns:{medical:999999,drug:999999,
 assert.deepEqual(Object.keys(model.timers(defaultTimers,now)),[]);
 assert.equal(model.timers({virus:{at:now,until:(now+7200000)/1000}},now).virus.end,now+7200000);
 assert.equal(model.timers({alerts:{at:now,body:{organizedCrime:{ready_at:now/1000-1,executed_at:now/1000}}}},now).oc,undefined);
-const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{for(const pda of [false,true]){
  const page=await browser.newPage({viewport:{width:390,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.clock.install({time:now});
  await page.route('https://www.torn.com/**',r=>r.fulfill({contentType:'text/html',body:'<aside id="sidebar"><div class="userInformation___Kae57"><div class="bars">Energy: 150/250</div></div></aside><main id="mainContainer"></main>'}));await page.goto('https://www.torn.com/index.php');
@@ -24,7 +25,7 @@ try{for(const pda of [false,true]){
   if(pda)window.SLINK_PDA_PLUGIN_API={settings:()=>({accounts:{7:timerPreferences}}),inlineStatus:()=>({...statusFixture,owner}),moduleMonitoringEnabled:()=>true,cache:(k)=>caches[k]??(caches[k]={}),persist:()=>{},tornJson:request};
   else {window.store={'qol.page-tools.v1:7':timerPreferences,'access.session.v1':{userId:7,token:'fixture',expiresAt:now+86400000,factionId:3},'adhd.runtime.v1':{snapshot:alerts},'company.runtime.v1':{snapshot:company},'war.activeWar.v1':war};window.SLINK_EXTENSION={core:{storage:{get:async k=>store[k],set:async(k,v)=>{store[k]=v;},fullKey:k=>k},permissions:{hasScope:()=>true},messaging:{send:request}}};}
  },{pda,now});
- await page.clock.pauseAt(now+1000);await page.addScriptTag({content:source});await page.waitForFunction(()=>document.querySelector('[data-slink-sidebar-timers]')?.textContent.includes('Virus'));
+ await page.clock.pauseAt(now+1000);await page.addScriptTag({content:fs.readFileSync(new URL('../src/00-core-dom.part',import.meta.url),'utf8')});await page.addScriptTag({content:source});await page.waitForFunction(()=>document.querySelector('[data-slink-sidebar-timers]')?.textContent.includes('Virus'));
  let text=await page.locator('[data-slink-sidebar-timers]').textContent();assert.equal(text,'OC: 1d 8h 40mRW: 1d 0h 59mCompany Addiction: -12Virus: 1d 23h 59m');
  assert.equal(await page.locator('details').count(),0);assert.equal(await page.locator('#mainContainer').textContent(),'');assert.equal(await page.locator('.bars').textContent(),'Energy: 150/250');assert.equal(await page.evaluate(()=>calls.length),1);
  await page.clock.runFor(15000);await page.waitForFunction(()=>document.querySelector('[data-slink-sidebar-timers]').textContent.includes('Company Addiction: -15'));

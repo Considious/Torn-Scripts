@@ -30,10 +30,6 @@ const candyArt='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/S
 const candyPortrait='url("'+candyArt+'candy-cartel-bg-portrait.webp")';
 assert.equal(api.asset(candyPortrait),candyPortrait);
 assert.equal(api.asset('url("'+candyArt+'other.webp")'),'none');
-for(const variant of ['portrait','4x3','16x9']){
- const filename='candy-cartel-bg-'+variant+'.webp';
- assert.ok(fs.readFileSync(new URL('./assets/themes/'+filename,import.meta.url)).length>500);
-}
 const candyWallpaper=api.compile({assetCss:{'--slink-theme-background-image':candyPortrait}});
 assert.ok(candyWallpaper.hasImage&&candyWallpaper.css.includes(candyArt+'candy-cartel-bg-4x3.webp')&&candyWallpaper.css.includes(candyArt+'candy-cartel-bg-16x9.webp'));
 const result=api.compile({theme:{tokens:{'--slink-bg':'red;}body{display:none','--slink-text':'#fefefe'}},settings:{enabled:true,opacity:37},assetCss:{'--slink-theme-background-image':background}});

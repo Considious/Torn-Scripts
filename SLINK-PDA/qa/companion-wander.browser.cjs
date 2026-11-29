@@ -1,9 +1,10 @@
+const { launchFixtureBrowser } = require('../test-support/fixture-browser.cjs');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const source=process.env.SLINK_COMPANION_SOURCE||path.resolve(__dirname,'../src/80-companion.part');
 const now=Date.parse('2026-11-21T20:00:00Z');
 (async()=>{
- const browser=await chromium.launch({headless:true,...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'})});
+ const browser=await launchFixtureBrowser(chromium, {headless:true,...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'})});
  async function boot({width=960,movement='wander',reduced=false,edge=.7,roll=.2}={}){
   const page=await browser.newPage({viewport:{width,height:700},reducedMotion:reduced?'reduce':'no-preference'}),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.route('https://www.torn.com/**',route=>route.fulfill({contentType:'text/html',body:'<button id="ordinary" style="position:fixed;inset:0;width:100vw;height:100vh">Ordinary Torn link/button area</button><textarea id="chat" style="position:fixed;left:120px;top:530px;width:140px;height:35px"></textarea><section id="dashboard" hidden style="position:fixed;right:0;top:0;width:300px;height:500px;z-index:99999;background:#222"><span id="perch" hidden style="display:block;width:49px;height:45px"></span></section><section id="settings" style="position:absolute;top:900px"></section>'}));

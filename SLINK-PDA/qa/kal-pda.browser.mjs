@@ -1,9 +1,10 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
 const local=fs.existsSync(new URL('./kal.addon.js',import.meta.url));const read=f=>fs.readFileSync(new URL(local?'./'+f:'../src/addons/'+(f==='kal.js'?'kal-model.js':f),import.meta.url),'utf8');
-const browser=await chromium.launch({headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 try{
  const page=await browser.newPage({viewport:{width:390,height:1000}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('https://www.torn.com/**',r=>r.fulfill({contentType:'text/html',body:'<section id="access"><div data-kal-settings></div><p data-kal-module-status></p></section><div class="user-profile"><div class="profile-wrapper">Profile</div><div class="profile-wrapper medals-wrapper">Medals</div></div>'}));await page.goto('https://www.torn.com/profiles.php?XID=42');

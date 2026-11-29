@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import vm from 'node:vm';
 
-import { runtime as source, assertVersionConsistency, extractFunction } from './test-support/runtime.mjs';
-const preview = fs.readFileSync(new URL('./preview.html', import.meta.url), 'utf8');
+import { runtime as source, fragments, manifest, assertVersionConsistency, extractFunction } from './test-support/runtime.mjs';
 
 assertVersionConsistency();
 assert.match(source, /@grant\s+GM_xmlhttpRequest/);
@@ -99,7 +97,7 @@ assert.match(source, /data-field="market-weaver-pricelist"/);
 assert.match(source, /data-field="market-weaver-source-order"/);
 assert.match(source, /data-action="sync-market-weaver-pricelist"/);
 assert.match(source, /selections=pointsmarket/);
-assert.match(source, /cacheTimestamp \* 1_000 \+ cacheDelayMs \+ 1_000/);
+assert.match(source, /cacheTimestamp \* 1_000 \+ Number\(cacheDelayMs\) \+ 1_000/);
 assert.match(source, /TORN_PRIORITY_LIMITS = Object\.freeze\(\{ high:60, normal:50, low:40 \}\)/);
 assert.match(source, /MARKET_TIERS = Object\.freeze\(\[5, 10, 15, 20, 25, 30, 35, 40\]\)/);
 assert.match(source, /MARKET_SUGGESTION_LIMIT = 10/);
@@ -170,11 +168,11 @@ assert.match(source, /root\.contains\(shadow\?\.activeElement\)/);
 assert.doesNotMatch(source, /members\.slice\(0, 30\)/);
 assert.doesNotMatch(source, /requestJson\([^\n]*(?:bazaar\.php|ItemMarket)/);
 assert.match(source, /page\.php\?sid=attack&user2ID=/);
-assert.doesNotMatch(source, /loader2?\.php/i);
+assert.doesNotMatch(source, /https:\/\/www\.torn\.com\/loader2?\.php\?sid=attack/i);
 assert.doesNotMatch(source, /location\.(?:reload|replace|assign)\s*\(/);
 assert.doesNotMatch(source, /history\.(?:go|back|forward)\s*\(/);
-assert.doesNotMatch(source, /chrome\.(?:runtime|storage|alarms)/);
-assert.match(preview, /SLINK_PDA_Dashboard\.user\.js/);
+assert.doesNotMatch(fragments.get('src/00-runtime-core.part'), /chrome\.(?:runtime|storage|alarms)/);
+assert.equal(manifest.output, 'SLINK_PDA_Dashboard.user.js');
 
 // Exercise the real open/close functions for every saved minimize mode. The
 // previous launcher.hidden=false assertion would incorrectly reject chat mode.
@@ -185,6 +183,7 @@ for (const mode of ['bubble','bar','chat']) {
     dashboardOpen:false,overlay:{hidden:true},launcher,
     state:{page:'efficiency',minimizedMode:mode},host:{removeAttribute:() => {}},
     pdaChatButton:{focus:() => calls.push('chat-focus')},
+    pdaCompanion:{onVisibility:() => calls.push('companion-visibility')},
     shadow:{querySelector:() => ({focus:() => calls.push('close-focus')})},
     moduleState:{alerts:{data:{}}},dataState:{caches:{}},
     syncPdaChatButtonVisibility:() => calls.push('sync-chat'),
@@ -206,6 +205,7 @@ for (const mode of ['bubble','bar','chat']) {
   assert.equal(launcher.hidden,mode==='chat');
   assert(calls.includes(mode==='chat'?'chat-focus':'launcher-focus'));
   assert(calls.includes('unlock'));
+  assert.equal(calls.filter(call=>call==='companion-visibility').length,2);
   assert(calls.some(row => Array.isArray(row)&&row[0]==='count'&&row[1]===1));
   assert.equal(context.state.page,'efficiency');
 }

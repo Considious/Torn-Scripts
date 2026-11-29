@@ -1,8 +1,9 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import {resolve} from 'node:path';
 const {chromium}=await import(process.env.SLINK_BROWSER_PACKAGE||'playwright');
-const browser=await chromium.launch({executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
+const browser=await launchFixtureBrowser(chromium, {executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 try {
  const page=await browser.newPage();
  await page.route('**/*',r=>r.fulfill({contentType:'image/gif',body:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')}));

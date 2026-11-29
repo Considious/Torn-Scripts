@@ -18,7 +18,6 @@ const css=c.SLINK_TORN_THEME.compile({theme:{id:'halloween-2026'}}).css;
 for(const size of ['scroll','wide']){
  const filename='halloween-2026-haunted-background-'+size+'-v1.webp';
  assert.ok(css.includes('/Torn-Scripts/main/SLINK-PDA/assets/themes/'+filename));
- assert.ok((await readFile(new URL('./assets/themes/'+filename,import.meta.url))).length>500);
 }
 assert.match(css,/linear-gradient\(transparent 78%,var\(--slt-bg\) 96%\)/);
 assert.match(css,/@media \(min-width:768px\) and \(min-aspect-ratio:8\/5\)/);

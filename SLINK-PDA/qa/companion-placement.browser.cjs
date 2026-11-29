@@ -1,9 +1,10 @@
+const { launchFixtureBrowser } = require('../test-support/fixture-browser.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { chromium } = require(process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright');
 
 (async () => {
-  const browser = await chromium.launch({ headless:true,...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'chrome'}) });
+  const browser = await launchFixtureBrowser(chromium, { headless:true,...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'chrome'}) });
   try {
     for (const width of [360, 960]) {
       const narrow = width < 500;

@@ -1,3 +1,4 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createRequire} from 'node:module';
@@ -5,7 +6,7 @@ const require=createRequire(import.meta.url),{chromium}=require(process.env.SLIN
 const local=new URL('./weapon-details.js',import.meta.url),extension=new URL('../src/content/weapon-details.js',import.meta.url);
 const paths=fs.existsSync(local)?['torn-components.js','weapon-merits-model.js','weapon-merits.js','weapon-details.js']:fs.existsSync(extension)?['../src/core/torn-components.js','../src/core/weapon-merits.js','../src/content/weapon-merits.js','../src/content/weapon-details.js']:['../src/00-torn-components.part','../src/addons/weapon-merits-model.js','../src/addons/weapon-merits.addon.js','../src/addons/weapon-details.addon.js'];
 const sources=paths.map(name=>fs.readFileSync(new URL(name,import.meta.url),'utf8'));
-const browser=await chromium.launch({headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
+const browser=await launchFixtureBrowser(chromium, {headless:true,executablePath:'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'});
 const row='<li data-item="1"><img src="/images/items/1/large.png"><div><i class="bonus-attachment-item-damage-bonus"></i><span>65</span></div><div><i class="bonus-attachment-item-accuracy-bonus"></i><span>50</span></div><i data-bonus-attachment-title="Revitalize" data-bonus-attachment-description="12% chance of restoring energy"></i></li>';
 try{
  for(const pda of [false,true])for(const armory of [false,true]){

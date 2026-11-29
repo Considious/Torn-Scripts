@@ -1,10 +1,11 @@
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
 import fs from 'node:fs';
 // Manual Playwright regression; every account, network reply and native record
 // is synthetic. No real Torn session or user storage is opened or cleared.
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
-const browser=await chromium.launch({...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'}),headless:true});
+const browser=await launchFixtureBrowser(chromium, {...(process.env.SLINK_BROWSER_EXECUTABLE?{executablePath:process.env.SLINK_BROWSER_EXECUTABLE}:{channel:'msedge'}),headless:true});
 const base=new URL('../',import.meta.url);
 try{
  const page=await browser.newPage(),errors=[],native=new Map();let authCount=0,nativeCalls=0,readFaultsRemaining=0,injectedReadFaults=0;
