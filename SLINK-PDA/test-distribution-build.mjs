@@ -78,11 +78,14 @@ test('the build rejects missing, stale, and invalid source inputs', async () => 
   await assert.rejects(buildDistribution(manifest, path => sources.get(path)), SyntaxError);
 });
 
-test('Cloudflare launcher preserves the original identity and storage implementation', () => {
-  for (const key of ['name', 'namespace', 'version', 'match', 'grant']) {
+test('Cloudflare launcher offers a newer version and preserves the original identity and storage', () => {
+  for (const key of ['name', 'namespace', 'match', 'grant']) {
     const pattern = new RegExp('^// @[ ]*' + key + '\\s+.+$', 'gm');
     assert.deepEqual(launcher.match(pattern), directLauncher.match(pattern));
   }
+  const version = source => source.match(/^\/\/ @version[ \t]+(\S+)/m)[1].split('.').map(Number);
+  const [major, minor, patch] = version(directLauncher);
+  assert.deepEqual(version(launcher), [major, minor, patch + 1]);
   assert.match(launcher, /@updateURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@downloadURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+distribution\.example\.test/);

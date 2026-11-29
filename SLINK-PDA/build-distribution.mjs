@@ -29,16 +29,22 @@ export function buildCloudflareLauncher(source, origin) {
   const start = source.indexOf(directStart);
   const end = source.indexOf(directEnd);
   const manifestMarker = 'COMPILED_MANIFEST_URL';
+  const versionLine = /^\/\/ @version[ \t]+(\d+\.\d+)\.(\d+)[ \t]*\r?$/m;
+  const directVersion = source.match(versionLine);
   if (start < 0 || end <= start || source.split(directStart).length !== 2 || source.split(directEnd).length !== 2 ||
       !source.slice(start, end).includes('async function fetchBundle(') ||
       compiledLoader.split(manifestMarker).length !== 2 ||
+      !directVersion ||
       !/^\/\/ @updateURL\s+\S+/m.test(source) ||
       !/^\/\/ @downloadURL\s+\S+/m.test(source) ||
       !/^\/\/ @run-at\s+document-end/m.test(source)) {
     throw Error('Cannot generate the Cloudflare launcher from the current PDA userscript.');
   }
   const loader = compiledLoader.replace(manifestMarker, JSON.stringify(manifestUrl));
+  // Torn PDA offers a remote update only when its version is newer than the installed script.
+  const cloudflareVersion = directVersion[1] + '.' + (BigInt(directVersion[2]) + 1n);
   const launcher = (source.slice(0, start) + '\n' + loader + source.slice(end))
+    .replace(versionLine, '// @version      ' + cloudflareVersion)
     .replace(/^\/\/ @updateURL\s+\S+/m, '// @updateURL    ' + installerUrl)
     .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl)
     .replace(/^\/\/ @run-at\s+document-end/m, '// @connect      ' + url.hostname + '\n$&');
