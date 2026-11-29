@@ -171,6 +171,30 @@ test('Cloudflare launcher checks a complete compiled release before a single Web
   assert.equal(result.banner, undefined);
 });
 
+test('Cloudflare update reuses verified cached bundles and fetches just the changed add-on', async () => {
+  const release = await buildDistribution(original);
+  const runtimeSources = release.manifest.bundles.filter(bundle => bundle.kind === 'runtime').map(bundle => release.files.get(bundle.path));
+  const addonSources = release.manifest.bundles.filter(bundle => bundle.kind === 'addon').map(bundle => release.files.get(bundle.path));
+  const cached = {
+    schema: 1, storageProtocol: release.manifest.storageProtocol, revision: release.manifest.revision,
+    signature: release.manifest.revision.slice(7), runtimeSource: runtimeSources.join(''), addonSources,
+  };
+  const patch = release.manifest.bundles.find(bundle => bundle.kind === 'addon');
+  const changed = release.files.get(patch.path) + '\n;globalThis.__testChangedAddon = true;\n';
+  patch.bytes = Buffer.byteLength(changed);
+  patch.sha256 = sha256(changed);
+  release.files.set(patch.path, changed);
+  release.manifest.revision = 'sha256-' + sha256([cached.runtimeSource, changed, ...addonSources.slice(1)].join(boundary));
+
+  const result = await startLauncher(release, { cache: cached, native: false });
+  assert.deepEqual(result.requests.map(url => new URL(url).pathname), [
+    '/pda/manifest.json', '/pda/releases/' + release.manifest.releaseId + '/' + patch.path,
+  ]);
+  assert.equal(result.executions.length, 1);
+  assert.match(result.executions[0], /__testChangedAddon/);
+  assert.equal(result.saved.get(result.cacheKey).revision, release.manifest.revision);
+});
+
 test('Cloudflare launcher rejects corrupt bytes and retains an existing cached release', async () => {
   const release = await buildDistribution(original);
   const result = await startLauncher(release, { corrupt: true });

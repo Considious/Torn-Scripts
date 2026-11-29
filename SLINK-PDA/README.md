@@ -2,11 +2,14 @@
 
 ## Cloudflare distribution preview
 
-### Launcher 0.4.285
+### Launcher 0.4.286
 
 If Torn PDA reports too little space for a new native runtime copy, the
 launcher verifies and retains the update in the WebView cache. It keeps the
 last native-backed runtime available if the WebView cache is cleared.
+After the new cache index verifies, unreferenced native runtime segments
+are removed. The launcher checks cached bundles against the new manifest
+and downloads only files it cannot verify from the cached runtime.
 Settings continue to use the same native records. Update the existing
 preview userscript to pick up this launcher change.
 

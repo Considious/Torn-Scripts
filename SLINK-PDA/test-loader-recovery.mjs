@@ -186,6 +186,8 @@ assert.equal((await stagingSlowly).session.get(cacheKey+':pending'),'staged:'+na
 const nearlyFull=nativeFixture(),nearlyFullCache=new Map();
 await run({pda:nearlyFull,stageStore:nearlyFullCache});
 const lowSpacePrior=structuredClone(nearlyFull.data.get(indexKey));
+const retiredPart=partPrefix+'e'.repeat(64)+':0';
+nearlyFull.data.set(retiredPart,'retired runtime bytes');
 // A tiny remaining quota forces the browser cache path even with the small fixture runtime.
 nearlyFull.store.usage=async()=>({used:10484760,quota:10485760});
 nearlyFull.failParts=true;
@@ -196,6 +198,7 @@ const lowSpaceIndex=nearlyFull.data.get(indexKey);
 assert.equal(lowSpaceIndex.active.revision,nativeRevision('B'));
 assert.equal(lowSpaceIndex.active.webOnly,true);
 assert.equal(lowSpaceIndex.previous.digest,lowSpacePrior.active.digest);
+assert(!nearlyFull.data.has(retiredPart),'Prune obsolete runtime segments after verifying the new active index');
 assert(!nearlyFull.writes.slice(writeCount).some(key=>key.startsWith(partPrefix)),'Low-space promotion must not write new runtime segments');
 const lowSpaceReload=await run({pda:nearlyFull,stageStore:nearlyFullCache,session:new Map(lowSpaceUpdate.session),denyAll:true});
 assert.deepEqual(lowSpaceReload.executedRevisions,[nativeRevision('B')]);

@@ -25,19 +25,42 @@ async function readSourceManifest(timeoutMs=0){
  if(!runtime||!addons)throw Error('The SLINK distribution manifest is missing runtime or add-on bundles.');
  return manifest;
 }
-async function fetchBundle(manifest){
+function cachedDistributionParts(cached,runtimeCount){
+ if(!validBundle(cached))return [];
+ const source=cached.runtimeSource,parts=[];
+ let offset=0;
+ // Reconstruct the same download boundaries without storing a second copy of the runtime.
+ for(let index=1;index<runtimeCount;index++){
+  let end=Math.floor(index*source.length/runtimeCount);
+  const next=source.charCodeAt(end);
+  if(next>=0xdc00&&next<=0xdfff)end++;
+  parts.push(source.slice(offset,end));
+  offset=end;
+ }
+ return [...parts,source.slice(offset),...cached.addonSources];
+}
+async function fetchBundle(manifest,cached){
  if(!globalThis.crypto?.subtle)throw Error('SLINK cannot verify distribution files because SHA-256 is unavailable.');
  manifest=manifest||await readSourceManifest();
  const releaseRoot=new URL('releases/'+manifest.releaseId+'/',compiledManifestUrl);
  const sources=new Array(manifest.bundles.length);
+ const runtimeCount=manifest.bundles.filter(bundle=>bundle.kind==='runtime').length;
+ const cachedParts=cachedDistributionParts(cached,runtimeCount);
+ const encoder=new TextEncoder();
+ const matches=async(source,bundle)=>typeof source==='string'&&
+  encoder.encode(source).byteLength===bundle.bytes&&await stageDigest(source)===bundle.sha256;
  let nextIndex=0,failed=false;
  await Promise.all(Array.from({length:Math.min(2,sources.length)},async()=>{
   while(!failed&&nextIndex<sources.length){
    const index=nextIndex++;
    const bundle=manifest.bundles[index];
    try{
+    if(await matches(cachedParts[index],bundle)){
+     sources[index]=cachedParts[index];
+     continue;
+    }
     const source=await fetchSource(new URL(bundle.path,releaseRoot).href);
-    if(new TextEncoder().encode(source).byteLength!==bundle.bytes||await stageDigest(source)!==bundle.sha256){
+    if(!await matches(source,bundle)){
      throw Error('Bundle size or SHA-256 did not match the release manifest.');
     }
     sources[index]=source;
@@ -47,7 +70,6 @@ async function fetchBundle(manifest){
    }
   }
  }));
- const runtimeCount=manifest.bundles.filter(bundle=>bundle.kind==='runtime').length;
  const runtimeSource=sources.slice(0,runtimeCount).join('');
  const addonSources=sources.slice(runtimeCount);
  const signature=await stageDigest([runtimeSource,...addonSources].join('\n;\n'));

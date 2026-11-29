@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.285
+// @version      0.4.286
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -831,6 +831,7 @@ async function persistRuntimeWebOnly(store,text,entry,observed){
   if(saved?.active.digest!==entry.digest||!saved.active.webOnly||saved.previous?.digest!==previous?.digest){
    throw Error('PDA did not confirm the SLINK runtime index.');
   }
+  await removeUnreferencedRuntimeParts(store,new Set([saved.previous?.digest])).catch(()=>{});
   return true;
  });
 }
@@ -899,7 +900,7 @@ async function stageUpdate(current){
   const manifest=await readSourceManifest(4000),revision=String(manifest.revision||'unversioned');
   if(revision===current.revision&&manifest.storageProtocol===current.storageProtocol||revision===sessionGet(rejectedRevision))return;
   if(!globalThis.caches||!globalThis.crypto?.subtle){sessionSet(updateHint,'fetch:'+revision);return;}
-  const bundle=await fetchBundle(manifest);
+  const bundle=await fetchBundle(manifest,current);
   try{if(await saveStaged(bundle)){sessionSet(updateHint,'staged:'+revision);return;}}catch{}
   sessionSet(updateHint,'fetch:'+revision);
  }catch{}
@@ -927,7 +928,7 @@ function loadRuntime(force=false){
    }else if(hint.startsWith('fetch:')&&hint.slice(6)!==cached.revision){
     sessionSet(updateHint,'');
     try{const manifest=await readSourceManifest(2500);if(manifest.revision===hint.slice(6)&&manifest.revision!==sessionGet(rejectedRevision)){
-     const candidate=await fetchBundle(manifest);
+     const candidate=await fetchBundle(manifest,cached);
      next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
     }}catch{}
    }
@@ -954,7 +955,7 @@ function loadRuntime(force=false){
    }
   }
   if(!next)try{
-   const candidate=await fetchBundle();
+   const candidate=await fetchBundle(undefined,cached);
    next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
    if(store&&next.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start. Retry after an update is available.');
   }catch(error){
