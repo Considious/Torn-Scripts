@@ -193,6 +193,18 @@ test('Cloudflare update reuses verified cached bundles and fetches just the chan
   assert.equal(result.executions.length, 1);
   assert.match(result.executions[0], /__testChangedAddon/);
   assert.equal(result.saved.get(result.cacheKey).revision, release.manifest.revision);
+
+  const damagedAddons = [...addonSources];
+  damagedAddons[1] = '!' + damagedAddons[1].slice(1);
+  const fallback = await startLauncher(release, {
+    cache: { ...cached, addonSources: damagedAddons }, native: false,
+  });
+  const releaseRoot = '/pda/releases/' + release.manifest.releaseId + '/';
+  assert.deepEqual(fallback.requests.map(url => new URL(url).pathname).sort(), [
+    '/pda/manifest.json', releaseRoot + patch.path, releaseRoot + 'addons-2.min.js',
+  ].sort(), 'A cached bundle with the right length but the wrong hash must be downloaded again');
+  assert.match(fallback.executions[0], /__testChangedAddon/);
+  assert.equal(fallback.saved.get(fallback.cacheKey).revision, release.manifest.revision);
 });
 
 test('Cloudflare launcher rejects corrupt bytes and retains an existing cached release', async () => {
