@@ -14,8 +14,8 @@ against the pushed commit before testing the launcher on Torn PDA. Preview
 keeps its own install URL, manifest, and release history. The existing GitHub
 installer remains available during the transition.
 
-- [Preview launcher](https://slink-agent-assets.richard-johnson554.workers.dev/pda/preview/dashboard.user.js)
-- [Preview manifest](https://slink-agent-assets.richard-johnson554.workers.dev/pda/preview/manifest.json)
+- [Preview launcher](https://assets.sharedliveintelligencenetwork.app/pda/preview/dashboard.user.js)
+- [Preview manifest](https://assets.sharedliveintelligencenetwork.app/pda/preview/manifest.json)
 
 ## 0.4.72 — direct startup source loading
 
