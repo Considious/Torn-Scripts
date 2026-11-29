@@ -21,7 +21,7 @@ try {
   const walk=Document.prototype.createTreeWalker;Document.prototype.createTreeWalker=function(...args){perf.walkers++;return walk.apply(this,args);};
   const rect=Element.prototype.getClientRects;Element.prototype.getClientRects=function(...args){perf.layouts++;return rect.apply(this,args);};
  });
- for(const file of ['src/00-chat-ff.part','src/00-chat-inline-media.part','src/addons/chat.addon.js'])await page.addScriptTag({content:fs.readFileSync(process.env.SLINK_CHAT_SOURCE_ROOT?resolve(process.env.SLINK_CHAT_SOURCE_ROOT,file):new URL('../'+file,import.meta.url),'utf8')});
+ for(const file of ['src/00-core-dom.part','src/00-chat-ff.part','src/00-chat-inline-media.part','src/addons/chat.addon.js'])await page.addScriptTag({content:fs.readFileSync(process.env.SLINK_CHAT_SOURCE_ROOT?resolve(process.env.SLINK_CHAT_SOURCE_ROOT,file):new URL('../'+file,import.meta.url),'utf8')});
  await page.evaluate(()=>chatModule.start());await page.waitForTimeout(650);
  const initial=await page.evaluate(()=>({badges:document.querySelectorAll('[data-slink-chat-ff]').length,highlights:document.querySelectorAll('mark').length,urlChecks,...perf}));
  console.log('initial',initial);assert.equal(initial.badges,200);assert.equal(initial.highlights,200);

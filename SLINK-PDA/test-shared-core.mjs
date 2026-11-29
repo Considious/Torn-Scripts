@@ -74,6 +74,55 @@ test('Fair Fight scores and relative timestamps retain existing display boundari
   }
 });
 
+test('signed session checks support explicit expiry and refresh windows', () => {
+  const { isCurrentSession } = context({Date:{now:()=>1000}}).SLINK_CORE.values;
+  for (const session of [null,{expiresAt:2000},{token:'fixture',expiresAt:'invalid'},{token:'fixture',expiresAt:1000}]) {
+    assert.equal(isCurrentSession(session),false);
+  }
+  const session={token:'fixture',expiresAt:'1100'};
+  assert.equal(isCurrentSession(session),true);
+  assert.equal(isCurrentSession(session,1000,100),false);
+  assert.equal(isCurrentSession(session,1000,99),true);
+});
+
+test('Chat and Faction Rooms share chat discovery while retaining their scopes and cleanup', () => {
+  const observers=[];
+  const { observeChatRoot } = context({MutationObserver:class {
+    constructor(callback){this.emit=callback;this.targets=new Map();observers.push(this);}
+    observe(target,options){this.targets.set(target,options.subtree);}
+    disconnect(){this.targets.clear();}
+  }}).SLINK_CORE.dom;
+  const body={contains:node=>node===parent};
+  const parent={parentElement:body};
+  let root=null, clicks=0, roomUpdates=0, roomActive=true;
+  const document={body,getElementById:()=>root};
+  const stopFallback=observeChatRoot(document,null,{watchBody:true,active:()=>roomActive,onChange:()=>roomUpdates++});
+  assert.equal(observers[0].targets.get(body),true);
+  root={parentElement:parent};
+  observers[0].emit([{target:parent}]);
+  assert.equal(roomUpdates,1);
+  stopFallback();
+  const stopChat=observeChatRoot(document,root,{ancestors:true,active:()=>true,onChange:()=>clicks++});
+  const stopRoom=observeChatRoot(document,root,{watchBody:true,active:()=>roomActive,onChange:()=>roomUpdates++});
+  assert.equal(observers.length,2,'Only one observer for both active subscribers after the earlier subscription was disposed');
+  const current=observers.at(-1);
+  assert.equal(current.targets.size,2);
+  assert.equal(current.targets.get(parent),false);
+  root={parentElement:parent};
+  current.emit([{target:body}]);
+  assert.equal(clicks,1);
+  assert.equal(roomUpdates,1);
+  current.emit([{target:parent}]);
+  assert.equal(roomUpdates,2);
+  roomActive=false;
+  current.emit([{target:parent}]);
+  assert.equal(roomUpdates,2);
+  stopChat();
+  assert.equal(current.targets.size,1);
+  stopRoom();
+  assert.equal(current.targets.size,0);
+});
+
 test('DOM helpers preserve literal text and scope stylesheet changes to their root', () => {
   const document = {
     createElement(localName) {

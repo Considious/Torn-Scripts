@@ -4,7 +4,7 @@ import { extractFunction } from './test-support/runtime.mjs';
 const snapshot={self:null,director:false,userId:7,employees:[]};
 const settings={enabled:true,addictionThreshold:2,directorThreshold:10};
 const context=vm.createContext({Date,COMPANY_SCOPE:'slink.qol.company',hasScope:()=>true,
- dataState:{caches:{company:{snapshot}},settings:{alerts:{snoozedUntil:{}}}},companySettings:()=>settings});
+ dataState:{caches:{company:{snapshot}},settings:{alerts:{snoozedUntil:{}},monitoring:{company:true}}},companySettings:()=>settings});
 vm.runInContext(extractFunction('companyAlertRows','src/00-runtime-core.part'),context);
 assert.equal(context.companyAlertRows().length,0,'A missing self employee must not crash the combined alert list');
 snapshot.director=true;snapshot.employees=[{id:8,name:'Employee',addictionPenalty:15}];

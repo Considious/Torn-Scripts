@@ -39,6 +39,10 @@
     return session?.userId ?? session?.user_id ?? null;
   }
 
+  function isCurrentSession(session, now = Date.now(), refreshBuffer = 0) {
+    return Boolean(session?.token && Number(session.expiresAt) > now + refreshBuffer);
+  }
+
   function normalizeChatHtml(value) {
     // Torn accepts HTML input but may convert it to another internal format.
     // Keep numeric IDs outside link labels to avoid nested square brackets.
@@ -71,7 +75,7 @@
   }
 
   core.values ??= Object.freeze({
-    finite, escapeHtml, playerId, profileUrl, attackUrl, sessionAccountId, normalizeChatHtml,
+    finite, escapeHtml, playerId, profileUrl, attackUrl, sessionAccountId, isCurrentSession, normalizeChatHtml,
     fairFightNumber, formatRelativeTime, formatDetailedRelativeTime
   });
 })(globalThis);

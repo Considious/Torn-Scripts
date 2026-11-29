@@ -1692,8 +1692,7 @@ if(readTerms||signIn){
  }
  response=await record.promise;
 }else response=await invoke();
-const status = Number(response?.status ?? response?.statusCode) || 0;
-const responseBody=typeof response==='string'?response:response?.responseText??response?.body??response?.data??response;
+const {status,body:responseBody}=global.SLINK_CORE.request.nativeResponseFields(response);
 let parsed=null;
 if(responseBody&&typeof responseBody==='object')parsed=responseBody;
 else try {parsed=JSON.parse(String(responseBody||'null'));}catch{if(!status||status>=200&&status<300)throw pdaJsonResponseError(url,response,'invalid JSON','PDA native');}
@@ -1788,31 +1787,15 @@ if (!missingOrigin || !['GET','HEAD'].includes(method) || typeof GM_API.request 
 }
 }
 if (typeof GM_API.request === 'function') {
-return new Promise((resolve, reject) => {
-let handle;
-function settle(done, value) {
-signal?.removeEventListener('abort', cancel);
-done(value);
-}
-function cancel() {
-try { handle?.abort?.(); } finally { settle(reject, signal.reason); }
-}
-signal?.addEventListener('abort', cancel, { once:true });
-try { handle = GM_API.request({
-method, url, headers, data:body, timeout:Number(options.timeout) || 30_000,
-onload(response) {
+const response=await global.SLINK_CORE.request.requestWithUserscript(GM_API.request, {
+method, url, headers, data:body, timeout:Number(options.timeout) || 30_000
+},{signal});
 let parsed = null;
-try { parsed = JSON.parse(String(response.responseText || 'null')); } catch { if(Number(response.status)>=200&&Number(response.status)<300){settle(reject,pdaJsonResponseError(url,response,'invalid JSON','PDA userscript HTTP'));return;} }
+try { parsed = JSON.parse(String(response.responseText || 'null')); } catch { if(Number(response.status)>=200&&Number(response.status)<300)throw pdaJsonResponseError(url,response,'invalid JSON','PDA userscript HTTP'); }
 if (Number(response.status) < 200 || Number(response.status) >= 300) {
-settle(reject,pdaHttpFailure(url, Number(response.status) || 0, parsed, 'PDA userscript HTTP'));
-return;
+throw pdaHttpFailure(url, Number(response.status) || 0, parsed, 'PDA userscript HTTP');
 }
-settle(resolve,parsed ?? {});
-},
-ontimeout() { settle(reject,new Error('The request timed out.')); },
-onerror(response) { settle(reject,new Error(response?.error || response?.statusText || 'The request failed.')); }
-}); } catch (error) { settle(reject,error); }
-});
+return parsed ?? {};
 }
 return global.fetch(url, { method, headers, body, signal, cache:'no-store', credentials:'omit' }).then(async response => {
 let parsed = null;

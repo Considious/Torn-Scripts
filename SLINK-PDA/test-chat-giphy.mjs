@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('./src/addons/chat-giphy.addon.js',import.meta.url),'utf8');
 const context=vm.createContext({URL,setTimeout,clearTimeout,AbortController});
+vm.runInContext(readFileSync(new URL('./src/00-core-request.part',import.meta.url),'utf8'),context);
 vm.runInContext(source,context);
 const api=context.SLINK_GIPHY;
 assert.equal(api.publicSettings({}).enabled,true,'New/unset media preferences enable GIFs and stickers by default');
@@ -36,4 +37,23 @@ assert.equal(api.mediaUrl('javascript:alert(1)'), '');assert.equal(api.mediaUrl(
 // Native PDA transport: no fetch/CORS fallback needed when the native bridge is available.
 context.PDA_httpGet=async()=>({statusCode:200,body:JSON.stringify(success.body)});
 assert.equal((await api.request('https://api.giphy.com/fixture')).body.data.length,1);
-console.log('GIPHY: key modes, permission gates, acknowledged patch saves, errors, rate limit, privacy, response ordering and native transport passed.');
+delete context.PDA_httpGet;
+context.GM_xmlhttpRequest=options=>{
+  assert.equal(options.method,'GET');
+  assert.equal(options.anonymous,true);
+  assert.equal(options.timeout,10_000);
+  options.onload({status:403,responseText:'{"error":"fixture"}'});
+};
+const gm=await api.request('https://api.giphy.com/fixture');
+assert.equal(gm.status,403);
+assert.equal(gm.body.error,'fixture');
+delete context.GM_xmlhttpRequest;
+context.fetch=async (_url,options)=>{
+  assert.equal(options.credentials,'omit');
+  assert.equal(options.referrerPolicy,'no-referrer');
+  return {status:429,json:async()=>({}),headers:{get:()=> '60'}};
+};
+const browser=await api.request('https://api.giphy.com/fixture');
+assert.equal(browser.status,429);
+assert.equal(browser.retryAfter,'60');
+console.log('GIPHY: key modes, permission gates, acknowledged patch saves, errors, rate limit, privacy and all three transport paths passed.');

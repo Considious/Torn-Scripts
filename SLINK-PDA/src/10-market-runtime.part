@@ -491,7 +491,7 @@ if (marketSettings().weaverPricelistEnabled) void refreshMarket(false);
 }
 function validSession(name, leadTime = 60_000) {
 const session = dataState.sessions[name];
-return session?.token && Number(session.expiresAt) > Date.now() + leadTime ? session : null;
+return global.SLINK_CORE.values.isCurrentSession(session, Date.now(), leadTime) ? session : null;
 }
 async function fetchAllTerms(force = false) {
 const cached = dataState.terms;

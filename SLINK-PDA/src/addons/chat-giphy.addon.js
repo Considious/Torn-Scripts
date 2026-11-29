@@ -159,14 +159,18 @@
   async function request(url) {
     if (typeof global.PDA_httpGet === 'function') {
       const response = await global.PDA_httpGet(url,{Accept:'application/json'});
-      const raw = response?.responseText ?? response?.body ?? response?.data ?? response;
-      return { status:Number(response?.status ?? response?.statusCode) || 200, body:typeof raw === 'string' ? JSON.parse(raw) : raw };
+      const {status,body} = global.SLINK_CORE.request.nativeResponseFields(response);
+      return {status:status || 200,body:typeof body==='string' ? JSON.parse(body) : body};
     }
-    if (typeof (global.GM_xmlhttpRequest || global.SLINK_PDA_BROWSER_TRANSPORT?.request) === 'function') return new Promise((resolve,reject)=>{
-      (global.GM_xmlhttpRequest || global.SLINK_PDA_BROWSER_TRANSPORT.request)({method:'GET',url,anonymous:true,timeout:10000,
-        onload:r=>{try{resolve({status:r.status,body:JSON.parse(r.responseText)});}catch{reject(Error('Invalid response'));}},
-        onerror:()=>reject(Error('Network error')),ontimeout:()=>reject(Error('Timeout'))});
-    });
+    const transport = global.GM_xmlhttpRequest || global.SLINK_PDA_BROWSER_TRANSPORT?.request;
+    if (typeof transport==='function') {
+      const response=await global.SLINK_CORE.request.requestWithUserscript(
+        transport,{method:'GET',url,anonymous:true,timeout:10_000},
+        {networkMessage:()=> 'Network error',timeoutMessage:'Timeout'}
+      );
+      try { return {status:response.status,body:JSON.parse(response.responseText)}; }
+      catch { throw Error('Invalid response'); }
+    }
     return global.SLINK_CORE.request.withDeadline(async signal => {
       const response = await global.fetch(url,{credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',signal});
       let body; try { body = await response.json(); } catch { body = null; }

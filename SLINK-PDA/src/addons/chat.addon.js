@@ -52,15 +52,17 @@
   function syncActivity() {
     inlineMedia?.sync();
     observer?.disconnect();
-    discovery?.disconnect();
+    discovery?.();
+    discovery=null;
     if (!enabled || !activity.eligible()) { activity.cancel(scanTimer); scanTimer=null; closeMenu(); return; }
     observedChat=document.getElementById('chatRoot');
     if(observedChat)observer.observe(observedChat,{childList:true,subtree:true});
     // Newsletter is the only tool that needs page-content discovery. Ordinary
     // attacks/crimes must not make us search every inserted gameplay subtree.
     if(isNewsletterPage()||!observedChat)observer.observe(document.documentElement,{childList:true,subtree:true});
-    discovery||=new MutationObserver(()=>{if(activity.eligible()&&document.getElementById('chatRoot')!==observedChat)syncActivity();});
-    if(observedChat)for(let parent=observedChat.parentElement;parent;parent=parent.parentElement)discovery.observe(parent,{childList:true});
+    discovery=globalThis.SLINK_CORE.dom.observeChatRoot(document, observedChat, {
+      ancestors:true, active:()=>activity.eligible(), onChange:syncActivity
+    });
     window.dispatchEvent(new CustomEvent('slink-chat-root'));
     scheduleScan();
   }

@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {extractFunction,fragments} from './test-support/runtime.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {extractFunction,fragments,read} from './test-support/runtime.mjs';
 const core='src/00-runtime-core.part';
 test('PDA reserves active watch demand and gives alerts first priority',()=>{
  const now=Date.now(),c=vm.createContext({Date,API_LIMIT:60,CONTRIBUTION_CEILING:40,CONTRIBUTION_INTERACTIVE_RESERVE:10,validSession:()=>true,hasScope:()=>true,moduleIsActive:()=>true,marketWatchLimit:()=>5,marketSettings:()=>({enabled:true,listedItemsEnabled:true,watches:Array.from({length:5},()=>({enabled:true,maxPrice:100,marketEnabled:true}))})});
@@ -21,6 +21,9 @@ test('PDA waiting reservations do not hold the queue against general alerts',asy
  let wake,uid=0;const c=vm.createContext({Date,API_LIMIT:60,API_WINDOW_MS:60000,CONTRIBUTION_CEILING:40,CONTRIBUTION_INTERACTIVE_RESERVE:10,global:{setTimeout:fn=>{wake=fn;},crypto:{randomUUID:()=>String(++uid)}},serializeNetwork:fn=>fn(),withApiLock:fn=>fn(),protectedApiCapacity:(_l,p)=>p==='alerts'?0:15,contributionCapacity:()=>({available:0}),ledger:{events:Array.from({length:45},(_,i)=>({at:Date.now()-i})),cooldownUntil:0}});
  let queue=Promise.resolve();c.serializeNetwork=fn=>{const task=queue.then(fn,fn);queue=task.catch(()=>{});return task;};
  c.readApiLedger=()=>c.ledger;c.writeApiLedger=x=>{c.ledger=x;};
+ vm.runInContext(read('src/00-access-usage.part'),c);
+ c.accessTelemetry=c.SLINK_ACCESS_USAGE;
+ c.noteAccessRequest=()=>{};
  vm.runInContext(extractFunction('reserveTornApi',core),c);
  const waiting=c.reserveTornApi('/normal');for(let i=0;i<20&&!wake;i++)await new Promise(setImmediate);assert.equal(typeof wake,'function');
  await c.reserveTornApi('/alert',{priority:'alerts',wait:false});assert.equal(c.ledger.events.length,46);c.ledger.events=[];wake();await waiting;

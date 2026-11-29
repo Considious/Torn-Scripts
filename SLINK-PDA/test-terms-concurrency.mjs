@@ -15,6 +15,7 @@ const native=async url=>{
 };
 const ctx=vm.createContext({URL,Date,setTimeout,clearTimeout,dataState:{terms:null},URLS:{permission:'https://permission.test',leveling:'https://leveling.test',war:'https://war.test'},pdaHttpHandler:()=>native,writeDataState(){},errorMessage:error=>error.message});
 ctx.global=ctx;
+vm.runInContext(fs.readFileSync(new URL('./src/00-core-request.part',import.meta.url),'utf8'),ctx);
 vm.runInContext(core.slice(core.indexOf('async function pdaHttpRequest('),core.indexOf('const ffScouterRetryAt')),ctx);
 ctx.requestJson=url=>ctx.pdaHttpRequest('GET',url,{},undefined);
 vm.runInContext(market.slice(market.indexOf('async function fetchAllTerms('),market.indexOf('function termsAccepted(')),ctx);

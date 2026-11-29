@@ -4,6 +4,7 @@
   // Authoritative source for src/core/shared-dom.js in SLINK-Browser-Extension.
   const core = global.SLINK_CORE ??= Object.create(null);
   const observations = new WeakMap();
+  const chatDiscoveries = new WeakMap();
 
   function el(tag, text, attrs = {}, root = global.document) {
     const document = root.ownerDocument || root;
@@ -61,7 +62,7 @@
         });
       }
       const observer = new global.MutationObserver(records => {
-        for (const entry of subscribers) {
+        for (const entry of [...subscribers]) {
           run(entry, 'filter', () => {
             if (!entry.filter(records)) return;
             if (entry.onMutation) run(entry, 'mutation', () => entry.onMutation(records));
@@ -96,5 +97,58 @@
     });
   }
 
-  core.dom ??= Object.freeze({ el, injectStyle, isVisible, observeDom });
+  function observeChatRoot(document, root, { ancestors = false, watchBody = false, active, onChange }) {
+    const targets = new Map();
+    for (let parent = root?.parentElement; parent; parent = ancestors ? parent.parentElement : null) {
+      targets.set(parent, false);
+    }
+    if (!targets.size && watchBody && document.body) targets.set(document.body, !root);
+    if (!targets.size) return () => {};
+
+    let discovery = chatDiscoveries.get(document);
+    if (!discovery) {
+      const subscriptions = new Set();
+      let watching = new Map();
+      const observer = new global.MutationObserver(records => {
+        const current = document.getElementById('chatRoot');
+        for (const entry of [...subscriptions]) {
+          if (!subscriptions.has(entry) || entry.root === current) continue;
+          try {
+            if (entry.active() && records.some(record => {
+              for (const [target, subtree] of entry.targets) {
+                if (record.target === target || (subtree && target.contains(record.target))) return true;
+              }
+              return false;
+            })) entry.onChange();
+          } catch {
+            global.console?.warn?.('[SLINK] Chat root discovery subscriber failed.');
+          }
+        }
+      });
+      discovery = {
+        subscriptions,
+        sync() {
+          const next = new Map();
+          for (const entry of subscriptions) {
+            for (const [target, subtree] of entry.targets) next.set(target, next.get(target) === true || subtree);
+          }
+          if (next.size === watching.size && [...next].every(([target, subtree]) => watching.get(target) === subtree)) return;
+          observer.disconnect();
+          for (const [target, subtree] of next) observer.observe(target, { childList:true, subtree });
+          watching = next;
+        }
+      };
+      chatDiscoveries.set(document, discovery);
+    }
+    const entry = { root, targets, active, onChange };
+    discovery.subscriptions.add(entry);
+    discovery.sync();
+    return () => {
+      if (!discovery.subscriptions.delete(entry)) return;
+      discovery.sync();
+      if (!discovery.subscriptions.size) chatDiscoveries.delete(document);
+    };
+  }
+
+  core.dom ??= Object.freeze({ el, injectStyle, isVisible, observeDom, observeChatRoot });
 })(globalThis);
