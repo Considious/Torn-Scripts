@@ -1,35 +1,27 @@
 # SLINK PDA Dashboard
 
-## Cloudflare distribution preview
+## Installation and runtime updates
 
-### Launcher 0.4.286
+Both installers are built from `main`. The GitHub installer and its
+update URL stay available while users choose when to switch to Cloudflare.
 
-If Torn PDA reports too little space for a new native runtime copy, the
-launcher verifies and retains the update in the WebView cache. It keeps the
-last native-backed runtime available if the WebView cache is cleared.
-After the new cache index verifies, unreferenced native runtime segments
-are removed. The launcher checks cached bundles against the new manifest
-and downloads only files it cannot verify from the cached runtime.
-Settings continue to use the same native records. Update the existing
-preview userscript to pick up this launcher change.
+- [GitHub installer](https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js)
+- [Stable Cloudflare installer](https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js)
+- [Stable Cloudflare runtime manifest](https://assets.sharedliveintelligencenetwork.app/pda/manifest.json)
 
-Run `npm ci`, `npm run test:distribution`, and
-`npm run build:distribution -- --out <new-directory>` from this folder to
-validate the compiled manifest and bundles locally. Pass
-`--origin <https-origin>` after the output directory to generate the launcher
-alongside the bundles.
+Torn PDA stores native data per installed script. An in-place remote update
+keeps that entry's storage. Removing an entry deletes its native storage.
 
-A push to `cloudflare-migration` that changes this directory triggers the
-Cloudflare preview publisher. Check the published manifest's `sourceCommit`
-against the pushed commit before testing the launcher on Torn PDA. The
-publisher can activate a new release with the same runtime hash when only
-test files, documentation, or the installed launcher change. Existing
-launchers skip runtime bundle downloads when their runtime hash is unchanged.
-Preview keeps its own install URL, manifest, and release history. The existing GitHub
-installer remains available during the transition.
+### Cloudflare build
 
-- [Preview launcher](https://assets.sharedliveintelligencenetwork.app/pda/preview/dashboard.user.js)
-- [Preview manifest](https://assets.sharedliveintelligencenetwork.app/pda/preview/manifest.json)
+From this folder, run `npm ci`, `npm run test:distribution`, and
+`npm run build:distribution -- --out <new-directory>` to validate the
+compiled manifest and bundles locally. Add `--origin <https-origin>` to
+generate the Cloudflare launcher alongside the bundles.
+
+A push to `main` that changes this directory triggers stable publication.
+Check the manifest's `sourceCommit` against the pushed revision.
+The launcher downloads changed bundles and keeps a verified working fallback.
 
 ## 0.4.72 — direct startup source loading
 
