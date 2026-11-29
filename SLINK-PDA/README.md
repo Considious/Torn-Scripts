@@ -1,5 +1,19 @@
 # SLINK PDA Dashboard
 
+## Cloudflare distribution preview
+
+Run `npm ci`, `npm run test:distribution`, and
+`npm run build:distribution -- --out <new-directory>` from this folder to
+validate the compiled manifest and bundles locally. Pass
+`--origin <https-origin>` after the output directory to generate the launcher
+alongside the bundles.
+
+A push to `cloudflare-migration` that changes this directory triggers the
+Cloudflare preview publisher. Preview has its own install URL, manifest,
+and release history. Verify the published preview on Torn PDA before sharing
+a migration link. The existing GitHub installer remains available during the
+transition.
+
 ## 0.4.72 — direct startup source loading
 
 The installed userscript is now a small startup launcher. On each page start it
