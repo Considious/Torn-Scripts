@@ -21,8 +21,11 @@ alongside the bundles.
 
 A push to `cloudflare-migration` that changes this directory triggers the
 Cloudflare preview publisher. Check the published manifest's `sourceCommit`
-against the pushed commit before testing the launcher on Torn PDA. Preview
-keeps its own install URL, manifest, and release history. The existing GitHub
+against the pushed commit before testing the launcher on Torn PDA. The
+publisher can activate a new release with the same runtime hash when only
+test files, documentation, or the installed launcher change. Existing
+launchers skip runtime bundle downloads when their runtime hash is unchanged.
+Preview keeps its own install URL, manifest, and release history. The existing GitHub
 installer remains available during the transition.
 
 - [Preview launcher](https://assets.sharedliveintelligencenetwork.app/pda/preview/dashboard.user.js)
