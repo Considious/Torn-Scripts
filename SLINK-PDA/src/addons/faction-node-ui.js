@@ -2590,7 +2590,7 @@ var SLINK_TORN_ROOMS_UI = (() => {
   var roomIconTheme = (name) => roomArtwork.get(name)?.[0];
   var themeAsset = (filename) => {
     const runtime = globalThis.chrome?.runtime;
-    return runtime?.getURL ? runtime.getURL("assets/themes/" + filename) : "https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/" + filename;
+    return runtime?.getURL ? runtime.getURL("assets/themes/" + filename) : globalThis.SLINK_THEME_APPEARANCE.remoteAsset(filename);
   };
   var roomIcon = (name, cls = "", label) => {
     const art = roomArtwork.get(name);

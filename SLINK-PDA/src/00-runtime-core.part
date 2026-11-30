@@ -2688,11 +2688,12 @@ const THEME_TOKEN_MAP = Object.freeze({
 '--slink-text':'--s-text', '--slink-muted':'--s-muted', '--slink-accent':'--s-accent', '--slink-accent-alt':'--s-alt',
 '--slink-ready':'--s-ready', '--slink-warning':'--s-warning', '--slink-error':'--s-error', '--slink-shadow':'--s-shadow', '--slink-page-bg':'--s-page'
 });
-const THEME_ASSET_ORIGIN=global.SLINK_THEME_APPEARANCE.remoteAsset('');
+const {remoteAsset:seasonalThemeAsset,remapLegacyThemeAsset}=global.SLINK_THEME_APPEARANCE;
+const THEME_ASSET_ORIGIN=seasonalThemeAsset('');
 const THEME_DIRECT_ASSETS=Object.freeze(['background','iconSheet','brandIcon','chatIcon','frame','roseCorner','badgeIvory','panelSmoke','panelDamask','panelCrimson','dividerLeft','dividerMiddle','dividerRight']);
 const THEME_HEALTH_STATES=Object.freeze(['100','075','050','025','004']);
 function validateThemeAsset(raw,id,kind){
-const value=String(raw||'').trim();if(!value)return '';
+const value=remapLegacyThemeAsset(String(raw||'').trim());if(!value)return '';
 let parsed;try{parsed=new URL(value)}catch{throw new Error(`Theme ${id} has an invalid ${kind} asset URL.`)}
 if(!value.startsWith(THEME_ASSET_ORIGIN)||parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.search||parsed.hash||!/\.(?:png|jpe?g|webp|svg)$/i.test(parsed.pathname))throw new Error(`Theme ${id} has a disallowed ${kind} asset URL.`);
 return value;
@@ -2710,7 +2711,7 @@ let healthRoses=healthAssets(entry.assets.healthRoses,'health roses');
 let healthBlood=healthAssets(entry.assets.healthBlood,'health blood');
 if(id==='gothic-valentines'){
 const expected={background:'gothic-valentines-background.png',brandIcon:'gothic-valentines-rose-icon.png',chatIcon:'gothic-valentines-rose-icon.png',frame:'gothic-valentines-frame.png',roseCorner:'gothic-valentines-rose-corner.png',badgeIvory:'gothic-valentines-badge-ivory.svg',panelSmoke:'gothic-valentines-panel-smoke.png',panelDamask:'gothic-valentines-panel-damask.png',panelCrimson:'gothic-valentines-panel-crimson.png',dividerLeft:'gothic-valentines-divider-left.png',dividerMiddle:'gothic-valentines-divider-middle.png',dividerRight:'gothic-valentines-divider-right.png'};
-for(const[kind,filename]of Object.entries(expected))direct[kind]||=THEME_ASSET_ORIGIN+filename;
+for(const[kind,filename]of Object.entries(expected))direct[kind]||=seasonalThemeAsset(filename);
 healthRoses=Object.fromEntries(THEME_HEALTH_STATES.map(state=>[state,healthRoses[state]||`${THEME_ASSET_ORIGIN}gothic-valentines-roses-${state}.png`]));
 healthBlood=Object.fromEntries(THEME_HEALTH_STATES.map(state=>[state,healthBlood[state]||`${THEME_ASSET_ORIGIN}gothic-valentines-blood-${state}.png`]));
 }
@@ -2725,7 +2726,8 @@ return [
 }
 function themeCatalog() {
 const themes = dataState.caches.themeCatalog?.catalog?.themes;
-const catalog=[...(Array.isArray(themes) && themes.length ? themes : bundledThemes())];
+const catalog=(Array.isArray(themes) && themes.length ? themes : bundledThemes()).map(theme=>
+theme?.assets&&theme.id!=='gothic-valentines'?{...theme,assets:Object.fromEntries(Object.entries(theme.assets).map(([kind,value])=>[kind,remapLegacyThemeAsset(value)]))}:theme);
 const halloween=globalThis.SLINK_HALLOWEEN_THEME?.definition;if(halloween){const index=catalog.findIndex(t=>t.id===halloween.id);if(index<0)catalog.push(halloween);else catalog[index]=halloween;}
 const candy=globalThis.SLINK_CANDY_THEME?.definition;
 if(candy){

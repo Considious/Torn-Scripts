@@ -9,11 +9,17 @@ const palettes={
 };
 const bindings=new WeakMap();
 const assetBases = Object.freeze({
- seasonal: 'https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/',
+ seasonal: 'https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/',
  pda: 'https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/'
 });
+const legacySeasonalBase = 'https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/';
 function remoteAsset(file, group = 'seasonal') {
- return assetBases[group] + file;
+ return assetBases[group] + (group === 'seasonal' ? file.replace(/\.svg$/i, '.png') : file);
+}
+function remapLegacyThemeAsset(value) {
+ if (typeof value !== 'string' || !value.startsWith(legacySeasonalBase)) return value;
+ const filename = value.slice(legacySeasonalBase.length);
+ return /^[a-z0-9-]+\.(?:png|jpe?g|webp|svg)$/i.test(filename) ? remoteAsset(filename) : value;
 }
 function asset(file, group) {
  return g.chrome?.runtime?.getURL ? g.chrome.runtime.getURL('assets/themes/' + file) : remoteAsset(file, group);
@@ -87,5 +93,5 @@ function attach(host,root=host?.shadowRoot||host?.ownerDocument){
  mq?.addEventListener?.('change',refresh);contrastMedia?.addEventListener?.('change',refresh);
  const api={bind};bindings.set(host,api);refresh();return api;
 }
-g.SLINK_THEME_APPEARANCE=Object.freeze({ attach, remoteAsset, asset, alertGroup });
+g.SLINK_THEME_APPEARANCE=Object.freeze({ attach, remoteAsset, remapLegacyThemeAsset, asset, alertGroup });
 })(globalThis);

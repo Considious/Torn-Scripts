@@ -238,7 +238,12 @@ test('disposable JSON caches retain their format and report storage failures', (
 test('seasonal assets use existing sources and alert classes on both platforms', () => {
   const sandbox = context({});
   const theme = sandbox.SLINK_THEME_APPEARANCE;
-  assert.match(theme.asset('season.webp'), /SLINK-Cloudflare-Services\/main\/themes\/assets\/season\.webp$/);
+  const warAssets='https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/';
+  const legacyAssets='https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/';
+  assert.equal(theme.asset('halloween-2026-brand.png'), warAssets+'halloween-2026-brand.png');
+  assert.equal(theme.remoteAsset('christmas2026-brand.svg'), warAssets+'christmas2026-brand.png');
+  assert.equal(theme.remapLegacyThemeAsset(legacyAssets+'gothic-valentines-badge-ivory.svg'), warAssets+'gothic-valentines-badge-ivory.png');
+  assert.equal(theme.remapLegacyThemeAsset(legacyAssets+'background.png?x=1'), legacyAssets+'background.png?x=1');
   assert.match(theme.asset('candy.webp', 'pda'), /Torn-Scripts\/main\/SLINK-PDA\/assets\/themes\/candy\.webp$/);
   sandbox.chrome = { runtime: { getURL: path => 'extension://id/' + path } };
   assert.equal(theme.asset('season.webp'), 'extension://id/assets/themes/season.webp');
