@@ -24,7 +24,10 @@ const name=activeModuleName(), plugin=pdaPlugins.get(name);
 if (plugin) { plugin.render?.(); return; }
 const renders={access:renderAccess,leveling:renderLeveling,bounties:renderBounties,mugging:renderMugging,targetList:renderTargetList,war:renderWar,stats:renderStats,alerts:renderAlerts,crimes:renderAlerts,market:renderMarket,merits:renderMerits,dollarBazaars:renderDollarBazaars,racing:renderRacing,company:renderCompany,museums:renderMuseums,abroadStocks:PDA_ABROAD.render};
 renders[name]?.();
-if(name==='access')renderThemeChoices();
+if (name === 'access') {
+mountPdaAccessLayout();
+renderThemeChoices();
+}
 }
 function activeModuleName() {
 if (state.page === 'combat') return state.combatTab;
@@ -557,7 +560,6 @@ overlay.innerHTML = `<div class="gothic-nav-structure" aria-hidden="true"><i></i
 <section class="page" data-page-panel="access" hidden>
 <div class="page-head"><div><h1>Access &amp; layout</h1><p>One PDA key, one local session manager, and one shared Torn API limiter.</p></div></div>
 <div data-module-root="access"></div>
-<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Mobile recovery</h2><span class="muted">The dashboard can always get out of your way.</span></div><span class="badge ready">Protected</span></div><div class="recovery"><span>Tap <strong>−</strong> in the top bar to minimize. The alert bar anchors flush above Torn/PDA chat controls and stays behind Torn overlays.</span><span data-minimized-mode-label>Minimized view: alert bar.</span><button type="button" data-action="toggle-minimized-mode">Use movable bubble</button><span>The optional Torn chat-button mode places SLINK immediately left of Torn Settings and shows active alerts on the button.</span><label class="launcher-opacity-control"><span>Alert bar opacity <strong data-launcher-opacity-label>85%</strong></span><input type="range" min="35" max="100" step="5" value="85" data-launcher-opacity aria-label="Alert bar opacity"></label><span>Press <code>Esc</code> or <code>Alt + Shift + S</code> on a keyboard.</span><span>Swipe downward on the dashboard header to minimize on touch devices.</span><button type="button" data-action="reset-layout">Reset launcher position and layout</button></div></article><article class="card"><div class="card-head"><div><h2>Themes</h2><span class="muted">Loaded from the same permission-gated catalog as the extension.</span></div><button type="button" data-action="refresh-themes">Refresh</button></div><div class="theme-row"></div><label class="launcher-opacity-control theme-panel-opacity-control"><span>Panel opacity <strong data-theme-panel-opacity-label>87%</strong></span><input type="range" min="0" max="100" step="1" value="87" data-theme-panel-opacity aria-label="Image theme panel opacity"></label><label class="launcher-opacity-control theme-item-opacity-control"><span>Alert &amp; item opacity <strong data-theme-item-opacity-label>82%</strong></span><input type="range" min="0" max="100" step="1" value="82" data-theme-item-opacity aria-label="Image theme alert and item opacity"></label></article><article class="card full mobile-hint"><strong>Phone note:</strong> The bottom navigation stays reachable above the device safe area. In landscape it moves to the right edge to preserve vertical room.</article></div>
 </section>
 </main></div>`;
 shadow.append(style, overlay, launcher);
@@ -629,6 +631,15 @@ const shouldShow = state.minimizedMode === 'chat' && !dashboardOpen;
 if (shouldShow) ensurePdaChatButton();
 if (pdaChatButton) pdaChatButton.hidden = !shouldShow;
 launcher.hidden = dashboardOpen || state.minimizedMode === 'chat';
+}
+
+function mountPdaAccessLayout() {
+const panel = shadow.querySelector('[data-page-panel="access"]');
+if (panel.querySelector('[data-access-layout]')) return;
+panel.querySelector('[data-module-root="access"]').insertAdjacentHTML('afterend', `<div class="grid" data-access-layout><article class="card wide"><div class="card-head"><div><h2>Mobile recovery</h2><span class="muted">The dashboard can always get out of your way.</span></div><span class="badge ready">Protected</span></div><div class="recovery"><span>Tap <strong>−</strong> in the top bar to minimize. The alert bar anchors flush above Torn/PDA chat controls and stays behind Torn overlays.</span><span data-minimized-mode-label>Minimized view: alert bar.</span><button type="button" data-action="toggle-minimized-mode">Use movable bubble</button><span>The optional Torn chat-button mode places SLINK immediately left of Torn Settings and shows active alerts on the button.</span><label class="launcher-opacity-control"><span>Alert bar opacity <strong data-launcher-opacity-label>85%</strong></span><input type="range" min="35" max="100" step="5" value="85" data-launcher-opacity aria-label="Alert bar opacity"></label><span>Press <code>Esc</code> or <code>Alt + Shift + S</code> on a keyboard.</span><span>Swipe downward on the dashboard header to minimize on touch devices.</span><button type="button" data-action="reset-layout">Reset launcher position and layout</button></div></article><article class="card"><div class="card-head"><div><h2>Themes</h2><span class="muted">Loaded from the same permission-gated catalog as the extension.</span></div><button type="button" data-action="refresh-themes">Refresh</button></div><div class="theme-row"></div><label class="launcher-opacity-control theme-panel-opacity-control"><span>Panel opacity <strong data-theme-panel-opacity-label>87%</strong></span><input type="range" min="0" max="100" step="1" value="87" data-theme-panel-opacity aria-label="Image theme panel opacity"></label><label class="launcher-opacity-control theme-item-opacity-control"><span>Alert &amp; item opacity <strong data-theme-item-opacity-label>82%</strong></span><input type="range" min="0" max="100" step="1" value="82" data-theme-item-opacity aria-label="Image theme alert and item opacity"></label></article><article class="card full mobile-hint"><strong>Phone note:</strong> The bottom navigation stays reachable above the device safe area. In landscape it moves to the right edge to preserve vertical room.</article></div>`);
+syncMinimizedModeControls();
+syncThemePanelOpacityControls();
+syncThemeItemOpacityControls();
 }
 
 function keyboardEditable(node) {
@@ -2002,7 +2013,6 @@ if (typeof GM_API.menu === 'function') {
 GM_API.menu('Open SLINK PDA Dashboard', openDashboard);
 GM_API.menu('Reset SLINK PDA layout', resetLayout);
 }
-renderThemeChoices();
 try{global.performance?.mark?.('slink-pda:theme-start');}catch{}
 setTheme(state.theme, false);
 try{global.performance?.mark?.('slink-pda:theme-applied');}catch{}

@@ -2794,19 +2794,36 @@ if(!contrastInput){
  const label=document.createElement('label');label.className='check-row';
  contrastInput=document.createElement('input');contrastInput.type='checkbox';contrastInput.setAttribute('role','switch');contrastInput.classList.add('slink-switch');contrastInput.setAttribute('data-theme-higher-contrast','');
  label.append(contrastInput,document.createTextNode(' Higher theme contrast'));row.after(label);
+ globalThis.SLINK_THEME_APPEARANCE?.attach(host,shadow)?.bind(contrastInput);
 }
-globalThis.SLINK_THEME_APPEARANCE?.attach(host,shadow)?.bind(contrastInput);
-row.innerHTML = themeCatalog().map(theme => {
+const choices = themeCatalog().map(theme => {
 const unlocked = !theme.scope || hasThemeScope(theme.scope);
-const colors = Array.isArray(theme.swatch) && theme.swatch.length === 3 ? theme.swatch : ['#111827','#3b82f6','#dbeafe'];
-return `<button type="button" data-theme-choice="${escapeHtml(theme.id)}" title="${escapeHtml(unlocked ? theme.description : `Requires ${theme.scope}`)}" class="${unlocked ? '' : 'permission-lock'}"><i class="theme-swatch"></i>${escapeHtml(theme.label)}${unlocked ? '' : ' 🔒'}</button>`;
-}).join('');
-row.querySelectorAll('[data-theme-choice]').forEach(button => {
-const theme=themeCatalog().find(item=>item.id===button.dataset.themeChoice);
-const swatch=button.querySelector('.theme-swatch');
-if(theme?.assets?.background){swatch.classList.add('image');swatch.style.setProperty('--s-theme-preview',`url("${theme.assets.background}")`)}
-else{const colors=Array.isArray(theme?.swatch)&&theme.swatch.length===3?theme.swatch:['#111827','#3b82f6','#dbeafe'];swatch.style.cssText=`--c1:${colors[0]};--c2:${colors[1]};--c3:${colors[2]}`}
-button.setAttribute('aria-selected', String(button.dataset.themeChoice === state.theme));
+return {
+id:theme.id,
+label:theme.label,
+unlocked,
+title:unlocked ? theme.description : `Requires ${theme.scope}`,
+background:theme.assets?.background || '',
+colors:Array.isArray(theme.swatch) && theme.swatch.length === 3 ? theme.swatch : ['#111827','#3b82f6','#dbeafe']
+};
+});
+const signature = JSON.stringify(choices);
+const repaint = row.themeChoicesSignature !== signature;
+if (repaint) {
+row.innerHTML = choices.map(theme => `<button type="button" data-theme-choice="${escapeHtml(theme.id)}" title="${escapeHtml(theme.title)}" class="${theme.unlocked ? '' : 'permission-lock'}"><i class="theme-swatch"></i>${escapeHtml(theme.label)}${theme.unlocked ? '' : ' 🔒'}</button>`).join('');
+row.themeChoicesSignature = signature;
+}
+row.querySelectorAll('[data-theme-choice]').forEach((button, index) => {
+const theme = choices[index];
+if (repaint) {
+const swatch = button.querySelector('.theme-swatch');
+if (theme.background) { swatch.classList.add('image'); swatch.style.setProperty('--s-theme-preview', `url("${theme.background}")`); }
+else { const [first, second, third] = theme.colors; swatch.style.cssText = `--c1:${first};--c2:${second};--c3:${third}`; }
+}
+// Permission gates can update the title outside this renderer.
+if (button.title !== theme.title) button.title = theme.title;
+const selected = String(theme.id === state.theme);
+if (button.getAttribute('aria-selected') !== selected) button.setAttribute('aria-selected', selected);
 });
 }
 function marketWatchLimit() {
