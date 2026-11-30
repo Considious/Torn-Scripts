@@ -4,6 +4,7 @@
   // Original SLINK implementation. Selector/variable reference: Verified-Madgod/
   // torn-theme-hub. We do not load its runtime, palettes or hardcoded-color overrides.
   const STORAGE_KEY='ui.tornTheme.v1', ATTRIBUTE='data-slink-torn-theme', STYLE_ID='slink-torn-page-theme';
+  const PALETTE_KEY='slink-pda-dashboard:torn-palette:v1', PREVIEW_ATTRIBUTE='data-slink-torn-palette-preview';
   const DEFAULTS=Object.freeze({enabled:false,background:true,frames:true,ornaments:false,chat:false,opacity:92});
   function normalize(value={}) {
     const next={};for(const [name,fallback]of Object.entries(DEFAULTS))next[name]=name==='opacity'
@@ -91,10 +92,11 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
 `;
   const COLORS={bg:['--slink-bg','#121922'],surface:['--slink-surface','#161f2a'],control:['--slink-bg-control','#2b3745'],text:['--slink-text','#eaf4ff'],muted:['--slink-muted','#9eb0c2'],link:['--slink-link','#8fc9ff'],accent:['--slink-accent','#69b5f4'],border:['--slink-border','#756887']};
   function compile({theme={},settings={},assetCss={}}={}) {
-    const options=normalize(settings),declarations=[];
+    const options=normalize(settings),declarations=[],colors={};
     for(const [name,[token,fallback]]of Object.entries(COLORS)){
       const value=String(theme.tokens?.[token]||fallback);
       const safe=/^(#[a-fA-F0-9]{3,8}|rgba?\([\d.,%\s]+\)|hsla?\([\d.,%\s]+\))$/.test(value)?value:fallback;
+      colors[name]=safe;
       declarations.push('--slt-'+name+':'+safe);
     }
     declarations.push('--slt-panel:color-mix(in srgb,var(--slt-surface) '+options.opacity+'%,transparent)');
@@ -104,7 +106,7 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
       '--slt-texture:'+asset(assetCss['--slink-theme-panel-smoke-image']),
       '--slt-roses:'+(options.ornaments?asset(assetCss['--slink-theme-health-roses-image']):'none'),
       '--slt-blood:'+(options.ornaments?asset(assetCss['--slink-theme-health-blood-image']):'none'));
-    return {options,hasImage:image!=='none',hasFrame:frame!=='none',css:S+'{'+declarations.join(';')+'}\n'+(global.SLINK_TORN_VARIABLE_CSS||'')+CSS+'\n'+(global.SLINK_TORN_PAGE_RULES?.css||'')};
+    return {options,palette:{background:colors.bg,surface:colors.surface,text:colors.text,opacity:options.opacity},hasImage:image!=='none',hasFrame:frame!=='none',css:S+'{'+declarations.join(';')+'}\n'+(global.SLINK_TORN_VARIABLE_CSS||'')+CSS+'\n'+(global.SLINK_TORN_PAGE_RULES?.css||'')};
   }
   function create({document=global.document,activity}={}) {
     let snapshot={},current=null,observer=null,unsubscribe=null,repairs=[],gaveUp=false,destroyed=false;
@@ -113,7 +115,7 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
     const eligible=()=>!activity||activity.eligible();
     function remove(){
       observer?.disconnect();current=null;
-      for(const name of [ATTRIBUTE,'data-slink-torn-palette','data-slink-torn-background','data-slink-torn-frames','data-slink-torn-chat'])root.removeAttribute(name);
+      for(const name of [ATTRIBUTE,PREVIEW_ATTRIBUTE,'data-slink-torn-palette','data-slink-torn-background','data-slink-torn-frames','data-slink-torn-chat'])root.removeAttribute(name);
       document.getElementById(STYLE_ID)?.remove();
     }
     function write(){
@@ -121,6 +123,7 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
       let style=document.getElementById(STYLE_ID);
       if(!style){style=document.createElement('style');style.id=STYLE_ID;(document.head||root).append(style);}
       if(style.textContent!==current.css)style.textContent=current.css;
+      root.removeAttribute(PREVIEW_ATTRIBUTE);
       const flags={[ATTRIBUTE]:'on','data-slink-torn-palette':/^[a-z0-9-]+$/.test(snapshot.theme?.id||'')?snapshot.theme.id:null,'data-slink-torn-background':current.options.background&&current.hasImage
           ? (['halloween-2026','slink-candy-cartel'].includes(snapshot.wallpaperTheme)?snapshot.wallpaperTheme:'on') : null,
         'data-slink-torn-frames':current.options.frames&&current.hasFrame?'on':null,'data-slink-torn-chat':current.options.chat?'on':null};
@@ -141,10 +144,18 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
     });
     function update(patch={}){
       snapshot={...snapshot,...patch};const next=compile(snapshot);
-      if(!next.options.enabled||!validPage()){remove();gaveUp=false;repairs=[];return;}
+      if(!next.options.enabled){
+        try{global.localStorage?.removeItem(PALETTE_KEY);}catch{}
+        remove();gaveUp=false;repairs=[];return;
+      }
+      if(!validPage()){remove();gaveUp=false;repairs=[];return;}
       if(gaveUp)return;
       if(current?.css===next.css&&JSON.stringify(current.options)===JSON.stringify(next.options)){write();watch();return;}
       current=next;write();watch();
+      try{
+        const saved=JSON.stringify(current.palette);
+        if(global.localStorage?.getItem(PALETTE_KEY)!==saved)global.localStorage?.setItem(PALETTE_KEY,saved);
+      }catch{}
     }
     if(activity)unsubscribe=activity.subscribe(()=>{if(eligible())update();else observer.disconnect();});
     return {update,stop(){destroyed=true;remove();if(typeof unsubscribe==='function')unsubscribe();},status:()=>({enabled:!!current,conflict:gaveUp})};

@@ -37,7 +37,7 @@ export function buildCloudflareLauncher(source, origin) {
       !directVersion ||
       !/^\/\/ @updateURL\s+\S+/m.test(source) ||
       !/^\/\/ @downloadURL\s+\S+/m.test(source) ||
-      !/^\/\/ @run-at\s+document-end/m.test(source)) {
+      !/^\/\/ @run-at\s+document-start/m.test(source)) {
     throw Error('Cannot generate the Cloudflare launcher from the current PDA userscript.');
   }
   const loader = compiledLoader.replace(manifestMarker, JSON.stringify(manifestUrl));
@@ -47,7 +47,7 @@ export function buildCloudflareLauncher(source, origin) {
     .replace(versionLine, '// @version      ' + cloudflareVersion)
     .replace(/^\/\/ @updateURL\s+\S+/m, '// @updateURL    ' + installerUrl)
     .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl)
-    .replace(/^\/\/ @run-at\s+document-end/m, '// @connect      ' + url.hostname + '\n$&');
+    .replace(/^\/\/ @run-at\s+document-start/m, '// @connect      ' + url.hostname + '\n$&');
   new Script(launcher, { filename: 'dashboard.user.js' });
   return launcher;
 }

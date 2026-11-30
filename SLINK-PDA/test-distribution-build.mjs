@@ -89,6 +89,7 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.match(launcher, /@updateURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@downloadURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+distribution\.example\.test/);
+  assert.match(launcher, /@run-at\s+document-start/);
   const tail = 'async function waitUntilReady()';
   assert.equal(launcher.slice(launcher.indexOf(tail)), directLauncher.slice(directLauncher.indexOf(tail)));
   assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
