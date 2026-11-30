@@ -28,8 +28,58 @@ function assemble({ files, manifest }) {
 
 const original = JSON.parse(await readFile(new URL('source-manifest.json', import.meta.url), 'utf8'));
 const directLauncher = await readFile(new URL(original.output, import.meta.url), 'utf8');
+const compiledLoader = await readFile(new URL('distribution-loader.part', import.meta.url), 'utf8');
 const origin = 'https://distribution.example.test';
 const launcher = buildCloudflareLauncher(directLauncher, origin);
+
+function fakeClock() {
+  let now = 0, nextId = 1;
+  const timers = new Map();
+  return {
+    setTimeout(callback, delay = 0) { const id = nextId++; timers.set(id, { id, at: now + Math.max(0, Number(delay) || 0), callback }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    async advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const next = [...timers.values()].filter(timer => timer.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!next) break;
+        timers.delete(next.id); now = next.at; next.callback();
+        await new Promise(resolve => setImmediate(resolve));
+      }
+      now = end;
+      await new Promise(resolve => setImmediate(resolve));
+    },
+    get now() { return now; },
+  };
+}
+
+async function timedRequest(delay) {
+  const clock = fakeClock();
+  const context = { COMPILED_MANIFEST_URL: origin + '/pda/manifest.json', setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout, URL, TextEncoder, Promise, Date, Math };
+  context.globalThis = context;
+  runInNewContext(compiledLoader + '\nglobalThis.__testDistRequest=distRequest;', context);
+  const result = context.__testDistRequest(origin + '/bundle.js', 'PDA_httpGet', () =>
+    new Promise(resolve => clock.setTimeout(() => resolve({ status: 200, data: 'bundle' }), delay)))
+    .then(value => ({ value }), error => ({ error }));
+  await clock.advance(Math.min(delay, 30_000));
+  const outcome = await result;
+  if (delay <= 30_000) {
+    assert.equal(outcome.value, 'bundle');
+    assert.equal(clock.now, delay, 'A healthy response must not wait for the timeout');
+  } else {
+    assert.equal(outcome.error?.code, 'SLINK_DIST_TIMEOUT');
+    await clock.advance(delay - 30_000);
+    assert.equal(outcome.error?.code, 'SLINK_DIST_TIMEOUT', 'A late response cannot replace the timeout result');
+  }
+}
+
+test('bundle transport accepts fast, 15 second and 25 second responses, then times out after 30 seconds', async () => {
+  await timedRequest(0);
+  await timedRequest(15_000);
+  await timedRequest(25_000);
+  await timedRequest(30_001);
+});
 
 test('PDA distribution uses deterministic, verified downloads from the real source manifest', async () => {
   const first = await buildDistribution(original);
@@ -90,12 +140,15 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.match(launcher, /@downloadURL\s+https:\/\/distribution\.example\.test\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+distribution\.example\.test/);
   assert.match(launcher, /@run-at\s+document-start/);
+  assert.match(launcher, /Copy startup diagnostics/);
+  assert.match(launcher, /verifiedBundles/);
+  assert.doesNotMatch(launcher, /DISTRIBUTION_LAUNCHER_VERSION/);
   const tail = 'async function waitUntilReady()';
   assert.equal(launcher.slice(launcher.indexOf(tail)), directLauncher.slice(directLauncher.indexOf(tail)));
   assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
 });
 
-async function startLauncher(release, { corrupt = false, cache = null, native = true } = {}) {
+async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map() } = {}) {
   const requests = [], executions = [], reads = [], writes = [];
   const settingsKey = 'slink-pda-dashboard:data:v1';
   const cacheKey = 'slink-pda-dashboard:runtime-cache:v1:main';
@@ -117,17 +170,19 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     writes.push(key);
     saved.set(key, structuredClone(value));
   };
-  let host, banner;
+  let host, banner, copyButton, copiedDiagnostics = '';
   const context = {
     console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout, clearTimeout, crypto: webcrypto,
     sessionStorage: domStore(pending), localStorage: domStore(local),
     location: { reload() { assert.fail('A download failure must not trigger a page reload'); } },
     document: {
-      getElementById: id => id === 'slink-pda-dashboard-host' ? host : banner,
+      getElementById: id => id === 'slink-pda-dashboard-host' ? host : id === 'slink-pda-runtime-load-error' ? banner : id === 'slink-pda-runtime-diagnostic-copy' ? copyButton : null,
       addEventListener() {},
-      createElement: () => ({ style: {}, addEventListener() {} }),
-      body: { appendChild: element => { banner = element; } },
+      createElement: () => ({ style: {}, addEventListener(name, callback) { this[name] = callback; } }),
+      body: { appendChild: element => { if (element.id === 'slink-pda-runtime-load-error') banner = element;
+        if (element.id === 'slink-pda-runtime-diagnostic-copy') copyButton = element; } },
     },
+    navigator: { clipboard: { writeText: async value => { copiedDiagnostics = value; } } },
     GM_getValue: get, GM_setValue: set,
     PDA_httpGet: async input => {
       const url = new URL(input);
@@ -140,16 +195,35 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
       const path = url.pathname.slice(prefix.length);
       const source = release.files.get(path);
       assert.ok(source, path);
+      if (path === failPdaPath) throw Error('PDA native transport unavailable');
       const data = corrupt && path === 'runtime-1.min.js.part' ? '!' + source.slice(1) : source;
       return { status: 200, data };
+    },
+    GM_xmlhttpRequest: options => {
+      const url = new URL(options.url);
+      requests.push(url.href);
+      assert.equal(options.anonymous, true);
+      assert.equal(options.withCredentials, false);
+      const path = url.pathname.split('/').pop();
+      const source = release.files.get(path);
+      const data = corrupt && path === 'runtime-1.min.js.part' ? '!' + source.slice(1) : source;
+      options.onload({ status: 200, responseText: data });
+      return { abort() {} };
     },
     PDA_evaluateJavascript: async source => {
       executions.push(source);
       host = { dataset: { slinkReady: 'true', slinkAddonsReady: 'true' } };
     },
   };
+  context.Response = Response;
+  context.caches = { open: async () => ({
+    match: async key => cacheRecords.has(typeof key === 'string' ? key : key.url) ? new Response(cacheRecords.get(typeof key === 'string' ? key : key.url)) : null,
+    put: async (key, response) => cacheRecords.set(String(key), await response.text()),
+    keys: async () => [...cacheRecords.keys()].map(url => ({ url })),
+    delete: async key => cacheRecords.delete(typeof key === 'string' ? key : key.url),
+  }) };
   if (native) {
-    context.navigator = { locks: { request: (_name, task) => task() } };
+    context.navigator = { ...context.navigator, locks: { request: (_name, task) => task() } };
     context.PDA_storage = {
       get, set, list: async () => [...saved.keys()],
       getMany: async keys => Object.fromEntries(await Promise.all(keys.map(async key => [key, await get(key)]))),
@@ -161,7 +235,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
-  return { requests, executions, writes, saved, cacheKey, banner };
+  return { requests, executions, writes, saved, cacheKey, banner, copyButton, copiedDiagnostics: () => copiedDiagnostics };
 }
 
 test('Cloudflare launcher checks a complete compiled release before a single WebView injection', async () => {
@@ -173,6 +247,29 @@ test('Cloudflare launcher checks a complete compiled release before a single Web
   assert.ok(result.executions[0].includes(assemble(release).slice(0, 256)));
   assert.equal(result.saved.get(result.cacheKey + ':verified:v1')?.active.revision, release.manifest.revision);
   assert.equal(result.banner, undefined);
+});
+
+test('Cloudflare launcher falls back from failed PDA transport and retains verified bundle cache', async () => {
+  const release = await buildDistribution(original);
+  const failedPath = release.manifest.bundles[0].path;
+  const cacheRecords = new Map();
+  const result = await startLauncher(release, { failPdaPath: failedPath, cacheRecords });
+  const path = '/pda/releases/' + release.manifest.releaseId + '/' + failedPath;
+  assert.equal(result.requests.filter(url => new URL(url).pathname === path).length, 2,
+    'The same Cloudflare bundle must be retried through a different supported transport');
+  assert.equal(result.executions.length, 1, 'Only checksum-verified bundles are executed');
+  const releaseCache = [...cacheRecords.keys()].filter(url => url.includes('/pda/releases/'));
+  assert.equal(releaseCache.length, release.manifest.bundles.length, 'Every verified bundle is retained in disposable browser cache');
+});
+
+test('Cloudflare launcher reuses checksum-matching bundles from a prior immutable release', async () => {
+  const previous = await buildDistribution(original);
+  const cacheRecords = new Map();
+  await startLauncher(previous, { cacheRecords });
+  const next = { ...previous, manifest: { ...previous.manifest, releaseId: 'sha256-' + sha256('next release') } };
+  const result = await startLauncher(next, { cacheRecords });
+  assert.deepEqual(result.requests.map(url => new URL(url).pathname), ['/pda/manifest.json']);
+  assert.equal(result.executions.length, 1, 'Reused bundles are reverified against the selected release manifest');
 });
 
 test('Cloudflare update reuses verified cached bundles and fetches just the changed add-on', async () => {
@@ -217,6 +314,15 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.equal(result.executions.length, 0);
   assert.equal(result.writes.length, 0);
   assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
+  await result.copyButton.click();
+  const diagnostic = JSON.parse(result.copiedDiagnostics());
+  assert.equal(diagnostic.launcherVersion, '0.4.290');
+  assert.equal(diagnostic.classification, 'SLINK_DIST_CHECKSUM_MISMATCH');
+  assert.equal(diagnostic.bundle, 'runtime-1.min.js.part');
+  assert.equal(diagnostic.expectedBytes, release.manifest.bundles[0].bytes);
+  assert.equal(diagnostic.attempt, 3);
+  assert.equal(diagnostic.cachedRuntimeAvailable, false);
+  assert.doesNotMatch(JSON.stringify(diagnostic), /test-only|apiKey/i);
   const oldCache = {
     schema: 1, storageProtocol: 3, revision: 'older-github-build', signature: 'old-fixture',
     runtimeSource: '/* old cached runtime ' + '.'.repeat(1200) + '*/',
