@@ -4,6 +4,7 @@
   "private": true,
   "description": "Chrome-first SLINK browser extension with SLINK Leveling and War tools.",
   "scripts": {
-    "test": "node tests/validate-extension.mjs && node tests/core.test.mjs && node tests/background.test.mjs"
+    "test": "node tests/validate-extension.mjs && node tests/core.test.mjs && node tests/background.test.mjs",
+    "test:responsive-shell": "node tests/responsive-shell.browser.mjs"
   }
 }

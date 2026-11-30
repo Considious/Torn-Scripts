@@ -734,6 +734,7 @@ const marketDeals = marketWatchLimit() > 0 ? marketOpportunities(moduleState.mar
 const marketTotal = marketDeals.length;
 pdaCompanion?.observe('market',marketDeals.map(row=>({id:row.watchId||row.itemId,category:'market_alert',important:true})));
 const total = alertTotal + marketTotal;
+if(typeof syncPanelAlertBadges==='function')syncPanelAlertBadges();
 pdaChatButtonAlertCount = total;
 syncPdaChatButtonAlert();
 const badge = shadow?.querySelector?.('.launcher-alert-count');
@@ -891,6 +892,7 @@ function renderAlerts() {
 const crimes=activeModuleName()==='crimes';
 const panel=crimes?'crimes':'alerts';
 const root=moduleRoot(panel);
+syncPanelAlertBadges();
 if (!root) return;
 const permitted = hasScope('slink.adhd.alerts');
 const stakeoutAlerts = stakeoutAlertRows();

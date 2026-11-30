@@ -8,7 +8,7 @@
   const STYLES = `
     :host { all: initial; ${SLINK.core.themes.cssVariables('slink-dark')} }
     * { box-sizing:border-box; }
-    .window { position:fixed; z-index:999999; width:min(350px,calc(100vw - 16px)); overflow:hidden; border:1px solid var(--slink-border); border-radius:10px; background:var(--slink-bg); color:var(--slink-text); box-shadow:0 10px 28px var(--slink-shadow); font:12px/1.4 Arial,sans-serif; }
+    .window { position:fixed; z-index:999999; display:flex; flex-direction:column; width:min(350px,calc(100vw - 16px)); max-height:calc(100dvh - 104px); overflow:hidden; border:1px solid var(--slink-border); border-radius:10px; background:var(--slink-bg); color:var(--slink-text); box-shadow:0 10px 28px var(--slink-shadow); font:12px/1.4 Arial,sans-serif; }
     .window[hidden], .module-view[hidden] { display:none; }
     .main { right:12px; top:88px; }
     .popup { left:12px; top:88px; }
@@ -21,7 +21,8 @@
     button { min-height:30px; border:1px solid var(--slink-border-soft); border-radius:6px; background:var(--slink-bg-control); color:var(--slink-text); cursor:pointer; }
     button:hover { filter:brightness(1.15); }
     .icon-button { width:30px; padding:0; }
-    .tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; overflow:auto; padding:6px 7px; border-bottom:1px solid var(--slink-border-soft); }
+    .layout-preference { width:105px; min-width:0; min-height:30px; padding:3px 5px; border:1px solid var(--slink-border-soft); border-radius:6px; background:var(--slink-bg-control); color:var(--slink-text); font-size:10px; }
+    .tabs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px; overflow:auto; flex:0 0 auto; max-height:170px; padding:6px 7px; border-bottom:1px solid var(--slink-border-soft); }
     .tab { flex:1 0 auto; min-height:27px; padding:3px 7px; color:var(--slink-muted); }
     .tab[aria-selected="true"] { border-color:var(--slink-border); background:var(--slink-accent); color:var(--slink-text); }
     .module-head { display:flex; align-items:center; gap:7px; padding:6px 9px 0; }
@@ -29,17 +30,29 @@
     .status { padding:7px 10px; border-bottom:1px solid var(--slink-border-soft); color:var(--slink-accent); }
     .status[data-tone="ready"] { color:var(--slink-ready); }
     .status[data-tone="error"] { color:var(--slink-error); }
-    .content { display:grid; gap:7px; max-height:min(420px,calc(100dvh - 210px)); overflow:auto; padding:9px 10px; }
+    .module-view { display:flex; flex:1 1 auto; flex-direction:column; min-height:0; }
+    .content { display:grid; flex:1 1 auto; gap:7px; min-height:0; max-height:min(420px,calc(100dvh - 210px)); overflow:auto; padding:9px 10px; }
     .row { display:grid; grid-template-columns:105px minmax(0,1fr); gap:8px; }
     .label { color:var(--slink-muted); }
     .value { overflow-wrap:anywhere; color:var(--slink-text); }
     .actions { display:flex; gap:6px; padding:0 10px 10px; }
     .actions:empty { display:none; }
     .actions button { flex:1; padding:4px 8px; }
+    .layout-select { display:none; align-items:center; gap:7px; width:100%; min-height:37px; padding:5px 9px; border:0; border-bottom:1px solid var(--slink-border-soft); border-radius:0; text-align:left; font-weight:700; }
+    .layout-select-label { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .layout-count { display:none; min-width:20px; height:20px; padding:0 5px; place-items:center; border:1px solid var(--slink-error); border-radius:99px; background:var(--slink-error); color:#200; font-weight:800; }
+    .layout-count[data-count]:not([data-count="0"]) { display:grid; }
+    .window[data-layout="compact"] .content { max-height:none; overflow:visible; }
+    .window[data-layout="compact"] .module-view { overflow:auto; }
+    .window[data-layout="super-compact"] .layout-select { display:flex; }
+    .window[data-layout="super-compact"][data-nav-expanded="false"] .tabs { display:none; }
+    .window[data-layout="super-compact"] .tabs { grid-template-columns:repeat(2,minmax(0,1fr)); max-height:35vh; }
+    .window[data-layout="super-compact"] .content { max-height:none; }
+    .window[data-layout="super-compact"] .module-view { overflow:auto; }
     .slink-alert { width:min(330px,calc(100vw - 16px)); }
     .slink-alert .content { max-height:min(300px,calc(100dvh - 170px)); }
     .slink-alert-body { display:grid; gap:7px; }
-    @media(max-width:420px) { .window{width:min(300px,calc(100vw - 8px))}.main{right:4px;top:4px}.popup{left:4px;top:4px}.row{grid-template-columns:90px minmax(0,1fr)}.content{max-height:calc(100dvh - 190px)} }
+    @media(max-width:420px) { .window{width:min(300px,calc(100vw - 8px));max-height:calc(100dvh - 20px)}.main{right:4px;top:4px}.popup{left:4px;top:4px}.row{grid-template-columns:90px minmax(0,1fr)}.content{max-height:calc(100dvh - 190px)} }
   `;
 
   function createShell(options = {}) {
@@ -55,16 +68,24 @@
     style.textContent = STYLES;
     shadow.append(style);
 
+    let layoutPreference='automatic',autoLayout='standard',layoutPreferenceControl=null;
     const main = createWindow('main', options.title || 'SLINK', options.subtitle || 'Extension systems');
     const tabs = document.createElement('nav');
     tabs.className = 'tabs';
     main.head.after(tabs);
+    const layoutSelect=document.createElement('button');layoutSelect.type='button';layoutSelect.className='layout-select';layoutSelect.setAttribute('aria-expanded','false');layoutSelect.setAttribute('aria-label','Expand module navigation');layoutSelect.innerHTML='<span class="layout-select-label"></span><span class="layout-count" data-count="0" aria-label="No active alerts"></span><span aria-hidden="true">▾</span>';tabs.after(layoutSelect);
     shadow.append(main.element);
     const views = new Map();
     const alerts = new Map();
     let hidden = false;
     let activeId = '';
     let hideHandler = null;
+
+    function updateLayout(mode){for(const window of shadow.querySelectorAll('.main,.popup'))window.dataset.layout=mode;}
+    function chooseLayout(){if(layoutPreference!=='automatic'){updateLayout(layoutPreference);return;}const box=main.element.getBoundingClientRect(),top=box.height?box.top:(global.innerWidth<=420?4:88),height=Math.max(0,global.innerHeight-top-8);let next=height>900?'standard':height>650?'compact':'super-compact';if(autoLayout==='standard'&&next==='compact'&&height>880)next='standard';if(autoLayout==='compact'&&next==='standard'&&height<920)next='compact';if(autoLayout==='compact'&&next==='super-compact'&&height>630)next='compact';if(autoLayout==='super-compact'&&next==='compact'&&height<670)next='super-compact';autoLayout=next;updateLayout(next);}
+    function setLayoutPreference(value){if(!['automatic','standard','compact','super-compact'].includes(value))return false;layoutPreference=value;if(layoutPreferenceControl)layoutPreferenceControl.value=value;void SLINK.core.storage.set('ui.layout.preference',value);refreshNavigation();return true;}
+    function refreshNavigation(){const active=views.get(activeId),label=layoutSelect.querySelector('.layout-select-label'),count=alerts.size;label.textContent=active?.title||'Choose a module';const badge=layoutSelect.querySelector('.layout-count');badge.dataset.count=String(count);badge.textContent=count>99?'99+':String(count);badge.setAttribute('aria-label',`${count} active SLINK alert${count===1?'':'s'}`);layoutSelect.title=count?`${count} active alerts across SLINK. Expand navigation to locate them.`:'';for(const [id,view]of views){const owned=[...alerts.values()].filter(alert=>alert.ownerId===id).length;let marker=view.tab.querySelector('.layout-count');if(!marker){marker=document.createElement('span');marker.className='layout-count';marker.setAttribute('aria-hidden','true');view.tab.append(marker);}marker.dataset.count=String(owned);marker.textContent=owned>99?'99+':String(owned);view.tab.setAttribute('aria-label',`${view.title}${owned?`, ${owned} active alerts`:''}`);}const expanded=main.element.dataset.layout==='super-compact'&&main.element.dataset.navExpanded==='true';layoutSelect.setAttribute('aria-expanded',String(expanded));layoutSelect.setAttribute('aria-label',`${label.textContent}, ${count} active SLINK alert${count===1?'':'s'}. ${expanded?'Collapse':'Expand'} navigation.`);chooseLayout();}
+    layoutSelect.addEventListener('click',()=>{if(main.element.dataset.layout!=='super-compact')return;const expanded=main.element.dataset.navExpanded!=='true';main.element.dataset.navExpanded=String(expanded);layoutSelect.setAttribute('aria-expanded',String(expanded));layoutSelect.lastElementChild.textContent=expanded?'▴':'▾';refreshNavigation();});
 
     function createWindow(kind, title, subtitle) {
       const element = document.createElement('section');
@@ -73,6 +94,7 @@
       element.querySelector('.title').textContent = title;
       element.querySelector('.subtitle').textContent = subtitle;
       const head = element.querySelector('.head');
+      if(kind==='main'){layoutPreferenceControl=document.createElement('select');layoutPreferenceControl.className='layout-preference';layoutPreferenceControl.setAttribute('aria-label','Appearance · Panel Layout');layoutPreferenceControl.title='Appearance · Panel Layout';for(const [value,label]of [['automatic','Automatic'],['standard','Standard'],['compact','Compact'],['super-compact','Super Compact']]){const option=document.createElement('option');option.value=value;option.textContent=label;layoutPreferenceControl.append(option);}head.querySelector('.hide').before(layoutPreferenceControl);layoutPreferenceControl.addEventListener('change',()=>setLayoutPreference(layoutPreferenceControl.value));}
       makeMovable(element, head, kind === 'main' ? 'ui.main.position' : `ui.popouts.${kind}.position`);
       return { element, head };
     }
@@ -91,7 +113,7 @@
         if (persist) void SLINK.core.storage.set(storageKey, next);
       };
       head.addEventListener('pointerdown', event => {
-        if (event.button !== 0 || event.target.closest('button')) return;
+        if (event.button !== 0 || event.target.closest('button,select')) return;
         const box = element.getBoundingClientRect();
         drag = { id:event.pointerId, x:event.clientX, y:event.clientY, left:box.left, top:box.top };
         head.dataset.dragging = 'true'; head.setPointerCapture(event.pointerId); event.preventDefault();
@@ -116,6 +138,8 @@
         if (!view.popped) view.element.hidden = moduleId !== id;
         view.tab?.setAttribute('aria-selected', String(moduleId === id));
       }
+      if(main.element.dataset.layout==='super-compact'){main.element.dataset.navExpanded='false';layoutSelect.setAttribute('aria-expanded','false');layoutSelect.setAttribute('aria-label','Expand module navigation');layoutSelect.lastElementChild.textContent='▾';}
+      refreshNavigation();
     }
 
     function refreshShell() {
@@ -128,6 +152,7 @@
         if (view.popup) view.popup.element.hidden = hidden;
       }
       for (const alert of alerts.values()) alert.element.hidden = hidden;
+      refreshNavigation();
     }
 
     function dismissAlert(id) {
@@ -136,6 +161,7 @@
       if (!alert) return;
       alert.element.remove();
       alerts.delete(key);
+      refreshShell();
     }
 
     function showAlert(definition = {}) {
@@ -165,7 +191,7 @@
         if (typeof definition.onDismiss === 'function') void definition.onDismiss();
         dismissAlert(id);
       });
-      alerts.set(id, alert);
+      alert.ownerId=definition.ownerId||'';alerts.set(id, alert);
       shadow.append(alert.element);
       refreshShell();
       return Object.freeze({ dismiss:() => dismissAlert(id), element:alert.element });
@@ -234,7 +260,7 @@
             actions.append(button);
           }
         },
-        showAlert,
+        showAlert(definition={}) { return showAlert({...definition,ownerId:module.id}); },
         dismissAlert,
         remove() { view.popup?.element.remove(); view.tab.remove(); element.remove(); moduleStyle.remove(); views.delete(module.id); refreshShell(); },
         ui: null
@@ -247,11 +273,16 @@
     }
 
     main.element.querySelector('.hide').addEventListener('click', () => { if (hideHandler) void hideHandler(); });
+    layoutSelect.querySelector('.layout-count').addEventListener('click',event=>{event.stopPropagation();if(main.element.dataset.layout==='super-compact'&&main.element.dataset.navExpanded!=='true')layoutSelect.click();});
+    void SLINK.core.storage.get('ui.layout.preference','automatic').then(value=>{if(['automatic','standard','compact','super-compact'].includes(value)){layoutPreference=value;if(layoutPreferenceControl)layoutPreferenceControl.value=value;chooseLayout();}});
+    if(typeof ResizeObserver==='function'){const layoutObserver=new ResizeObserver(chooseLayout);layoutObserver.observe(main.element);}
+    global.addEventListener('resize',chooseLayout);
     return Object.freeze({
       host,
       createModuleView,
       dismissAlert,
       showAlert,
+      setLayoutPreference,
       setHidden(value) { hidden = Boolean(value); refreshShell(); },
       onHide(handler) { hideHandler = handler; },
       resetPosition() { void SLINK.core.storage.remove('ui.main.position'); },
