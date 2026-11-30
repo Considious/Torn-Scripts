@@ -19,9 +19,18 @@
       [data-media-type][aria-pressed=true]{background:#645184;border-color:#d3b6ff}
       .tile img,.tile video{display:block;width:100%;height:110px;object-fit:contain;background:#111}
       .tile p{overflow-wrap:anywhere;margin:4px 0}
-      :host([data-chat-picker]) .panel{display:flex;flex-direction:column;height:min(560px,calc(100dvh - 100px));min-height:0;overflow:hidden}
-      :host([data-chat-picker]) [data-results]{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;padding-right:4px}
-      :host([data-chat-picker]) .panel>label,:host([data-chat-picker]) .panel>.actions,:host([data-chat-picker]) .panel>a{flex-shrink:0}.tile button{font-size:12px}
+      :host([data-chat-picker]) .panel{padding:0;border:0;background:transparent;color:inherit;font:inherit}
+      :host([data-chat-picker]) .chat-search,:host([data-chat-picker]) .chat-tools{display:flex;align-items:center;gap:5px;margin:0 0 5px}
+      :host([data-chat-picker]) .chat-search input{flex:1;width:auto}
+      :host([data-chat-picker]) .chat-tools{flex-wrap:wrap}
+      :host([data-chat-picker]) .chat-tools a{margin-inline-start:auto;padding:2px 0}
+      :host([data-chat-picker]) .chat-tools .attribution{width:114px}
+      :host([data-chat-picker]) :is(button,input:not([type=checkbox])){min-height:32px;padding:4px 7px;font:inherit;color:inherit;background:var(--slt-control,var(--slink-bg-control,#303840));border-color:var(--slt-border,var(--slink-border,#828a92))}
+      :host([data-chat-picker]) :is(button,a,input):focus-visible{outline:2px solid var(--slt-accent,var(--slink-accent,#cba9fa));outline-offset:1px}
+      :host([data-chat-picker]) .provider{margin-top:0}
+      :host([data-chat-picker]) .chat-enabled{margin:6px 0 0;padding:5px 0 0;border-top:1px solid var(--slt-border,var(--slink-border,#59616a))}
+      :host([data-chat-picker]) [data-status]:empty,:host([data-chat-picker]) .actions:not(:has(button:not([hidden]))){display:none}
+      .tile button{font-size:12px}
       a{color:#b5caff}[hidden]{display:none!important}.attribution{display:block;width:150px;height:auto;max-width:100%}
     </style><div class="panel"><h3>Chat media picker</h3>
       <label><input class="slink-switch" role="switch" type="checkbox" data-enabled disabled> Enable GIFs &amp; stickers</label>
@@ -107,8 +116,11 @@
           // Only pagination metadata is retained; result URLs stay in the visible cards.
           cursors[provider]={nextOffset:response.nextOffset,hasMore:response.hasMore};
           const section=document.createElement('section');section.className='provider';section.dataset.provider=provider;
-          const heading=document.createElement('h4');heading.textContent=provider==='giphy'?(type==='sticker'?'GIPHY stickers':'GIPHY GIFs'):'ChatSticker stickers';
-          const grid=document.createElement('div');grid.className='grid';section.append(heading,grid);results.append(section);
+          if(!options.chatWindow||type==='sticker'){
+            const heading=document.createElement('h4');heading.textContent=provider==='giphy'?(type==='sticker'?'GIPHY stickers':'GIPHY GIFs'):'ChatSticker stickers';
+            section.append(heading);
+          }
+          const grid=document.createElement('div');grid.className='grid';section.append(grid);results.append(section);
           total+=response.rows.length;
           if(!response.rows.length){const empty=document.createElement('p');empty.textContent=type==='sticker'?'No stickers found.':'No GIFs found.';section.append(empty);}
           for(const row of response.rows){
@@ -141,7 +153,7 @@
           }
         }
         $('[data-next]').hidden=!Object.values(cursors).some(cursor=>cursor.hasMore);
-        status.textContent=!successes?(type==='sticker'?'Sticker search is temporarily unavailable.':'GIF search is temporarily unavailable.'):total?(options.chatWindow?'Choose Send to chat.':'Click Play to preview or Copy link to share.'):type==='sticker'?'No stickers found.':'No GIFs found.';
+        status.textContent=!successes?(type==='sticker'?'Sticker search is temporarily unavailable.':'GIF search is temporarily unavailable.'):total?(options.chatWindow?'':'Click Play to preview or Copy link to share.'):type==='sticker'?'No stickers found.':'No GIFs found.';
       }catch{if(ticket===revision&&!stopped)status.textContent=type==='sticker'?'Sticker search is temporarily unavailable.':'GIF search is temporarily unavailable.';}
       finally{searching=false;if(!stopped){state();options.layout?.();if(queued){const job=queued;schedule(job.text,job.next,0);}}}
     }
@@ -169,7 +181,19 @@
     if(options.chatWindow){
       host.dataset.chatPicker='';
       root.querySelector('h3').remove();root.querySelector('[aria-label="Media type"]').remove();
-      // Keep the on/off switch in chat; API key and display configuration stay in QOL > Chat.
+      const enabledLabel = enabled.closest('label');
+      enabledLabel.classList.add('chat-enabled');
+      results.after(enabledLabel);
+      const searchInput=$('[data-query]'), searchLabel=searchInput.closest('label');
+      const searchButton=$('[data-search]'), tools=searchButton.closest('.actions');
+      const searchRow=document.createElement('div');searchRow.className='chat-search';
+      searchInput.setAttribute('aria-label','Search GIFs & stickers');
+      searchRow.append(searchInput,searchButton);
+      searchLabel.replaceWith(searchRow);
+      tools.classList.add('chat-tools');
+      tools.append($('[data-attribution]').closest('a'));
+      $('[data-trending]').textContent='Trending';
+      // API key and display preferences remain in QOL > Chat.
       for(const control of [mode,key,inlineControl])control.closest('label')?.remove();
       clearButton.closest('.actions').remove();
       for(const p of root.querySelectorAll('.panel>p'))if(p!==status)p.remove();
@@ -190,7 +214,9 @@
     const surface=document.createElement('div');surface.dataset.ccbMedia='';surface.hidden=true;
     let panel=null,current='macros';
     function select(type){
-      if(!isActive())return;current=type;macros.hidden=type!=='macros';surface.hidden=type==='macros';
+      if(!isActive())return;
+      if(current!==type)menu.scrollTop=0;
+      current=type;macros.hidden=type!=='macros';surface.hidden=type==='macros';
       menu.dataset.ccbMediaOpen=String(type!=='macros');
       for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.ccbView===type));
       if(type==='macros')panel?.suspend();else {

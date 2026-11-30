@@ -90,6 +90,11 @@
   window.addEventListener('resize', () => {
     if (activity.eligible() && menu && !menu.hidden && menuChatRoot) positionMenu(menuChatRoot);
   });
+  function positionMediaInViewport() {
+    if (activity.eligible() && menu?.dataset.ccbMediaOpen === 'true' && !menu.hidden && menuChatRoot) positionMenu(menuChatRoot);
+  }
+  window.visualViewport?.addEventListener('resize', positionMediaInViewport);
+  window.visualViewport?.addEventListener('scroll', positionMediaInViewport);
 
   document.addEventListener('pointerdown', (event) => {
     if (!menu || menu.hidden) return;
@@ -445,6 +450,7 @@
     if (menu) return menu;
     menu = document.createElement('section');
     menu.id = 'ccb-menu';
+    menu.dataset.slinkPdaChatMenu = '';
     menu.hidden = true;
     menu.addEventListener('pointerdown', (event) => event.stopPropagation());
     menuMacros=document.createElement('div');menuMacros.dataset.ccbMacros='';
@@ -544,10 +550,21 @@
       : (chatHeader(root)?.querySelector('[data-ccb-trigger]') || chatHeader(root));
     if (!anchor) return;
     const rect = anchor.getBoundingClientRect();
-    const width = Math.min(menu.dataset.ccbMediaOpen==='true'?420:280, window.innerWidth - 12);
+    const media = menu.dataset.ccbMediaOpen === 'true';
+    const viewport = media ? window.visualViewport : null;
+    const viewportWidth = viewport?.width ?? window.innerWidth;
+    const viewportHeight = viewport?.height ?? window.innerHeight;
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const width = Math.min(media ? 420 : 280, Math.max(0, viewportWidth - 12));
     menu.style.width = `${width}px`;
-    menu.style.left = `${Math.max(6, Math.min(window.innerWidth - width - 6, rect.right - width))}px`;
-    menu.style.top = `${Math.max(6, Math.min(window.innerHeight - menu.offsetHeight - 6, rect.bottom + 5))}px`;
+    if (media) {
+      const availableHeight = Math.max(0, viewportHeight - 12);
+      const chatHeight = root.getBoundingClientRect().height;
+      menu.style.height = `${Math.min(chatHeight * 2 || availableHeight, availableHeight)}px`;
+    } else menu.style.height = '';
+    menu.style.left = `${Math.max(left + 6, Math.min(left + viewportWidth - width - 6, rect.right - width))}px`;
+    menu.style.top = `${Math.max(top + 6, Math.min(top + viewportHeight - menu.offsetHeight - 6, rect.bottom + 5))}px`;
   }
 
   function tinyNewsletterEditor(root) {
@@ -1071,9 +1088,9 @@
   }
 
   function addStyles() {
-    if(document.getElementById('ccb-styles'))return;
+    if(document.getElementById('slink-pda-chat-styles'))return;
     const style = document.createElement('style');
-    style.id = 'ccb-styles';
+    style.id = 'slink-pda-chat-styles';
     style.textContent = `
       .ccb-trigger { display:inline-flex; align-items:center; justify-content:center; flex:0 0 25px; width:25px; height:25px; margin-left:auto; border-radius:5px; color:#bfffb1; background:rgba(57,255,20,.12); font:900 17px/1 system-ui,sans-serif; cursor:pointer; user-select:none; box-sizing:border-box; }
       .ccb-trigger:hover, .ccb-trigger:focus { outline:1px solid rgba(126,255,99,.8); color:#fff; background:rgba(57,255,20,.28); }
@@ -1081,13 +1098,14 @@
       .ccb-newsletter-trigger { padding:6px 10px; border:1px solid #6e9d64; border-radius:6px; color:#e8ffe3; background:#2c5a34; font:700 12px/1.2 system-ui,sans-serif; cursor:pointer; }
       .ccb-newsletter-trigger:hover, .ccb-newsletter-trigger:focus { border-color:#92ff7c; background:#376d40; outline:none; }
       .ccb-newsletter-limit { color:#9faab3; text-align:right; }
-      #ccb-menu { position:fixed; z-index:2147483600; max-height:min(360px,calc(100vh - 12px)); overflow:hidden; padding:7px; border:1px solid #59616a; border-radius:8px; color:#e9edf0; background:#1d2227; box-shadow:0 10px 32px rgba(0,0,0,.58); font:12px/1.3 system-ui,sans-serif; box-sizing:border-box; }
-      #ccb-menu[hidden] { display:none !important; }
-      #ccb-menu [hidden] {display:none!important}
-      #ccb-menu[data-ccb-media-open=true] {max-height:min(620px,calc(100dvh - 12px));overflow-y:auto;overscroll-behavior:contain;}
-      .ccb-media-tabs {display:flex;flex-wrap:wrap;gap:5px;padding:4px 0 8px;position:sticky;top:-7px;z-index:1;background:#1d2227;}
-      .ccb-media-tabs button {padding:7px;border:1px solid #777;border-radius:5px;background:#303840;color:#fff;cursor:pointer;font:12px/1.3 system-ui;}
-      .ccb-media-tabs button[aria-pressed=true] {background:#645184;border-color:#cba9fa;}
+      #ccb-menu[data-slink-pda-chat-menu] { position:fixed; z-index:2147483600; max-height:min(360px,calc(100vh - 12px)); overflow:hidden; padding:7px; border:1px solid #59616a; border-radius:8px; color:var(--slt-text,var(--slink-text,#e9edf0)); background:var(--slt-surface,var(--slink-surface,#1d2227)); box-shadow:0 10px 32px rgba(0,0,0,.58); font:12px/1.3 system-ui,sans-serif; box-sizing:border-box; }
+      #ccb-menu[data-slink-pda-chat-menu][hidden] { display:none !important; }
+      #ccb-menu[data-slink-pda-chat-menu] [hidden] {display:none!important}
+      #ccb-menu[data-slink-pda-chat-menu][data-ccb-media-open=true] {max-height:calc(100dvh - 12px);overflow-y:auto;overscroll-behavior:contain;}
+      #ccb-menu[data-slink-pda-chat-menu] .ccb-media-tabs {display:flex;flex-wrap:wrap;gap:5px;margin:0 0 6px;}
+      #ccb-menu[data-slink-pda-chat-menu] .ccb-media-tabs > button {appearance:none;min-height:32px;padding:4px 8px;border:1px solid var(--slt-border,var(--slink-border,#828a92));border-radius:5px;background:var(--slt-control,var(--slink-bg-control,#303840));color:inherit;cursor:pointer;font:inherit;}
+      #ccb-menu[data-slink-pda-chat-menu] .ccb-media-tabs > button[aria-pressed=true] {border-color:var(--slt-accent,var(--slink-accent,#cba9fa));box-shadow:inset 0 0 0 1px currentColor;}
+      #ccb-menu[data-slink-pda-chat-menu] .ccb-media-tabs > button:focus-visible {outline:2px solid var(--slt-accent,var(--slink-accent,#cba9fa));outline-offset:1px;}
       .ccb-menu-head { display:flex; align-items:center; gap:8px; padding:2px 2px 6px; border-bottom:1px solid rgba(255,255,255,.1); }
       .ccb-menu-head strong { min-width:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .ccb-manage { width:27px; height:25px; padding:0; border:1px solid #59616a; border-radius:5px; color:#e9edf0; background:#303840; cursor:pointer; }
