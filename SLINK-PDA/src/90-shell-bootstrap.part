@@ -572,6 +572,21 @@ allowed:scope=>hasThemeScope(scope),open:openDashboard,
 dockTarget:()=>overlay.hidden?null:companionPerch,avoidElements:()=>[launcher],
 settingsParent:overlay.querySelector('[data-page-panel="access"]'),
 asset:item=>global.SLINK_COMPANION_ART[item.asset],
+loadArtwork:typeof global.createImageBitmap==='function'&&global.crypto?.subtle?async id=>{
+  const config=global.SLINK_JACK_ARTWORK?.[id],session=validSession('permission',0);
+  if(!config)throw new Error('This Jack O’ Slink artwork version is unavailable.');
+  if(!session?.token)throw new Error('Open SLINK Access and refresh permissions to load Jack’s HD artwork.');
+  const result=await requestJsonRaw(URLS.permission+'/api/graphics/companions/jack-o-slink/'+config.key+'?encoding=base64',{
+    headers:{Authorization:'Bearer '+session.token},timeout:15000
+  });
+  if(typeof result?.image!=='string'||result.image.length!==4*Math.ceil(config.size/3))throw new Error('Jack’s HD artwork arrived with the wrong size.');
+  const bytes=Uint8Array.from(global.atob(result.image),character=>character.charCodeAt(0));
+  if(bytes.length!==config.size)throw new Error('Jack’s HD artwork arrived with the wrong size.');
+  const digest=await global.crypto.subtle.digest('SHA-256',bytes);
+  const hash=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+  if(hash!==config.sha256)throw new Error('Jack’s HD artwork failed its integrity check.');
+  return global.createImageBitmap(new Blob([bytes],{type:'image/webp'}));
+}:undefined,
 storage:{getItem:()=>state.companionPrefs,setItem:(_key,value)=>{state.companionPrefs=value;return writeState();}}
 });}catch(error){console.warn('[SLINK PDA] Companion unavailable:',error);}
 let pdaChatButton = null;

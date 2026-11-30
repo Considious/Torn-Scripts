@@ -64,6 +64,21 @@ async function runMonitoredPdaRequest(module,operation,...args){
 if(dataState.settings.monitoring[module]===false)throw Object.assign(new Error('This module was paused.'),{code:'SLINK_MODULE_PAUSED'});
 return operation(...args);
 }
+function recentRankedVictory(payload, factionId, now = Math.floor(Date.now() / 1000)) {
+  const wars = payload?.rankedwars ?? payload?.ranked_wars ?? payload?.wars ?? [];
+  const rows = Array.isArray(wars) ? wars.map(row => [null,row]) : Object.entries(wars);
+  let latest = null;
+  for (const [key,row] of rows) {
+    const end = Number(row?.war?.end ?? row?.end ?? row?.ended ?? 0);
+    if (!Number.isFinite(end) || end > now || end <= now - 7200 || end <= (latest?.end || 0)) continue;
+    const winner = row?.war?.winner ?? row?.winner;
+    const id = String(row?.war_id ?? row?.ranked_war_id ?? row?.id ?? row?.war?.war_id ?? row?.war?.id ?? key ?? '');
+    latest = { id, end, winner:Number(winner?.id ?? winner) };
+  }
+  return latest?.winner > 0 && latest.winner === Number(factionId) && /^[1-9]\d*$/.test(latest.id)
+    ? { id:latest.id, end:latest.end, factionId:Number(factionId) }
+    : null;
+}
 async function refreshWar(force = false) {
 if(dataState.settings.monitoring.war===false)return;
 const current = moduleState.war;
@@ -77,6 +92,8 @@ if (!session.factionId) throw new Error('Your permission session does not includ
 let activeWar = cached?.activeWar || null;
 if (force || !Number(cached?.detectedAt) || Date.now() - Number(cached.detectedAt) >= 5 * 60_000) {
 const wars = await runMonitoredPdaRequest('war',tornJson,`/v2/faction/${encodeURIComponent(session.factionId)}/rankedwars?sort=desc&limit=10`, 'SLINK PDA ranked war detection');
+const victory = recentRankedVictory(wars, session.factionId);
+if (victory) pdaCompanion?.react('victory',victory.id);
 const found = currentRankedWar(wars, session.factionId);
 activeWar = found ? { opponentId:found.opponentId, opponentName:found.opponentName, start:found.start, phase:found.start * 1000 <= Date.now() ? 'active' : 'assigned', warId:makeWarId(session.factionId, found.opponentId, found.start) } : null;
 }
