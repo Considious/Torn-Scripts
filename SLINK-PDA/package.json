@@ -1,6 +1,6 @@
 {
   "name": "slink-pda-dashboard",
-  "version": "0.4.290",
+  "version": "0.4.291",
   "private": true,
   "type": "module",
   "scripts": {
@@ -27,7 +27,8 @@
     "test:alert-controls": "node test-alert-controls.mjs",
     "test:native-read-recovery": "node test-native-read-recovery.mjs",
     "test:travel-run": "node --test test-travel-run.mjs",
-    "test:responsive-panel": "node qa/responsive-panel.browser.mjs"
+    "test:responsive-panel": "node qa/responsive-panel.browser.mjs",
+    "test:bootstrap-stall": "node test-bootstrap-stall.mjs && node test-bootstrap-stall.mjs --cloudflare"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

@@ -144,7 +144,8 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.match(launcher, /verifiedBundles/);
   assert.doesNotMatch(launcher, /DISTRIBUTION_LAUNCHER_VERSION/);
   const tail = 'async function waitUntilReady()';
-  assert.equal(launcher.slice(launcher.indexOf(tail)), directLauncher.slice(directLauncher.indexOf(tail)));
+  const normalizeVersion=source=>source.replace(/launcherVersion:'[0-9.]+',distributionChannel:/g,"launcherVersion:'VERSION',distributionChannel:");
+  assert.equal(normalizeVersion(launcher.slice(launcher.indexOf(tail))), normalizeVersion(directLauncher.slice(directLauncher.indexOf(tail))));
   assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
 });
 
@@ -326,7 +327,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
-  assert.equal(diagnostic.launcherVersion, '0.4.291');
+  assert.equal(diagnostic.launcherVersion, '0.4.292');
   assert.equal(diagnostic.classification, 'SLINK_DIST_CHECKSUM_MISMATCH');
   assert.equal(diagnostic.bundle, 'runtime-1.min.js.part');
   assert.equal(diagnostic.expectedBytes, release.manifest.bundles[0].bytes);
