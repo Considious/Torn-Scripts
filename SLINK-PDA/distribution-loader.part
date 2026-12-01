@@ -80,7 +80,7 @@ async function readSourceManifest(timeoutMs=0){
  const key=compiledManifestUrl;let request=manifestInFlight.get(key);if(!request){request=distFetch(compiledManifestUrl+'?t='+Date.now(),timeoutMs||12000).finally(()=>manifestInFlight.delete(key));manifestInFlight.set(key,request);}
  let text;
  try{text=await (timeoutMs?boundStartup(request,timeoutMs):request);}catch(error){
-  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.code||'SLINK_DIST_NETWORK_ERROR',launcherVersion:DIST_LAUNCHER_VERSION,releaseId:null,revision:null,bundle:'manifest.json',expectedBytes:null,transport:error?.transport||null,attempt:error?.attempt||1,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,verifiedBundles:0,totalBundles:0,cachedRuntimeAvailable:false,fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1)};
+  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR',launcherVersion:DIST_LAUNCHER_VERSION,releaseId:null,revision:null,bundle:'manifest.json',expectedBytes:null,transport:error?.transport||null,attempt:error?.attempt||1,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,verifiedBundles:0,totalBundles:0,cachedRuntimeAvailable:false,fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1)};
   throw error;
  }
  let manifest;
