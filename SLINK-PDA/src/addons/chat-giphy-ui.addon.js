@@ -32,7 +32,7 @@
       <p>Optional. GIF searches contact GIPHY; sticker searches also contact ChatSticker. Animated previews play only when clicked. Your message is never sent automatically.</p>
       <div class="actions" aria-label="Media type"><button type="button" data-media-type="gif" aria-pressed="true" disabled>GIFs</button><button type="button" data-media-type="sticker" aria-pressed="false" disabled>Stickers</button></div>
       <label><input class="slink-switch" role="switch" type="checkbox" data-inline-media disabled> Show GIF/sticker images inside chat</label>\n      <label>Search GIFs &amp; stickers<input type="search" data-query maxlength="50" placeholder="Search GIFs & stickers" disabled></label>
-      <div class="actions"><button type="button" data-search disabled>Search</button><button type="button" data-trending disabled>Trending / popular</button><button type="button" data-next hidden>Next results</button></div>
+      <div class="actions"><button type="button" data-search disabled>Search</button><button type="button" data-trending disabled>Trending / popular</button><button type="button" data-next hidden>Next results</button><button type="button" data-slinkmotes aria-pressed="false" hidden>Slinkmotes</button></div>
       <a href="https://giphy.com/" target="_blank" rel="noopener noreferrer"><img class="attribution" data-attribution alt="Powered by GIPHY"></a>
       <p data-status role="status"></p><div class="actions"><button type="button" data-load-retry hidden>Retry loading settings</button><button type="button" data-save-retry hidden>Retry save</button></div><div data-results></div>
       <label data-link-label hidden>Selected media link — paste into chat<input data-link readonly></label>
@@ -51,11 +51,17 @@
     function state(){
       keyLabel.hidden=mode.value!=='custom';clearButton.hidden=!model?.hasCustomKey;
       const unavailable=!model||!enabled.checked||Object.keys(dirty).length>0;
-      $('[data-query]').disabled=!model;
+      const local=mediaType==='mote';
+      $('[data-query]').disabled=!local&&!model;
+      $('[data-trending]').hidden=local;
+      if(options.chatWindow)enabled.closest('label').hidden=local;
+      $('[data-attribution]').closest('a').hidden=local;
+      if(local)$('[data-next]').hidden=true;
+      $('[data-slinkmotes]').setAttribute('aria-pressed',String(local));
 
-      if(model&&!enabled.checked)status.textContent='GIFs and stickers are switched off. Enable them here or in QOL > Chat.';
+      if(!local&&model&&!enabled.checked)status.textContent='GIFs and stickers are switched off. Enable them here or in QOL > Chat.';
       for(const button of root.querySelectorAll('[data-media-type]'))button.disabled=unavailable;
-      for(const selector of ['[data-search]','[data-trending]','[data-next]'])$(selector).disabled=unavailable||searching;
+      for(const selector of ['[data-search]','[data-trending]','[data-next]'])$(selector).disabled=!local&&(unavailable||searching);
     }
     function save(){
       clearTimeout(timer);const changes={...dirty};if(!Object.keys(changes).length)return saveQueue;
@@ -82,7 +88,47 @@
     $('[data-save-retry]').onclick=()=>void save();
 
     $('[data-load-retry]').onclick=()=>void reloadSettings();
+    function renderTile(row){
+      const tile=document.createElement('div');tile.className='tile';
+      const still=row.previewUrl||row.still||'',full=row.image||row.imageUrl||'',share=row.shareUrl||row.url||'';
+      const image=document.createElement('img');image.alt=row.title;image.loading='lazy';image.decoding='async';image.referrerPolicy='no-referrer';if(still)image.src=still;
+      tile.append(image);const title=document.createElement('p');title.textContent=row.title+(row.creator?' · '+row.creator:'');tile.append(title);
+      if(row.shortcode){const code=document.createElement('small');code.textContent=row.shortcode;tile.append(code);}
+      if(row.provider==='chatsticker'&&row.animated&&!row.animationAvailable){const note=document.createElement('small');note.textContent='Still fallback — provider supplied no animation.';tile.append(note);}
+      const actions=document.createElement('div');actions.className='actions';
+      const play=document.createElement('button');play.type='button';play.textContent='Play / pause';play.disabled=row.animated===false||(!row.mp4&&!full)||row.animationAvailable===false;
+      let video;
+      play.onclick=()=>{
+        if(!active())return;
+        if(row.mp4){if(!video){video=document.createElement('video');video.muted=true;video.loop=true;video.playsInline=true;video.preload='none';video.src=row.mp4;image.replaceWith(video);}if(video.paused){stopMedia();void video.play().catch(()=>{status.textContent='Preview unavailable. You can still copy the link.';});}else video.pause();}
+        else if(image.dataset.playing){image.src=still;delete image.dataset.playing;}else{stopMedia();image.dataset.still=still;image.dataset.playing='true';image.src=full;}
+      };
+      const copy=document.createElement('button');copy.type='button';copy.textContent=options.chatWindow?'Send to chat':'Copy link';copy.disabled=!(options.chatWindow?(full||share):share);
+      copy.onclick=async()=>{if(!active())return;
+      if(options.chatWindow){
+        copy.disabled=true;
+        try{await options.send?.(full||share);status.textContent='Sent.';}
+        catch(error){status.textContent=error.message||'Could not send. Please retry.';}
+        finally{copy.disabled=false;}return;
+      }
+      $('[data-link-label]').hidden=false;$('[data-link]').value=share;
+      try{await navigator.clipboard.writeText(share);status.textContent='Link copied. Paste it into chat and send when ready.';}
+      catch{status.textContent='Copy the selected link below and paste it into chat.';$('[data-link]').focus();$('[data-link]').select();}
+      };
+      actions.append(play,copy);tile.append(actions);return tile;
+    }
+    function renderMotes(text){
+      if(!active())return;
+      revision++;queued=null;clearTimeout(searchTimer);stopMedia();results.replaceChildren();
+      const rows=global.SLINK_CHAT_MEDIA?.searchMotes(text)||[];
+      const grid=document.createElement('div');grid.className='grid';grid.dataset.provider='slinkmotes';
+      for(const row of rows)grid.append(renderTile({...row,previewUrl:row.previewUrl||(!row.animated?row.imageUrl:''),shareUrl:row.imageUrl}));
+      results.append(grid);
+      status.textContent=rows.length?'':text?'No matching Slinkmotes.':'No Slinkmotes have been added yet.';
+      state();options.layout?.();
+    }
     function schedule(text,next=false,delay=450){
+      if(mediaType==='mote'){renderMotes(text);return;}
       revision++;queued={text,next};clearTimeout(searchTimer);
       if(!active())return;
       searchTimer=setTimeout(()=>{if(!searching){const job=queued;queued=null;if(job)void load(job.text,job.next);}},Math.max(delay,1100-(Date.now()-lastSearch)));
@@ -111,40 +157,14 @@
           const grid=document.createElement('div');grid.className='grid';section.append(heading,grid);results.append(section);
           total+=response.rows.length;
           if(!response.rows.length){const empty=document.createElement('p');empty.textContent=type==='sticker'?'No stickers found.':'No GIFs found.';section.append(empty);}
-          for(const row of response.rows){
-          const tile=document.createElement('div');tile.className='tile';
-          const still=row.previewUrl||row.still||'',full=row.image||row.imageUrl||'',share=row.shareUrl||row.url||'';
-          const image=document.createElement('img');image.alt=row.title;image.loading='lazy';image.decoding='async';image.referrerPolicy='no-referrer';if(still)image.src=still;
-          tile.append(image);const title=document.createElement('p');title.textContent=row.title+(row.creator?' · '+row.creator:'');tile.append(title);
-          if(row.provider==='chatsticker'&&row.animated&&!row.animationAvailable){const note=document.createElement('small');note.textContent='Still fallback — provider supplied no animation.';tile.append(note);}
-          const actions=document.createElement('div');actions.className='actions';
-          const play=document.createElement('button');play.type='button';play.textContent='Play / pause';play.disabled=row.animated===false||(!row.mp4&&!full)||row.animationAvailable===false;
-          let video;
-          play.onclick=()=>{
-            if(!active())return;
-            if(row.mp4){if(!video){video=document.createElement('video');video.muted=true;video.loop=true;video.playsInline=true;video.preload='none';video.src=row.mp4;image.replaceWith(video);}if(video.paused){stopMedia();void video.play().catch(()=>{status.textContent='Preview unavailable. You can still copy the link.';});}else video.pause();}
-            else if(image.dataset.playing){image.src=still;delete image.dataset.playing;}else{stopMedia();image.dataset.still=still;image.dataset.playing='true';image.src=full;}
-          };
-          const copy=document.createElement('button');copy.type='button';copy.textContent=options.chatWindow?'Send to chat':'Copy link';copy.disabled=!(options.chatWindow?(full||share):share);
-          copy.onclick=async()=>{if(!active())return;
-            if(options.chatWindow){
-              copy.disabled=true;
-              try{await options.send?.(full||share);status.textContent='Sent.';}
-              catch(error){status.textContent=error.message||'Could not send. Please retry.';}
-              finally{copy.disabled=false;}return;
-            }
-            $('[data-link-label]').hidden=false;$('[data-link]').value=share;
-            try{await navigator.clipboard.writeText(share);status.textContent='Link copied. Paste it into chat and send when ready.';}
-            catch{status.textContent='Copy the selected link below and paste it into chat.';$('[data-link]').focus();$('[data-link]').select();}
-          };
-          actions.append(play,copy);tile.append(actions);grid.append(tile);
-          }
+          for(const row of response.rows)grid.append(renderTile(row));
         }
         $('[data-next]').hidden=!Object.values(cursors).some(cursor=>cursor.hasMore);
         status.textContent=!successes?(type==='sticker'?'Sticker search is temporarily unavailable.':'GIF search is temporarily unavailable.'):total?(options.chatWindow?'Choose Send to chat.':'Click Play to preview or Copy link to share.'):type==='sticker'?'No stickers found.':'No GIFs found.';
       }catch{if(ticket===revision&&!stopped)status.textContent=type==='sticker'?'Sticker search is temporarily unavailable.':'GIF search is temporarily unavailable.';}
       finally{searching=false;if(!stopped){state();options.layout?.();if(queued){const job=queued;schedule(job.text,job.next,0);}}}
     }
+    $('[data-slinkmotes]').onclick=()=>options.selectSlinkmotes?.();
     $('[data-search]').onclick=()=>schedule($('[data-query]').value,false,0);
     $('[data-trending]').onclick=()=>{ $('[data-query]').value='';schedule('',false,0);};
     $('[data-next]').onclick=()=>schedule(query,true,0);
@@ -161,13 +181,14 @@
     const visibleObserver=typeof IntersectionObserver==='function'?new IntersectionObserver(entries=>{if(entries.some(e=>!e.isIntersecting))stopMedia();}):null;
     visibleObserver?.observe(host);
     function applySettings(settings){if(stopped)return;model=settings;enabled.checked=settings.enabled;inlineControl.checked=settings.inlineMedia!==false;inlineControl.disabled=false;mode.value=settings.keyMode;
-      status.textContent='';$('[data-load-retry]').hidden=true;enabled.disabled=false;mode.disabled=false;key.placeholder=settings.hasCustomKey?'Key saved — type to replace':'Enter a GIPHY API key';saveStatus.textContent='Settings save automatically.';state();
+      if(mediaType!=='mote')status.textContent='';$('[data-load-retry]').hidden=true;enabled.disabled=false;mode.disabled=false;key.placeholder=settings.hasCustomKey?'Key saved — type to replace':'Enter a GIPHY API key';saveStatus.textContent='Settings save automatically.';state();
     }
-    async function reloadSettings(){try{applySettings(await client.get());return true;}catch(error){if(!stopped){const message='Could not load media settings: '+((globalThis.SLINK_ERRORS?.message(error))||String(error?.message||'The action failed. Please retry.'));saveStatus.textContent=message;status.textContent=message;$('[data-load-retry]').hidden=false;}return false;}}
+    async function reloadSettings(){try{applySettings(await client.get());return true;}catch(error){if(!stopped){const message='Could not load media settings: '+((globalThis.SLINK_ERRORS?.message(error))||String(error?.message||'The action failed. Please retry.'));saveStatus.textContent=message;if(mediaType!=='mote'){status.textContent=message;$('[data-load-retry]').hidden=false;}}return false;}}
     const ready=reloadSettings();
     function suspend(){suspended=true;revision++;queued=null;clearTimeout(searchTimer);stopMedia();}
     if(options.chatWindow){
       host.dataset.chatPicker='';
+      $('[data-slinkmotes]').hidden=false;
       root.querySelector('h3').remove();root.querySelector('[aria-label="Media type"]').remove();
       // Keep the on/off switch in chat; API key and display configuration stay in QOL > Chat.
       for(const control of [mode,key,inlineControl])control.closest('label')?.remove();
@@ -175,11 +196,20 @@
       for(const p of root.querySelectorAll('.panel>p'))if(p!==status)p.remove();
       $('[data-link-label]').remove();
     }
-    return {host,ready,suspend,async open(type){
+    return {host,ready,suspend,async open(type,focus=false){
+      const queryInput=$('[data-query]');
+      const target=type==='mote'?'mote':type==='sticker'?'sticker':'gif';
+      if(target!==mediaType){queryInput.value='';stopMedia();results.replaceChildren();}
+      mediaType=target;
+      queryInput.placeholder=target==='mote'?'Search Slinkmotes':target==='sticker'?'Search stickers':'Search GIFs';
+      queryInput.setAttribute('aria-label',queryInput.placeholder);
+      suspended=false;
+      if(target==='mote'){renderMotes(queryInput.value);if(focus)queryInput.focus();return;}
       const opening=++revision;suspended=false;await ready;await save();if(opening!==revision||!active())return;
       const ticket=revision;
       try{const settings=await client.get();if(ticket===revision&&!Object.keys(dirty).length&&active())applySettings(settings);}catch(error){status.textContent='Could not refresh media settings: '+String(error?.message||'Please retry.');$('[data-load-retry]').hidden=false;return;}
-      if(opening!==revision||!active())return;mediaType=type==='sticker'?'sticker':'gif';cursors={};
+      if(opening!==revision||!active())return;cursors={};
+      if(focus)queryInput.focus();
       for(const tab of root.querySelectorAll('[data-media-type]'))tab.setAttribute('aria-pressed',String(tab.dataset.mediaType===mediaType));
       if(enabled.checked)schedule($('[data-query]').value,false,0);
     },async stop(){stopped=true;suspend();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);if(typeof unsubscribe==='function')unsubscribe();visibleObserver?.disconnect();await save();}};
@@ -189,13 +219,13 @@
     const tabs=document.createElement('div');tabs.className='ccb-media-tabs';tabs.setAttribute('aria-label','SLINK chat tools');
     const surface=document.createElement('div');surface.dataset.ccbMedia='';surface.hidden=true;
     let panel=null,current='macros';
-    function select(type){
+    function select(type,focus=false){
       if(!isActive())return;current=type;macros.hidden=type!=='macros';surface.hidden=type==='macros';
       menu.dataset.ccbMediaOpen=String(type!=='macros');
       for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.ccbView===type));
       if(type==='macros')panel?.suspend();else {
-        if(!panel){panel=global.SLINK_GIPHY_PANEL(undefined,{chatWindow:true,send,layout,isActive:()=>isActive()&&!surface.hidden&&!menu.hidden});surface.append(panel.host);}
-        void panel.open(type==='stickers'?'sticker':'gif');
+        if(!panel){panel=global.SLINK_GIPHY_PANEL(undefined,{chatWindow:true,send,layout,selectSlinkmotes:()=>select('motes',true),isActive:()=>isActive()&&!surface.hidden&&!menu.hidden});surface.append(panel.host);}
+        void panel.open(type==='motes'?'mote':type==='stickers'?'sticker':'gif',focus);
       }layout();
     }
     for(const [type,label] of [['macros','Custom buttons'],['gifs','GIFs'],['stickers','Stickers']]){

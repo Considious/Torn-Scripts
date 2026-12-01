@@ -97,6 +97,53 @@
     closeMenu();
   });
 
+
+  function shortcutComposer(event) {
+    const composer=event.target;
+    if(!enabled||!activity.eligible()||event.isComposing||!composer?.matches?.('textarea'))return null;
+    const chat=composer.closest('#chatRoot');
+    let root=composer.closest(CHAT_ROOT_SELECTOR);
+    if(!root&&chat){
+      for(let node=composer.parentElement;node&&node!==chat;node=node.parentElement){
+        const header=node.querySelector(CHAT_HEADER_DISCOVERY_SELECTOR);
+        if(header&&minimizeControl(header)){
+          const candidate=chatRootFromHeader(header);
+          if(candidate&&contextComposer(candidate)===composer){root=candidate;break;}
+        }
+      }
+    }
+    return root&&contextComposer(root)===composer?{root,composer}:null;
+  }
+
+  document.addEventListener('keydown',event=>{
+    if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Enter',' '].includes(event.key))return;
+    const match=/^\s*\/(gif|sticker|emote)\s*$/i.exec(event.target?.value||'');
+    if(!match)return;
+    const target=shortcutComposer(event);
+    if(!target)return;
+    const element=ensureMenu();
+    if(!windowMedia)return;
+    event.preventDefault();event.stopImmediatePropagation();
+    setComposerContent(target.composer,'');
+    menuChatRoot=target.root;menuStatus='';element.hidden=false;renderMenu(false);
+    const type={gif:'gifs',sticker:'stickers',emote:'motes'}[match[1].toLowerCase()];
+    windowMedia.select(type,true);
+  },true);
+
+  document.addEventListener('input',event=>{
+    if(!event.isTrusted||event.isComposing||!String(event.target?.value||'').includes(':'))return;
+    const target=shortcutComposer(event);
+    if(!target)return;
+    const {composer}=target,text=composer.value,end=composer.selectionStart;
+    const token=/(?:^|\s)(:[a-z0-9_-]+\.[a-z0-9_-]+:)$/i.exec(text.slice(0,end))?.[1];
+    const entry=token&&globalThis.SLINK_CHAT_MEDIA?.firstMote(token);
+    if(!entry)return;
+    const mote={row:entry.row,start:end-token.length};
+    const url=mote.row.imageUrl;
+    setComposerContent(composer,text.slice(0,mote.start)+url+text.slice(end));
+    composer.setSelectionRange(mote.start+url.length,mote.start+url.length);
+  });
+
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
     if (editor) closeEditor();

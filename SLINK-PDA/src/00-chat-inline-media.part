@@ -23,9 +23,34 @@
  'use strict';
  // The original URL detection and anchor/text embedding functions are retained
  // below. SLINK supplies only settings, active-page lifecycle and cleanup.
+    // Add published companion media here as { shortcode, title, imageUrl, previewUrl, animated }.
+    // Use a still preview for animated entries and a versioned HTTPS image URL for sharing.
+    const moteCatalog = Object.freeze([]);
+    const motePattern = /(^|\s)(:[a-z0-9_-]+\.[a-z0-9_-]+:)(?=$|[\s.,!?;])/gi;
+    const directImage=/^https:\/\/[^\s<"']+\.(gif|png|jpe?g|webp|avif)(?:\?[^\s<"']*)?$/i;
+    const motes=new Map(moteCatalog.filter(row =>
+        /^:[a-z0-9_-]+\.[a-z0-9_-]+:$/i.test(row.shortcode||'') &&
+        typeof row.title==='string' && typeof row.imageUrl==='string' && directImage.test(row.imageUrl) &&
+        (!row.previewUrl||(typeof row.previewUrl==='string'&&directImage.test(row.previewUrl)))
+    ).map(row=>[row.shortcode.toLowerCase(),row]));
+    function searchMotes(query='') {
+        const term=query.trim().toLowerCase();
+        return [...motes.values()].filter(row=>!term||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term));
+    }
+    function firstMote(text) {
+        if(!motes.size||!text?.includes(':'))return null;
+        for(const match of text.matchAll(motePattern)){
+            const row=motes.get(match[2].toLowerCase());
+            if(row)return {row,token:match[2],start:match.index+match[1].length};
+        }
+        return null;
+    }
+
     // Detect direct images, GIFs, and Giphy page links
     function getMediaUrl(rawText) {
         if (!rawText) return null;
+        const mote=firstMote(rawText);
+        if(mote)return mote.row.imageUrl;
         const text = rawText.trim().replace(/[.,!?:;\)\]]+$/, '');
 
         // 1. Direct link with image/gif extension (including avif)
@@ -115,6 +140,7 @@
         while ((node = walker.nextNode())) {
             // Anchors are handled above; do not embed their hidden text a second time.
             if (node.parentElement?.closest('a, textarea, [contenteditable="true"], [data-slink-inline-media]')) continue;
+            const mote=firstMote(node.nodeValue);
             const mediaUrl = getMediaUrl(node.nodeValue);
             if (!mediaUrl) continue;
 
@@ -123,7 +149,7 @@
             if (!textSnapshots.has(node)) textSnapshots.set(node, node.nodeValue);
 
             foundMedia = true;
-            node.nodeValue = node.nodeValue.replace(mediaUrl, '').trim();
+            node.nodeValue = node.nodeValue.replace(mote?.token||mediaUrl, '').trim();
 
             const mode = getSetting();
             const isGif = /\.gif(?:\?|$)/i.test(mediaUrl) || /giphy\.com/i.test(mediaUrl);
@@ -140,7 +166,7 @@
                 img.src = mediaUrl;
                 img.className = 'torn-chat-custom-gif';
         img.dataset.slinkInlineMedia = '';
-                img.alt = 'Emote';
+                img.alt = mote?.row.title||'Emote';
                 img.loading = 'lazy';
                 if (node.parentNode) {
                     node.parentNode.insertBefore(img, node.nextSibling);
@@ -182,7 +208,7 @@
     if(a.dataset.tornEmoteDone==='true')anchors.set(a,{display,href:a.href});
    });
    select('[class*="message___"]:not([data-torn-emote-done="true"]), [class*="text___"]:not([data-torn-emote-done="true"]), p[class*="message"]:not([data-torn-emote-done="true"]), div[class*="message"]:not([data-torn-emote-done="true"])').forEach(el=>{
-    if(!/https?:\/\//i.test(el.textContent||''))return;
+    if(!/https?:\/\//i.test(el.textContent||'')&&!firstMote(el.textContent))return;
     processTextMessage(el);if(el.dataset.tornEmoteDone==='true')el.dataset.slinkMediaProcessed='';
    });
    select('img[data-slink-inline-media]').forEach(image=>{
@@ -228,6 +254,6 @@
   const api={sync,refresh,stop(){stopped=true;generation++;unsubscribe?.();cleanup();}};
   document.__slinkInlineChatMedia=api;return api;
  }
- global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl});
+ global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl,searchMotes,firstMote});
 })(globalThis);
 
