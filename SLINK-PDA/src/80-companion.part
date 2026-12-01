@@ -41,6 +41,7 @@
     const host=doc.createElement('div');
     const overlayStyle='position:fixed;inset:0;pointer-events:none;z-index:9500;overflow:hidden';
     host.style.cssText=overlayStyle;
+    let idleBag=[];
     let dock=null, preferred=null, width=105, height=96, manualPauseUntil=0;
     host.hidden=true;
     const shadow=host.attachShadow({mode:'open'});
@@ -235,9 +236,9 @@
         if (visible()) loadSprite(id, config);
         return false;
       }
-      const animated = visible() && !reduced() && !dock && !dragging && !mouseOver;
+      const animated = visible() && !reduced() && !dock && !dragging && !mouseOver && !(state==='idle'&&entry.idlePool);
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
-      const elapsed = animated ? Math.max(0,global.performance.now() - started) : 0;
+      const elapsed = animated ? Math.max(0,global.performance.now() - started)/(reaction?.pace??1) : 0;
       const looping = !reaction || reaction.loop;
       const step = frameAt(config, elapsed, looping), index=config.order?.[step]??step;
       const size = 203, left = (220 - size) / 2, top = 194 - size * 234 / 256;
@@ -283,6 +284,36 @@
       }
       ctx.restore();
     }
+    function wander(){
+      const distance=35+Math.random()*125;
+      const directions=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+      const first=Math.floor(Math.random()*directions.length),blocked=obstacles();
+      const candidates=Array.from({length:directions.length},(_,index)=>directions[(first+index)%directions.length]).flatMap(([dx,dy])=>{
+        const scale=dx&&dy?Math.SQRT1_2:1;
+        return [distance,Math.max(35,distance*.55)].map(length=>[x+dx*length*scale,y+dy*length*scale]);
+      });
+      for(const candidate of candidates){
+        const [tx,ty]=fit(...candidate);
+        if(Math.hypot(tx-x,ty-y)<18||![.25,.5,.75,1].every(f=>safeRect(x+(tx-x)*f,y+(ty-y)*f,width,height,blocked)))continue;
+        facing=tx===x?facing:Math.sign(tx-x);animate('walk',tx,ty);return true;
+      }
+      return false;
+    }
+    function playIdle(movement){
+      if(!entry.idlePool)return false;
+      if(!idleBag.length)idleBag=entry.idlePool.filter(id=>id!=='walk'||movement!=='stay');
+      while(idleBag.length){
+        const [id]=idleBag.splice(Math.floor(Math.random()*idleBag.length),1);
+        if(id==='walk'){if(wander())return true;continue;}
+        const sprite=entry.sprites?.[id];
+        if(!sprite)continue;
+        const pace=entry.idlePace?.[id]??1;
+        const duration=sprite.durations.reduce((sum,ms)=>sum+ms,0)*pace;
+        animate('sleep',x,y,{sprite:id,priority:0,lines:[],duration,pace});
+        return true;
+      }
+      return false;
+    }
     function idle(){
       global.clearTimeout(timer);
       timer=0;
@@ -296,24 +327,12 @@
         if(settings.chatter&&Date.now()-lastTalk>180000){say('idle');return;}
         if(reduced()){paint(0,0,18);idle();return;}
         const movement=settings.movement||'wander';
+        if(playIdle(movement))return;
         if(movement==='stay'){if(!play(Math.random()<.28?'mishap':'sleep'))animate('sleep');return;}
         const {l,w}=bounds(),inward=x<l+(w-width)/2?1:-1,roll=Math.random();
         const edge=inward===1?l:l+w-width;
         if(Math.abs(x-edge)<12&&roll<.16){facing=inward;if(!play('peek'))animate('peek');return;}
-        if(roll<.8){
-          const distance=35+Math.random()*125;
-          const directions=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
-          const first=Math.floor(Math.random()*directions.length),blocked=obstacles();
-          const candidates=Array.from({length:directions.length},(_,index)=>directions[(first+index)%directions.length]).flatMap(([dx,dy])=>{
-            const scale=dx&&dy?Math.SQRT1_2:1;
-            return [distance,Math.max(35,distance*.55)].map(length=>[x+dx*length*scale,y+dy*length*scale]);
-          });
-          for(const candidate of candidates){
-            const [tx,ty]=fit(...candidate);
-            if(Math.hypot(tx-x,ty-y)<18||![.25,.5,.75,1].every(f=>safeRect(x+(tx-x)*f,y+(ty-y)*f,width,height,blocked)))continue;
-            facing=tx===x?facing:Math.sign(tx-x);animate('walk',tx,ty);return;
-          }
-        }
+        if(roll<.8&&wander())return;
         if(!play(roll>.9?'mishap':'sleep'))animate('sleep');
       },Math.max(4000+Math.random()*5000,manualPauseUntil-global.performance.now()));
     }
@@ -556,7 +575,7 @@
       field('size').value=['small','normal','large'].includes(settings.size)?settings.size:'normal';
       updateSize();
       if(entry===next&&initialized){onVisibility();return;}
-      stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;host.hidden=true;moveToDock(null);
+      stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();idleBag=[];queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;host.hidden=true;moveToDock(null);
       if(!entry)return;
       jack.setAttribute('aria-label',entry.name+' — Open SLINK. Drag to move.');
       const image=new Image();art=image;
@@ -633,6 +652,7 @@
       if(name==='voice'&&!settings.voice)stopVoice();
       if(name==='alerts'){outstanding.clear();if(settings.alerts==='silent'){queuedVictory=null;stop();acknowledge();paint();}}
       write();sync();
+      if(name==='movement')idleBag=[];
       if(['reduced','movement','size'].includes(name)){stop();paint();recheck();}
       idle();
     },{signal});
@@ -720,7 +740,9 @@
   }
   global.SLINK_COMPANIONS=Object.freeze({register,create,efficiencyRows,profileContext,cashContext});
   register({id:'gobfather',name:'The GobFather',scope:'slink.theme.candy-cartel',theme:'candy-cartel',asset:'gobfather.webp',
-    sprites:global.SLINK_GOBFATHER_ARTWORK,spriteStates:{idle:'hat-tip-idle',walk:'swagger'},reactions:Object.freeze({
+    sprites:global.SLINK_GOBFATHER_ARTWORK,spriteStates:{idle:'hat-tip-idle',walk:'swagger'},
+    idlePool:['walk','walk','walk','walk','hat-tip-idle','gobstopper-flip','cane-tap','chain-polish','desk-lean','side-peek'],
+    idlePace:{'hat-tip-idle':1.35},reactions:Object.freeze({
       entrance:{sprite:'side-entrance',lines:[[450,'Welcome, kid.',2500]]},
       awake:{sprite:'bottom-rise',lines:[[700,'Back to family business.',2800]]},
       dizzy:{sprite:'pocket-watch',lines:[[650,'Slow down, kid. We got time.',2800]]},
