@@ -105,14 +105,17 @@
     const known=target?.closest?.(CHAT_ROOT_SELECTOR);
     if(known)return known;
     if(!chat)return null;
+    let fallback=null;
     for(let node=target.parentElement;node&&node!==chat;node=node.parentElement){
       const header=node.querySelector(CHAT_HEADER_DISCOVERY_SELECTOR);
+      if(!fallback&&node.querySelectorAll(COMPOSER_SELECTOR).length===1&&
+         node.querySelector('[class*="message___"],[class*="messageContent___"],[aria-label="Cancel message selection"]'))fallback=node;
       if(header&&minimizeControl(header)){
         const candidate=chatRootFromHeader(header);
         if(candidate?.contains(target))return candidate;
       }
     }
-    return null;
+    return fallback;
   }
 
   function shortcutComposer(event) {

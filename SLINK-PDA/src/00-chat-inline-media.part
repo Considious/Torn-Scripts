@@ -169,10 +169,11 @@
 
     function createChatReplies({contextFor,composerFor,write,document=global.document}) {
         const bodySelector='[class*="body___"][class*="message___"],[class*="messageText___"],.msg';
-        const senderSelector='[class*="senderContainer___"] a[class*="sender___"],a[class*="sender___"][href*="profiles.php"]';
+        const rowSelector='[class*="messageContent___"],[class*="messageWrapper___"],[class*="messageRow___"]';
+        const senderSelector='[class*="sender___"],[class*="senderContainer___"] a[href*="profiles.php"]';
         const cancelSelector='[aria-label="Cancel message selection"]';
-        const selectedSelector='[aria-selected="true"],[data-selected="true"],[class*="selected___"],[class*="selectedMessage___"]';
-        let root=null,events=null,style=null,pressed=new WeakMap();
+        const selectedSelector='[aria-selected="true"],[data-selected="true"],[class*="selected___" i],[class*="selectedMessage___" i],[class*="messageSelected___" i],[class*="isSelected___" i]';
+        let root=null,events=null,style=null,pressed=new WeakMap(),lastPress=null,placement=0;
         const buttons=new Map(),quotes=new Map();
         const highlightName='slink-reply-quote';
         const highlight=global.CSS?.highlights&&global.Highlight?new global.Highlight():null;
@@ -182,25 +183,38 @@
             const closest=node?.closest?.(bodySelector);
             if(closest)return closest;
             const bodies=node?.querySelectorAll?.(bodySelector);
-            return bodies?.length===1?bodies[0]:null;
+            return bodies?.length===1?bodies[0]:!bodies?.length&&node?.matches?.(rowSelector)?node:null;
         }
 
         function messageQuote(body,context){
             let sender;
             for(let row=body;row&&row!==context;row=row.parentElement){
-                const names=[...row.querySelectorAll(senderSelector)].filter(link=>!body.contains(link));
-                if(names.length===1){sender=names[0].textContent.trim();break;}
+                const matches=[...row.querySelectorAll(senderSelector)];
+                const names=matches.filter(name=>!matches.some(other=>name!==other&&name.contains(other)));
+                if(names.length===1){sender=names[0];break;}
                 if(names.length>1)break;
             }
-            const message=(body.innerText||body.textContent||'').replace(/\s+/g,' ').trim();
-            return sender&&message?{sender,message}:null;
+            if(!sender)return null;
+            let message=body.innerText||body.textContent||'';
+            if(body.contains(sender)){
+                const content=document.createRange();content.setStartAfter(sender);content.setEnd(body,body.childNodes.length);
+                message=content.toString();
+            }
+            message=message.replace(/\s+/g,' ').trim();
+            const name=sender.textContent.trim();
+            return name&&message?{sender:name,message}:null;
         }
 
         function remember(event){
             if(event.button!==0&&event.type!=='contextmenu')return;
-            const hit=event.target?.closest?.(bodySelector+', [class*="messageContent___"]');
+            const target=event.target;
+            const hit=target?.closest?.(bodySelector)||target?.closest?.(rowSelector);
             const body=messageBody(hit),context=body&&contextFor(body);
-            if(context&&!context.querySelector(cancelSelector))pressed.set(context,{body,at:Date.now(),contextMenu:event.type==='contextmenu'});
+            if(!context)return;
+            const selecting=[...context.querySelectorAll(cancelSelector)].some(node=>node.closest('button')?.getClientRects().length);
+            if(selecting)return;
+            lastPress={body,context,at:Date.now()};
+            pressed.set(context,lastPress);
         }
 
         function selectedBody(context){
@@ -217,26 +231,61 @@
             buttons.delete(copy);
         }
 
+        function place(copy,button,context){
+            const rect=copy.getBoundingClientRect(),chat=context.getBoundingClientRect(),viewport=global.visualViewport;
+            const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
+            const right=left+(viewport?.width||global.innerWidth),bottom=top+(viewport?.height||global.innerHeight);
+            button.hidden=!rect.width||!rect.height||rect.bottom<=top||rect.top>=bottom||rect.right<=left||rect.left>=right;
+            if(button.hidden)return;
+            const width=button.offsetWidth,height=button.offsetHeight,gap=4;
+            const boundaryLeft=Math.max(left+4,chat.left+3),boundaryRight=Math.min(right-4,chat.right-3);
+            let x=rect.right+gap,y=rect.top+(rect.height-height)/2;
+            if(x+width>boundaryRight)x=rect.left-width-gap;
+            if(x<boundaryLeft){x=rect.left+(rect.width-width)/2;y=rect.top-height-gap;if(y<top+4)y=rect.bottom+gap;}
+            button.style.left=Math.max(left+4,Math.min(x,right-width-4))+'px';
+            button.style.top=Math.max(top+4,Math.min(y,bottom-height-4))+'px';
+        }
+
+        function placeVisible(){
+            if(placement||!buttons.size)return;
+            placement=global.requestAnimationFrame(()=>{
+                placement=0;
+                for(const [copy,{button,context}] of buttons){
+                    if(!copy.isConnected||!isCopyOne(copy)||!root?.contains(context))removeButton(copy);
+                    else place(copy,button,context);
+                }
+            });
+        }
+
+        function candidateFor(context){
+            const recent=pressed.get(context);
+            return selectedBody(context)||(recent&&Date.now()-recent.at<10_000?recent.body:null);
+        }
+
         function inspectCopy(copy){
             if(!isCopyOne(copy)){removeButton(copy);return;}
-            const context=contextFor(copy);
-            if(!context||!composerFor(context))return;
             const current=buttons.get(copy);
-            const marked=selectedBody(context),recent=pressed.get(context);
-            const age=recent?Date.now()-recent.at:Infinity;
-            const candidate=marked||current?.body||(recent&&age<=4000&&(recent.contextMenu||age>=250)?recent.body:null);
-            if(!candidate?.isConnected||!context.contains(candidate)||!messageQuote(candidate,context)){removeButton(copy);return;}
-            if(current?.body===candidate)return;
-            removeButton(copy);
-            const button=document.createElement('button');button.type='button';button.className=copy.className;
+            let context=contextFor(copy)||current?.context;
+            if(!context&&lastPress&&Date.now()-lastPress.at<10_000&&root.contains(lastPress.context)){
+                const rect=copy.getBoundingClientRect(),chat=lastPress.context.getBoundingClientRect();
+                if(rect.left<chat.right&&rect.right>chat.left&&rect.top<chat.bottom&&rect.bottom>chat.top)context=lastPress.context;
+            }
+            if(!context||!composerFor(context))return;
+            const candidate=candidateFor(context)||current?.body;
+            if(current){current.body=candidate;place(copy,current.button,context);return;}
+            const button=document.createElement('button');button.type='button';
             button.dataset.slinkChatReply='';button.textContent='↪ Reply';
-            button.style.cssText='white-space:nowrap'+(copy.style.color?';color:'+copy.style.color:'');
+            button.title='Quote the selected chat message';
+            const colors=global.getComputedStyle(copy);
+            button.style.color=colors.color;
+            if(colors.backgroundColor!=='rgba(0, 0, 0, 0)'&&colors.backgroundColor!=='transparent')
+                button.style.backgroundColor=colors.backgroundColor;
             button.onclick=event=>{
                 event.stopPropagation();
-                if(!root?.contains(copy)||!isCopyOne(copy))return;
-                const target=selectedBody(context)||candidate,composer=composerFor(context);
-                const quote=target.isConnected&&context.contains(target)&&messageQuote(target,context);
-                if(!composer||!quote)return;
+                if(!copy.isConnected||!root?.contains(context)||!isCopyOne(copy))return;
+                const target=selectedBody(context)||buttons.get(copy)?.body||candidateFor(context),composer=composerFor(context);
+                const quote=target?.isConnected&&context.contains(target)&&messageQuote(target,context);
+                if(!composer||!quote){button.textContent='Reselect message';button.title='Select the message again so SLINK can read its author and text.';place(copy,button,context);return;}
                 const header='↪ '+quote.sender+' ',draft=composer.value;
                 const limit=composer.maxLength>0?composer.maxLength-header.length-draft.length-1:Infinity;
                 if(limit<2){button.textContent='Draft is full';return;}
@@ -249,9 +298,9 @@
                 composer.setSelectionRange(value.length,value.length);
                 removeButton(copy);
             };
-            copy.insertAdjacentElement('afterend',button);
-            buttons.set(copy,{button,body:candidate});
-            pressed.delete(context);
+            document.body.append(button);
+            buttons.set(copy,{button,body:candidate,context});
+            place(copy,button,context);
         }
 
         function clearQuote(body){
@@ -285,17 +334,27 @@
             for(const copy of buttons.keys())removeButton(copy);
             for(const body of quotes.keys())clearQuote(body);
             global.CSS?.highlights?.delete(highlightName);
-            style?.remove();style=null;root=next;pressed=new WeakMap();
+            global.cancelAnimationFrame(placement);placement=0;
+            style?.remove();style=null;root=next;pressed=new WeakMap();lastPress=null;
             if(!root)return;
             style=document.createElement('style');
             style.textContent=highlight
                 ?'[data-slink-chat-quote]::highlight(slink-reply-quote){color:color-mix(in srgb,currentColor 72%,transparent)}'
                 :'[data-slink-chat-quote]::first-line{color:color-mix(in srgb,currentColor 72%,transparent)}';
+            style.textContent+=' [data-slink-chat-reply]{position:fixed;z-index:2147483601;box-sizing:border-box;white-space:nowrap;padding:3px 7px;min-height:22px;border:1px solid var(--slt-border,#507aa2);border-radius:5px;background:var(--slt-control,#1b64a2);color:var(--slt-text,white);font:600 12px system-ui;cursor:pointer} [data-slink-chat-reply][hidden]{display:none!important}';
             document.head.append(style);
             if(highlight)global.CSS.highlights.set(highlightName,highlight);
             events=new global.AbortController();const signal=events.signal;
             root.addEventListener('pointerdown',remember,{signal,capture:true});
             root.addEventListener('contextmenu',remember,{signal,capture:true});
+            root.addEventListener('pointerup',()=>global.requestAnimationFrame(()=>{
+                if(!root||!lastPress||Date.now()-lastPress.at>=10_000)return;
+                for(const item of document.querySelectorAll(cancelSelector))inspectCopy(item.closest('button'));
+            }),{signal,capture:true});
+            global.addEventListener('scroll',placeVisible,{signal,capture:true,passive:true});
+            global.addEventListener('resize',placeVisible,{signal});
+            global.visualViewport?.addEventListener('resize',placeVisible,{signal});
+            global.visualViewport?.addEventListener('scroll',placeVisible,{signal});
             root.querySelectorAll(bodySelector).forEach(inspectQuote);
             for(const cancel of root.querySelectorAll(cancelSelector))inspectCopy(cancel.closest('button'));
         }
@@ -316,7 +375,7 @@
                     for(const item of node.querySelectorAll(cancelSelector))copies.add(item.closest('button'));
                 }
             }
-            for(const copy of buttons.keys())if(!root.contains(copy))removeButton(copy);
+            for(const copy of buttons.keys())if(!copy.isConnected||!isCopyOne(copy))removeButton(copy);
             for(const body of quotes.keys())if(!root.contains(body))clearQuote(body);
             copies.forEach(inspectCopy);bodies.forEach(inspectQuote);
         }
