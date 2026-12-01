@@ -9,20 +9,30 @@ const palettes={
 };
 const bindings=new WeakMap();
 const assetBases = Object.freeze({
- seasonal: 'https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/',
- pda: 'https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/'
+ seasonal: 'https://assets.sharedliveintelligencenetwork.app/api/assets/themes/',
+ pda: 'https://assets.sharedliveintelligencenetwork.app/api/assets/pda/themes/'
 });
-const legacySeasonalBase = 'https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/';
+const legacyBases=new Map([
+ ['https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/','seasonal'],
+ ['https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/','seasonal'],
+ ['https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/','pda']
+]);
 function remoteAsset(file, group = 'seasonal') {
  return assetBases[group] + (group === 'seasonal' ? file.replace(/\.svg$/i, '.png') : file);
 }
 function remapLegacyThemeAsset(value) {
- if (typeof value !== 'string' || !value.startsWith(legacySeasonalBase)) return value;
- const filename = value.slice(legacySeasonalBase.length);
- return /^[a-z0-9-]+\.(?:png|jpe?g|webp|svg)$/i.test(filename) ? remoteAsset(filename) : value;
+ if(typeof value!=='string')return value;
+ for(const [base,group] of legacyBases){
+  if(!value.startsWith(base))continue;
+  const filename=value.slice(base.length);
+  if(/^[a-z0-9-]+\.(?:png|jpe?g|webp|svg)$/i.test(filename))return remoteAsset(filename,group);
+ }
+ return value;
 }
 function asset(file, group) {
- return g.chrome?.runtime?.getURL ? g.chrome.runtime.getURL('assets/themes/' + file) : remoteAsset(file, group);
+ if(g.chrome?.runtime?.getURL)return g.chrome.runtime.getURL('assets/themes/' + file);
+ const url=remoteAsset(file,group);
+ return g.SLINK_PDA_THEME_ARTWORK?.resolve(url)||url;
 }
 function alertGroup(value) {
  const id = String(value || '');

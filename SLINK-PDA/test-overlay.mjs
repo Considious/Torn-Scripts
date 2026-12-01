@@ -45,7 +45,7 @@ assert.match(source, /slink\.adhd\.alerts/);
 assert.match(source, /slink\.adhd\.marketwatch\.\(\\d\+\)|slink\\\.adhd\\\.marketwatch/);
 assert.match(source, /admin\.\*/);
 assert.match(source, /hasAdminScope\(\) \|\| hasGrantedScope\(required\)/);
-assert.match(source, /\/api\/themes/);
+assert.match(source, /\/api\/assets\/theme-catalog\.json/);
 assert.match(source, /validateThemeCatalog/);
 assert.match(source, /slink\.theme\.dragons-breath|themeCatalog\(\)/);
 assert.match(source, /data-field="ff-key"/);

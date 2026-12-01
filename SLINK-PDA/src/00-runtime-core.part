@@ -2805,7 +2805,7 @@ const cached = dataState.caches.themeCatalog;
 const refreshAssets=Boolean(cached?.catalog&&!themeCatalogHasCurrentAssets(cached.catalog));
 if (!force && !refreshAssets && cached?.catalog && Date.now() - Number(cached.fetchedAt) < 15 * 60_000) { renderThemeChoices(); return cached.catalog; }
 try {
-const response = await requestJson(`${URLS.war}/api/themes${force || refreshAssets ? '?refresh=1' : ''}`);
+const response = await requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/theme-catalog.json');
 const catalog = validateThemeCatalog(response?.catalog);
 dataState.caches.themeCatalog = { catalog, fetchedAt:Date.now(), source:String(response?.source || 'worker') }; writeDataState(); renderThemeChoices(); setTheme(state.theme, false); return catalog;
 } catch (error) {
@@ -2823,6 +2823,32 @@ if(!contrastInput){
  label.append(contrastInput,document.createTextNode(' Higher theme contrast'));row.after(label);
  globalThis.SLINK_THEME_APPEARANCE?.attach(host,shadow)?.bind(contrastInput);
 }
+const artwork=global.SLINK_PDA_THEME_ARTWORK;
+if(artwork&&!row.parentElement.querySelector('[data-theme-artwork-status]')){
+ const status=document.createElement('p');
+ status.dataset.themeArtworkStatus='';
+ status.setAttribute('role','status');
+ status.textContent=themeArtworkMessage;
+ const picker=document.createElement('select');
+ picker.setAttribute('aria-label','Theme artwork to remove');
+ for(const theme of themeCatalog().filter(item=>artwork.optional(item.id))){
+  const option=document.createElement('option');
+  option.value=theme.id;option.textContent=theme.label;picker.append(option);
+ }
+ const remove=document.createElement('button');
+ remove.type='button';remove.textContent='Remove downloaded artwork';
+ remove.addEventListener('click',async()=>{
+  const id=picker.value;
+  if(id===host.dataset.theme||id===pendingThemeChange?.id){
+   setThemeArtworkMessage('Switch themes before removing this artwork.');return;
+  }
+  try{await artwork.remove(id);setThemeArtworkMessage('Downloaded artwork removed.');}
+  catch{setThemeArtworkMessage('Could not remove downloaded artwork. Try again.');}
+ });
+ const controls=document.createElement('div');
+ controls.append(picker,remove,status);
+ row.after(controls);
+}
 const choices = themeCatalog().map(theme => {
 const unlocked = !theme.scope || hasThemeScope(theme.scope);
 return {
@@ -2830,7 +2856,6 @@ id:theme.id,
 label:theme.label,
 unlocked,
 title:unlocked ? theme.description : `Requires ${theme.scope}`,
-background:theme.assets?.background || '',
 colors:Array.isArray(theme.swatch) && theme.swatch.length === 3 ? theme.swatch : ['#111827','#3b82f6','#dbeafe']
 };
 });
@@ -2844,8 +2869,7 @@ row.querySelectorAll('[data-theme-choice]').forEach((button, index) => {
 const theme = choices[index];
 if (repaint) {
 const swatch = button.querySelector('.theme-swatch');
-if (theme.background) { swatch.classList.add('image'); swatch.style.setProperty('--s-theme-preview', `url("${theme.background}")`); }
-else { const [first, second, third] = theme.colors; swatch.style.cssText = `--c1:${first};--c2:${second};--c3:${third}`; }
+const [first, second, third] = theme.colors; swatch.style.cssText = `--c1:${first};--c2:${second};--c3:${third}`;
 }
 // Permission gates can update the title outside this renderer.
 if (button.title !== theme.title) button.title = theme.title;

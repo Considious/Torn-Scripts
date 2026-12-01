@@ -48,8 +48,10 @@ export function buildCloudflareLauncher(source, origin) {
     .replace(versionLine, '// @version      ' + cloudflareVersion)
     .replace(/launcherVersion:'[0-9.]+',distributionChannel:/g, "launcherVersion:'"+cloudflareVersion+"',distributionChannel:")
     .replace(/^\/\/ @updateURL\s+\S+/m, '// @updateURL    ' + installerUrl)
-    .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl)
-    .replace(/^\/\/ ==\/UserScript==[ \t]*$/m, '// @connect      ' + url.hostname + '\n$&');
+    .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl);
+  if (!launcher.split('\n').some(line => line.trim().split(/\s+/).slice(1).join(' ') === '@connect ' + url.hostname)) {
+    launcher = launcher.replace(/^\/\/ ==\/UserScript==[ \t]*$/m, '// @connect      ' + url.hostname + '\n$&');
+  }
   const failureStart = launcher.indexOf('function showFailure(e){');
   const failureEnd = launcher.indexOf('function isRecord(value)', failureStart);
   if (failureStart < 0 || failureEnd < 0) throw Error('Cannot add startup diagnostics to the Cloudflare launcher.');

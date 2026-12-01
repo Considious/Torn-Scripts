@@ -868,7 +868,48 @@ await savePdaChanges();syncTornPageTheme();return dataState.settings.tornTheme;
 });tornPageSettingsQueue=task;return task;}
 });}
 }
-function setTheme(theme, persist = true) {
+let pendingThemeChange=null;
+let themeArtworkMessage='';
+function setThemeArtworkMessage(message){
+themeArtworkMessage=message;
+const status=shadow.querySelector('[data-theme-artwork-status]');
+if(status)status.textContent=message;
+}
+function setTheme(theme, persist = true){
+const artwork=global.SLINK_PDA_THEME_ARTWORK;
+const requested=String(theme||defaults.theme);
+const definition=themeCatalog().find(item=>item.id===requested);
+if(!definition||definition.scope&&!hasThemeScope(definition.scope)||!artwork?.optional(requested)||artwork.ready(requested)){
+ if(persist||pendingThemeChange?.id===requested)pendingThemeChange=null;
+ if(persist)setThemeArtworkMessage('');
+ return applyTheme(requested,persist);
+}
+if(pendingThemeChange?.id===requested){pendingThemeChange.persist||=persist;return pendingThemeChange.task;}
+if(!persist&&pendingThemeChange)return;
+const change={id:requested,persist};
+pendingThemeChange=change;
+if(!host.dataset.theme){
+ applyTheme('slink-dark',false);
+ state.theme=requested;
+}
+setThemeArtworkMessage('Enabling this theme requires downloading additional artwork. Initial setup may take a minute.');
+change.task=artwork.load(requested,(done,total)=>{
+ if(pendingThemeChange===change&&done>0)setThemeArtworkMessage('Preparing '+definition.label+' artwork ('+done+' of '+total+').');
+},requestJsonRaw).then(()=>{
+ if(pendingThemeChange!==change)return;
+ pendingThemeChange=null;
+ setThemeArtworkMessage('');
+ applyTheme(requested,change.persist);
+ renderThemeChoices();
+},()=>{
+ if(pendingThemeChange!==change)return;
+ pendingThemeChange=null;
+ setThemeArtworkMessage('Could not download '+definition.label+' artwork. Tap the theme to retry.');
+});
+return change.task;
+}
+function resolveThemeArtwork(url){return global.SLINK_PDA_THEME_ARTWORK?.resolve(url)||url;}
+function applyTheme(theme, persist = true) {
 globalThis.SLINK_THEME_APPEARANCE?.attach(host,shadow);
 const requestedTheme = String(theme || defaults.theme);
 const requestedDefinition = themeCatalog().find(item => item.id === requestedTheme) || null;
@@ -905,19 +946,19 @@ host.style.removeProperty('--s-theme-divider-right-image');
 host.style.removeProperty('--s-theme-health-roses-image');
 host.style.removeProperty('--s-theme-health-blood-image');
 for (const [name, value] of Object.entries(definition.tokens || {})) if (THEME_TOKEN_MAP[name]) host.style.setProperty(THEME_TOKEN_MAP[name], value);
-if(definition.assets?.background)host.style.setProperty('--s-theme-background-image',`url("${definition.assets.background}")`);
-if(definition.assets?.iconSheet)host.style.setProperty('--s-theme-icon-sheet',`url("${definition.assets.iconSheet}")`);
-if(definition.assets?.brandIcon)host.style.setProperty('--s-theme-brand-icon',`url("${definition.assets.brandIcon}")`);
-if(definition.assets?.chatIcon)host.style.setProperty('--s-theme-chat-icon',`url("${definition.assets.chatIcon}")`);
-if(definition.assets?.frame)host.style.setProperty('--s-theme-frame-image',`url("${definition.assets.frame}")`);
-if(definition.assets?.roseCorner)host.style.setProperty('--s-theme-rose-corner-image',`url("${definition.assets.roseCorner}")`);
-if(definition.assets?.badgeIvory)host.style.setProperty('--s-theme-badge-ivory-image',`url("${definition.assets.badgeIvory}")`);
-if(definition.assets?.panelSmoke)host.style.setProperty('--s-theme-panel-smoke-image',`url("${definition.assets.panelSmoke}")`);
-if(definition.assets?.panelDamask)host.style.setProperty('--s-theme-panel-damask-image',`url("${definition.assets.panelDamask}")`);
-if(definition.assets?.panelCrimson)host.style.setProperty('--s-theme-panel-crimson-image',`url("${definition.assets.panelCrimson}")`);
-if(definition.assets?.dividerLeft)host.style.setProperty('--s-theme-divider-left-image',`url("${definition.assets.dividerLeft}")`);
-if(definition.assets?.dividerMiddle)host.style.setProperty('--s-theme-divider-middle-image',`url("${definition.assets.dividerMiddle}")`);
-if(definition.assets?.dividerRight)host.style.setProperty('--s-theme-divider-right-image',`url("${definition.assets.dividerRight}")`);
+if(definition.assets?.background)host.style.setProperty('--s-theme-background-image',`url("${resolveThemeArtwork(definition.assets.background)}")`);
+if(definition.assets?.iconSheet)host.style.setProperty('--s-theme-icon-sheet',`url("${resolveThemeArtwork(definition.assets.iconSheet)}")`);
+if(definition.assets?.brandIcon)host.style.setProperty('--s-theme-brand-icon',`url("${resolveThemeArtwork(definition.assets.brandIcon)}")`);
+if(definition.assets?.chatIcon)host.style.setProperty('--s-theme-chat-icon',`url("${resolveThemeArtwork(definition.assets.chatIcon)}")`);
+if(definition.assets?.frame)host.style.setProperty('--s-theme-frame-image',`url("${resolveThemeArtwork(definition.assets.frame)}")`);
+if(definition.assets?.roseCorner)host.style.setProperty('--s-theme-rose-corner-image',`url("${resolveThemeArtwork(definition.assets.roseCorner)}")`);
+if(definition.assets?.badgeIvory)host.style.setProperty('--s-theme-badge-ivory-image',`url("${resolveThemeArtwork(definition.assets.badgeIvory)}")`);
+if(definition.assets?.panelSmoke)host.style.setProperty('--s-theme-panel-smoke-image',`url("${resolveThemeArtwork(definition.assets.panelSmoke)}")`);
+if(definition.assets?.panelDamask)host.style.setProperty('--s-theme-panel-damask-image',`url("${resolveThemeArtwork(definition.assets.panelDamask)}")`);
+if(definition.assets?.panelCrimson)host.style.setProperty('--s-theme-panel-crimson-image',`url("${resolveThemeArtwork(definition.assets.panelCrimson)}")`);
+if(definition.assets?.dividerLeft)host.style.setProperty('--s-theme-divider-left-image',`url("${resolveThemeArtwork(definition.assets.dividerLeft)}")`);
+if(definition.assets?.dividerMiddle)host.style.setProperty('--s-theme-divider-middle-image',`url("${resolveThemeArtwork(definition.assets.dividerMiddle)}")`);
+if(definition.assets?.dividerRight)host.style.setProperty('--s-theme-divider-right-image',`url("${resolveThemeArtwork(definition.assets.dividerRight)}")`);
 syncThemeHealthAssets(definition);
 globalThis.SLINK_CHRISTMAS_THEME?.apply(host,theme,'pda');
 globalThis.SLINK_CANDY_THEME?.apply(host,theme);
@@ -969,8 +1010,8 @@ const blood=definition?.assets?.healthBlood?.[health]||'';
 host.dataset.themeHealth=health;
 host.dataset.themeHealthSource=life?'bars-or-page':'unknown';
 if(life){host.dataset.themeHealthCurrent=String(life.current);host.dataset.themeHealthMaximum=String(life.maximum);}else{delete host.dataset.themeHealthCurrent;delete host.dataset.themeHealthMaximum;}
-host.style.setProperty('--s-theme-health-roses-image',roses?`url("${roses}")`:'none');
-host.style.setProperty('--s-theme-health-blood-image',blood?`url("${blood}")`:'none');
+host.style.setProperty('--s-theme-health-roses-image',roses?`url("${resolveThemeArtwork(roses)}")`:'none');
+host.style.setProperty('--s-theme-health-blood-image',blood?`url("${resolveThemeArtwork(blood)}")`:'none');
 if(tornPageTheme)syncTornPageTheme();
 }
 function lockTornScroll() {
@@ -2283,7 +2324,7 @@ hasScope,
 ensurePermission:ensurePermissionSession,
 loadStickerCatalog:()=>{
   if(!moduleMonitoringEnabled('chat')||!hasScope('slink.qol.chat'))throw Error('Chat permission is required to preview stickers.');
-  return requestJson(URLS.war+'/api/assets/stickers/catalog.json',{timeout:8000,timeoutMessage:'Slinkmotes catalog timed out. Retry Search.'});
+  return requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/stickers/catalog.json',{timeout:8000,timeoutMessage:'Slinkmotes catalog timed out. Retry Search.'});
 },
 factionChat:factionNodeAccess,
 openFactionRooms:()=>{selectPage('qualityOfLife',false);selectSubpage('qualityOfLife','faction-rooms',false);openDashboard();},

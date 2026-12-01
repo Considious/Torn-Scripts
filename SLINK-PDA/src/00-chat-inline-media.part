@@ -37,7 +37,7 @@
         gobfather:Object.freeze({name:'GobFather',permission:'Candy Cartel',scope:'slink.theme.candy-cartel'}),
         'jack-o-slink':Object.freeze({name:'Jack O’ Slink',permission:'Halloween 2026',scope:'slink.theme.halloween'})
     });
-    const moteOrigin='https://slinkwarworker.richard-johnson554.workers.dev';
+    const moteOrigin='https://assets.sharedliveintelligencenetwork.app';
     let loadingMotes;
     function loadMotes(){
         if(motes.size)return Promise.resolve();

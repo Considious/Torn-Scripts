@@ -15,6 +15,7 @@
   function asset(value) {
     if(!value||value==='none')return 'none';
     const match=String(value).match(/^url\("([^"\\]+)"\)$/);if(!match)return 'none';
+    if(global.SLINK_PDA_THEME_ARTWORK?.owns(match[1]))return value;
     try{const url=new URL(match[1]);
       const remote=url.protocol==='https:'&&url.href.startsWith(remoteAsset(''));
       const packaged=url.protocol==='chrome-extension:'&&url.pathname.startsWith('/assets/themes/');
@@ -25,7 +26,8 @@
   const S='html['+ATTRIBUTE+']';
   const HALLOWEEN_WALLPAPER_BASE=remoteAsset('halloween-2026-haunted-background-', 'pda');
   const CANDY_WALLPAPER_BASE=remoteAsset('candy-cartel-', 'pda');
-  const CSS=`
+  const artUrl=url=>global.SLINK_PDA_THEME_ARTWORK?.resolve(url)||url;
+  const css=()=>`
 ${S} body{
   --default-bg-panel-color:var(--slt-panel)!important;--default-bg-panel-active-color:var(--slt-control)!important;
   --default-content-panel-color:var(--slt-text)!important;--default-content-title-color:var(--slt-text)!important;
@@ -60,25 +62,25 @@ ${S}:is([data-slink-torn-background="halloween-2026"],[data-slink-torn-backgroun
 }
 @media (min-width:768px){
   ${S}[data-slink-torn-background="halloween-2026"]{
-    --slt-wallpaper-image:url("${HALLOWEEN_WALLPAPER_BASE}scroll-v1.webp");
+    --slt-wallpaper-image:url("${artUrl(HALLOWEEN_WALLPAPER_BASE+'scroll-v1.webp')}");
     --slt-wallpaper-height:75vw;
   }
 }
 @media (min-width:768px) and (min-aspect-ratio:8/5){
   ${S}[data-slink-torn-background="halloween-2026"]{
-    --slt-wallpaper-image:url("${HALLOWEEN_WALLPAPER_BASE}wide-v1.webp");
+    --slt-wallpaper-image:url("${artUrl(HALLOWEEN_WALLPAPER_BASE+'wide-v1.webp')}");
     --slt-wallpaper-height:56.25vw;
   }
 }
 @media (min-width:768px){
   ${S}[data-slink-torn-background="slink-candy-cartel"]{
-    --slt-wallpaper-image:url("${CANDY_WALLPAPER_BASE}bg-4x3.webp");
+    --slt-wallpaper-image:url("${artUrl(CANDY_WALLPAPER_BASE+'bg-4x3.webp')}");
     --slt-wallpaper-height:75vw;
   }
 }
 @media (min-width:768px) and (min-aspect-ratio:8/5){
   ${S}[data-slink-torn-background="slink-candy-cartel"]{
-    --slt-wallpaper-image:url("${CANDY_WALLPAPER_BASE}bg-16x9.webp");
+    --slt-wallpaper-image:url("${artUrl(CANDY_WALLPAPER_BASE+'bg-16x9.webp')}");
     --slt-wallpaper-height:56.25vw;
   }
 }
@@ -106,7 +108,7 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
       '--slt-texture:'+asset(assetCss['--slink-theme-panel-smoke-image']),
       '--slt-roses:'+(options.ornaments?asset(assetCss['--slink-theme-health-roses-image']):'none'),
       '--slt-blood:'+(options.ornaments?asset(assetCss['--slink-theme-health-blood-image']):'none'));
-    return {options,palette:{background:colors.bg,surface:colors.surface,text:colors.text,opacity:options.opacity},hasImage:image!=='none',hasFrame:frame!=='none',css:S+'{'+declarations.join(';')+'}\n'+(global.SLINK_TORN_VARIABLE_CSS||'')+CSS+'\n'+(global.SLINK_TORN_PAGE_RULES?.css||'')};
+    return {options,palette:{background:colors.bg,surface:colors.surface,text:colors.text,opacity:options.opacity},hasImage:image!=='none',hasFrame:frame!=='none',css:S+'{'+declarations.join(';')+'}\n'+(global.SLINK_TORN_VARIABLE_CSS||'')+css()+'\n'+(global.SLINK_TORN_PAGE_RULES?.css||'')};
   }
   function create({document=global.document,activity}={}) {
     let snapshot={},current=null,observer=null,unsubscribe=null,repairs=[],gaveUp=false,destroyed=false;

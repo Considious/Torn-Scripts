@@ -31,7 +31,7 @@ assert.match(shell, /min="0" max="100" step="1"/);
 assert.match(shell, /themeOpacityDrag/);
 assert.match(shell, /data-theme-item-opacity/);
 assert.match(shell, /--s-theme-item-opacity/);
-assert.match(core, /refresh=1/);
+assert.match(core, /\/api\/assets\/theme-catalog\.json/);
 assert.match(shell, /--s-theme-panel-blur/);
 assert.match(shell, /--s-theme-veil-top/);
 assert.match(shell, /const requestedTheme = String\(theme \|\| defaults\.theme\)/);

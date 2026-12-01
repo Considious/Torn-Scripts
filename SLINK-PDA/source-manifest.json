@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-d4eeb1aff2883c4555ff0f6fd71a47e8f0c791fef065efe08d2a5210d9250ccd",
+  "revision": "sha256-2e28cb916173625ae5b912c2f702a2ce67c6cbb79c321f16c5d021cf86f049e8",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -12,6 +12,7 @@
     "src/00-access-usage.part",
     "src/00-torn-components.part",
     "src/00-theme-appearance.part",
+    "src/00-theme-artwork.part",
     "src/00-halloween-theme.part",
     "src/00-christmas-theme.part",
     "src/00-candy-theme.part",
@@ -160,5 +161,5 @@
     }
   ],
   "channel": "main",
-  "clientVersion": "0.4.293"
+  "clientVersion": "0.4.294"
 }

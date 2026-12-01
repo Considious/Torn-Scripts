@@ -1,0 +1,151 @@
+(function installPdaThemeArtwork(global){
+'use strict';
+const origin='https://assets.sharedliveintelligencenetwork.app';
+const ids=new Set(['halloween-2026','slink-candy-cartel','slink-naughty-list','gothic-valentines']);
+const knownTypes=new Set(['image/png','image/jpeg','image/webp']);
+const cacheName=id=>'slink-pda-theme-artwork-v1-'+id;
+const loaded=new Map(),pending=new Map();
+const packUrl=id=>origin+'/api/assets/theme-packs/'+id+'.json';
+const limit=4*1024*1024;
+const hashPattern=/^[a-f0-9]{64}$/;
+function filesForPack(value,id){
+ if(value?.schema!==1||value.id!==id||!Array.isArray(value.files)||!value.files.length||value.files.length>64)throw Error('The artwork list is invalid.');
+ const aliases=new Set();
+ let total=0;
+ for(const file of value.files){
+  if(!/^\/api\/assets\/(?:pda\/)?themes\/[a-z0-9-]+\.(?:png|webp|jpe?g)$/i.test(file?.alias)||
+     aliases.has(file.alias)||!hashPattern.test(file.sha256)||
+     file.path!=='/api/assets/files/'+file.sha256+'/'+file.alias.split('/').at(-1)||
+     !knownTypes.has(file.type)||!Number.isSafeInteger(file.size)||file.size<1||file.size>limit)throw Error('An artwork entry is invalid.');
+  aliases.add(file.alias);total+=file.size;
+ }
+ if(total>24*1024*1024)throw Error('The artwork pack is too large.');
+ return value.files;
+}
+async function optionalCache(run){
+ let timer;
+ try{return await Promise.race([Promise.resolve().then(run),new Promise(resolve=>{timer=setTimeout(resolve,750);})]);}
+ catch{return null;}finally{clearTimeout(timer);}
+}
+function cacheStore(id){return optionalCache(()=>global.caches?.open(cacheName(id)));}
+async function network(url,signal,fallback,file){
+ try{
+  if(typeof global.fetch!=='function')throw new TypeError('Browser fetch is unavailable.');
+  const response=await global.fetch(url,{signal,credentials:'omit',redirect:'error'});
+  if(!response.ok)throw Error('The artwork server returned HTTP '+response.status+'.');
+  return response;
+ }catch(error){
+  if(!fallback||signal.aborted||error?.name!=='TypeError')throw error;
+  const options={signal,timeout:12000};
+  if(!file)return Response.json(await fallback(url,options));
+  const result=await fallback(url+'?encoding=base64',options);
+  if(result?.type!==file.type||typeof result.image!=='string'||result.image.length!==4*Math.ceil(file.size/3)){
+   throw Error('The artwork response has an invalid size or format.');
+  }
+  return new Response(Uint8Array.from(global.atob(result.image),ch=>ch.charCodeAt(0)),{headers:{'Content-Type':file.type}});
+ }
+}
+async function verifiedFile(response,file){
+ if(!response||response.headers.get('Content-Type')?.split(';')[0]!==file.type)return null;
+ const reader=response.body?.getReader();
+ if(!reader)return null;
+ const bytes=new Uint8Array(file.size);
+ let offset=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   if(offset+value.length>bytes.length){await reader.cancel();return null;}
+   bytes.set(value,offset);offset+=value.length;
+  }
+ }finally{reader.releaseLock();}
+ if(offset!==bytes.length)return null;
+ const digest=Array.from(new Uint8Array(await global.crypto.subtle.digest('SHA-256',bytes)),n=>n.toString(16).padStart(2,'0')).join('');
+ return digest===file.sha256?new Blob([bytes],{type:file.type}):null;
+}
+async function loadPack(id,progress,signal,fallback){
+ const cache=await cacheStore(id);
+ const url=packUrl(id);
+ const previous=await optionalCache(()=>cache?.match(url));
+ let manifest,files;
+ try{
+  const fresh=previous&&Date.now()-Number(previous.headers.get('X-SLINK-Cached-At'))<15*60_000;
+  const response=fresh?previous:await network(url,signal,fallback);
+  manifest=await response.json();
+  files=filesForPack(manifest,id);
+ }catch(error){
+  if(signal.aborted||!previous||previous.bodyUsed)throw error;
+  manifest=await previous.json();
+  files=filesForPack(manifest,id);
+ }
+ const sources=new Map();
+ let cursor=0,completed=0;
+ try{
+  progress(0,files.length);
+  await Promise.all(Array.from({length:Math.min(3,files.length)},async()=>{
+   while(cursor<files.length&&!signal.aborted){
+    const file=files[cursor++],source=origin+file.path;
+    let image=await verifiedFile(await optionalCache(()=>cache?.match(source)),file);
+    if(!image){
+     image=await verifiedFile(await network(source,signal,fallback,file),file);
+     if(!image)throw Error('An artwork file failed verification.');
+     await optionalCache(()=>cache?.put(source,new Response(image,{headers:{'Content-Type':file.type}})));
+    }
+    if(signal.aborted)return;
+    sources.set(origin+file.alias,global.URL.createObjectURL(image));
+    progress(++completed,files.length);
+   }
+  }));
+  if(signal.aborted)throw Error('The artwork download timed out.');
+  const cachedAt=Number(previous?.headers.get('X-SLINK-Cached-At'))||0;
+  const timestamp=previous?.bodyUsed?cachedAt:Date.now();
+  const saved=cache&&await optionalCache(async()=>{
+   await cache.put(url,new Response(JSON.stringify(manifest),{headers:{'X-SLINK-Cached-At':String(timestamp)}}));
+   return true;
+  });
+  if(saved){
+   const keep=new Set([url,...files.map(file=>origin+file.path)]);
+   await optionalCache(async()=>{
+    for(const key of await cache.keys?.()||[])if(!keep.has(key.url))await cache.delete(key);
+   });
+  }
+  if(signal.aborted)throw Error('The artwork download timed out.');
+  loaded.set(id,sources);
+ }catch(error){
+  for(const source of sources.values())global.URL.revokeObjectURL(source);
+  throw error;
+ }
+}
+function load(id,progress=()=>{},fallback){
+ if(!ids.has(id)||loaded.has(id))return Promise.resolve();
+ if(pending.has(id))return pending.get(id);
+ if(!global.crypto?.subtle||!global.URL?.createObjectURL||(!fallback&&typeof global.fetch!=='function'))return Promise.reject(Error('This browser cannot verify theme artwork.'));
+ const controller=new AbortController();
+ let timer;
+ const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{
+  controller.abort();
+  reject(Error('The artwork download timed out.'));
+ },30000);});
+ const task=Promise.race([loadPack(id,progress,controller.signal,fallback),deadline]).catch(error=>{
+  controller.abort();throw error;
+ }).finally(()=>{clearTimeout(timer);pending.delete(id);});
+ pending.set(id,task);
+ return task;
+}
+async function remove(id){
+ if(!ids.has(id))return;
+ if(pending.has(id))throw Error('This artwork is still downloading.');
+ await global.caches?.delete(cacheName(id));
+ for(const source of loaded.get(id)?.values()||[])global.URL.revokeObjectURL(source);
+ loaded.delete(id);
+}
+function owns(url){
+ for(const sources of loaded.values())if([...sources.values()].includes(url))return true;
+ return false;
+}
+function resolve(url){
+ for(const sources of loaded.values())if(sources.has(url))return sources.get(url);
+ return url;
+}
+global.SLINK_PDA_THEME_ARTWORK=Object.freeze({optional:id=>ids.has(id),ready:id=>loaded.has(id),load,resolve,owns,remove});
+})(globalThis);
