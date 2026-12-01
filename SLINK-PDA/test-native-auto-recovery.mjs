@@ -105,3 +105,29 @@ const merged=await live.fresh().get(nativeKey,null);
 assert.equal(merged.settings.theme,'from-left');
 assert.deepEqual(copy(merged.settings.market),{watches:[]});
 console.log('Automatic native recovery: verified checkpoints, row/cast failures, prior-bank rollback, full launcher/bootstrap/save acknowledgement/reload, interrupted repair, concurrency, bounded metadata, no-op saves, quota/timeouts, invalid/missing backups and unrelated-record preservation passed.');
+
+const trimmed=fixture();
+const manyPlayers='cached player data '.repeat(9000);
+const durable={...data,settings:{racing:{builds:{speed:{customName:'Saved Racecar'}}},monitoring:{racing:false}},caches:{
+ targetList:{42:{note:'Saved target'}},playerIntelligence:{42:{description:manyPlayers}},
+ muggingPendingSync:{42:{record:{id:42}}},plugins:{'crime-recipes':{custom:'Saved recipe'},pageTools:{catalog:manyPlayers}}
+}};
+await trimmed.fresh().set('data',durable);
+const trimRoot=trimmed.root(),firstTrimHeader=trimmed.records.get(trimRoot);
+assert(firstTrimHeader.count>1);
+const durableNext={...durable,settings:{...durable.settings,monitoring:{racing:true}}};
+await trimmed.fresh().set('data',durableNext);
+await trimmed.locks.request('slink-pda-recovered-settings-v2',()=>{});
+const trimHeader=trimmed.records.get(trimRoot),compact=trimmed.records.get(trimRoot+':checkpoint:'+firstTrimHeader.bank).header;
+assert.equal(compact.count,1);
+assert(!trimmed.records.has(trimRoot+':part:'+firstTrimHeader.bank+':1'));
+assert.deepEqual(copy(await trimmed.fresh().get('data',null)),durableNext,'Keep current caches and unacknowledged reports');
+trimmed.records.set(trimRoot+':part:'+trimHeader.bank+':0','broken');
+const recovered=await trimmed.fresh().get('data',null);
+assert.deepEqual(copy(recovered.settings),durable.settings,'Recover toggles and race car names');
+assert.deepEqual(copy(recovered.caches.targetList),durable.caches.targetList,'Recover saved targets');
+assert.deepEqual(copy(recovered.caches.plugins['crime-recipes']),durable.caches.plugins['crime-recipes']);
+assert.equal(recovered.caches.playerIntelligence,undefined);
+assert.equal(recovered.caches.muggingPendingSync,undefined);
+assert.equal(recovered.caches.plugins.pageTools,undefined);
+console.log('Recovery retains saved user data and releases disposable fallback chunks.');

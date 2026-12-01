@@ -327,7 +327,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
-  assert.equal(diagnostic.launcherVersion, '0.4.292');
+  assert.equal(diagnostic.launcherVersion, buildCloudflareLauncher(directLauncher, origin).match(/^\/\/ @version\s+(\S+)/m)[1]);
   assert.equal(diagnostic.classification, 'SLINK_DIST_CHECKSUM_MISMATCH');
   assert.equal(diagnostic.bundle, 'runtime-1.min.js.part');
   assert.equal(diagnostic.expectedBytes, release.manifest.bundles[0].bytes);

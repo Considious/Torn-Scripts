@@ -831,6 +831,7 @@ const MUGGING_SYNC_RETRY_MS = 60_000;
 const MUGGING_SYNC_BATCH_SIZE = 100;
 const MUGGING_SYNC_MAX_BATCHES = 5;
 const PLAYER_INTELLIGENCE_FRESH_MS = 60_000;
+const PLAYER_INTELLIGENCE_CACHE_LIMIT = 250;
 const PLAYER_INTELLIGENCE_TIMER_BUFFER_MS = 15_000;
 const PLAYER_INTELLIGENCE_TIMED_STATES = new Set(['Hospital', 'Jail', 'Traveling']);
 const TARGET_LIST_DEFAULT_TAGS = Object.freeze(['Level', 'Mug', 'War', 'Target']);
@@ -1459,6 +1460,7 @@ if(playerId&&row&&typeof row==='object')shared[String(playerId)]=mergePlayerInte
 Object.defineProperty(bounty,'statuses',{configurable:true,enumerable:false,writable:true,value:shared});
 }
 function writeDataState() {
+if (dataState.caches.playerIntelligence) trimPlayerIntelligenceCache();
 const cacheQueue=schedulePdaCacheSave.state;
 if (cacheQueue) { global.clearTimeout(cacheQueue.timer);cacheQueue.timer=null;cacheQueue.dirty=false;cacheQueue.paused=false; }
 // Reconcile the independently saved Torn stats before any background page
@@ -2138,6 +2140,21 @@ const stored = dataState.caches.playerIntelligence;
 if (stored && typeof stored === 'object' && !Array.isArray(stored)) return stored;
 dataState.caches.playerIntelligence = {};
 return dataState.caches.playerIntelligence;
+}
+function trimPlayerIntelligenceCache(now = Date.now()) {
+const cache = playerIntelligenceCache();
+const cutoff = now - BOUNTY_FF_CACHE_MS;
+const recent = [];
+for (const [id, record] of Object.entries(cache)) {
+const checkedAt = Math.max(Number(record?.checkedAt) || 0, Number(record?.observedAt) || 0, Number(record?.lastSeenMugged) || 0,
+  ...Object.values(record?.fieldMeta || {}).map(field => Number(field?.at) || 0));
+if (checkedAt < cutoff) delete cache[id];
+else recent.push({id, checkedAt});
+}
+if (recent.length > PLAYER_INTELLIGENCE_CACHE_LIMIT) {
+recent.sort((left, right) => right.checkedAt - left.checkedAt);
+for (const {id} of recent.slice(PLAYER_INTELLIGENCE_CACHE_LIMIT)) delete cache[id];
+}
 }
 function playerIntelligenceRecord(playerId) {
 const id = validPlayerIntelligenceId(playerId);

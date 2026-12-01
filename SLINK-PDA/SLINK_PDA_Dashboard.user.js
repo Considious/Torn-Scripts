@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.291
+// @version      0.4.292
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -204,32 +204,64 @@ async function collectBootstrap(){
  async function writeParts(record,value){
   return withNativeQuota('segmented settings write',()=>writePartsInner(record,value));
  }
- async function writePartsInner(record,value){
-  const old=await store.get(record,null),bank=segmented(old)&&old.bank==='a'?'b':'a',source=JSON.stringify(value),count=Math.ceil(source.length/48000);
-  if(segmented(old)){
-   const saved=await readParts(record,old);
-   // No-op saves must not rotate banks or destroy the last distinct checkpoint.
-   if(JSON.stringify(saved)===source){await saveCheckpoint(record,old);return;}
-   await saveCheckpoint(record,old);
+ function recoverySettings(value){
+  if(!isRecord(value.caches))return value;
+  const caches={...value.caches};
+  // Keep saved targets and unknown/plugin data, which can contain user work.
+  // These named records are lookup results, derived state or delivery queues.
+  for(const key of ['abroadStocks','alerts','bounties','company','dollarBazaars','ffScouter','leveling',
+   'market','merits','mugging','muggingOwnBattleStats','muggingPendingSync','museums','ownBattleStats',
+   'playerIntelligence','sharedProviders','stats','stockCatalog','targetPolling','targetStakeout',
+   'targetStakeoutAlerts','themeCatalog','war','warArmoryMembers','warPersonalStats'])delete caches[key];
+  if(isRecord(caches.plugins)){
+   caches.plugins={...caches.plugins};
+   for(const key of ['events','factionOfficers','moneyProperty','pageTools','releaseInfo'])delete caches.plugins[key];
   }
-  // Fixed A/B slots bound storage growth. Only the inactive bank is changed;
-  // its small header is committed after every segment has been read back.
-  // 48000 is a transport batch choice, NOT a claimed PDA storage-size limit.
+  return {...value,caches};
+ }
+ async function writeSettingsBank(record,bank,source,generation){
+  const count=Math.ceil(source.length/48000);
   for(let offset=0;offset<count;offset+=4){
    const parts=Object.fromEntries(Array.from({length:Math.min(4,count-offset)},(_,index)=>[record+':part:'+bank+':'+(offset+index),source.slice((offset+index)*48000,(offset+index+1)*48000)]));
    const before=await store.getMany(Object.keys(parts)),changed=Object.fromEntries(Object.entries(parts).filter(([key,value])=>before?.[key]!==value));
    if(Object.keys(changed).length){await store.setMany(changed);const saved=await store.getMany(Object.keys(changed));for(const [name,text]of Object.entries(changed))if(saved?.[name]!==text)throw Error('PDA did not retain a new settings segment. The previous saved bank remains selected.');}
   }
-  const header={$slinkNativeParts:1,bank,count,length:source.length,sha256:await digest(source),generation:(Number.isSafeInteger(old?.generation)&&old.generation>=0?old.generation:0)+1};
+  return {$slinkNativeParts:1,bank,count,length:source.length,sha256:await digest(source),generation};
+ }
+ async function writePartsInner(record,value){
+  const old=await store.get(record,null),bank=segmented(old)&&old.bank==='a'?'b':'a',source=JSON.stringify(value);
+  let prior, fallback;
+  if(segmented(old)){
+   prior=JSON.stringify(await readParts(record,old));
+   // No-op saves must not rotate banks or destroy the last distinct checkpoint.
+   if(prior===source){await saveCheckpoint(record,old);return;}
+   fallback=JSON.stringify(recoverySettings(JSON.parse(prior)));
+   await saveCheckpoint(record,old);
+  }
+  // Write the inactive bank and verify its header before changing the old bank.
+  const header=await writeSettingsBank(record,bank,source,(Number.isSafeInteger(old?.generation)&&old.generation>=0?old.generation:0)+1);
   await store.set(record,header);
   const saved=await store.get(record,null);if(JSON.stringify(saved)!==JSON.stringify(header))throw Error('PDA did not confirm the segmented settings save. Keep this page open; original records were not cleared.');
   (nativeStorage.partsCache ||= new Map()).set(record,{header:JSON.stringify(saved),source});
-  await saveCheckpoint(record,saved);
+  const checkpointReady=await saveCheckpoint(record,saved);
+  if(checkpointReady&&fallback&&fallback!==prior){
+   // Acknowledge the verified save independently of fallback maintenance.
+   // Reacquire the same lock before changing chunks another tab can select.
+   void lock(async()=>{
+    if(JSON.stringify(await store.get(record,null))!==JSON.stringify(saved))return;
+    const compact=await writeSettingsBank(record,old.bank,fallback,old.generation);
+    if(!await saveCheckpoint(record,compact)||typeof store.delete!=='function')return;
+    for(let offset=compact.count;offset<old.count;offset+=4){
+     const keys=Array.from({length:Math.min(4,old.count-offset)},(_,index)=>record+':part:'+old.bank+':'+(offset+index));
+     await Promise.all(keys.map(key=>store.delete(key)));
+    }
+   }).catch(error=>{quotaFailure('settings fallback compaction',error);});
+  }
  }
  const checkpointKey=(record,bank)=>record+':checkpoint:'+bank;
  async function saveCheckpoint(record,header){
   validateParts(header);const name=checkpointKey(record,header.bank),signature=JSON.stringify(header);
-  if(nativeStorage.checkpointCache?.get(name)===signature)return;
+  if(nativeStorage.checkpointCache?.get(name)===signature)return true;
   try{
    const previous=await store.get(name,null);
    if(previous?.schema!==1||previous.record!==record||JSON.stringify(previous.header)!==signature){
@@ -237,8 +269,8 @@ async function collectBootstrap(){
     if(JSON.stringify(await store.get(name,null))!==JSON.stringify(checkpoint))throw Error('Checkpoint was not acknowledged.');
    }
    (nativeStorage.checkpointCache ||= new Map()).set(name,signature);
-   nativeStorage.checkpointStatus='verified';
-  }catch(error){quotaFailure('settings checkpoint',error);nativeStorage.checkpointStatus='unavailable';}
+   nativeStorage.checkpointStatus='verified';return true;
+  }catch(error){quotaFailure('settings checkpoint',error);nativeStorage.checkpointStatus='unavailable';return false;}
  }
  async function automaticallyRecoverLocked(record){
   if(!canSegment()||typeof store.delete!=='function')return false;
@@ -733,7 +765,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.291',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.292',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
 let startupPhaseName='idle';
 async function startupPhase(name,run,timeoutMs){
  startupPhaseName=name;const started=Date.now();let timer,unresolved=true;
@@ -830,18 +862,16 @@ async function verifyRuntimeEntry(text,entry){
 async function readNativeRuntime(store){
  if(!globalThis.crypto?.subtle)return{bundle:null,entry:null,meta:undefined};
  const meta=await boundStartup(readRuntimeMetadata(store),2000).catch(()=>undefined);
+ if(meta===undefined)return{bundle:null,entry:null,meta};
  const rejected=sessionGet(rejectedRevision);
- for(const entry of [meta?.active,meta?.previous]){
-  if(!entry||entry.revision===rejected)continue;
-  const web=await boundStartup((async()=>verifyRuntimeEntry(await readRuntimeWebCache(entry),entry))(),entry.webOnly?1200:400).catch(()=>null);
-  if(web)return{bundle:web,entry,meta};
-  if(entry.webOnly)continue;
-  const native=await boundStartup((async()=>{
-   const text=await readRuntimeParts(store,entry);
-   const bundle=await verifyRuntimeEntry(text,entry);
-   return bundle?{bundle,text}:null;
-  })(),6500).catch(()=>null);
-  if(native)return{...native,entry,meta};
+ if(meta){
+  const entry=meta.active;
+  if(entry.revision===rejected)return{bundle:null,entry:null,meta};
+  const bundle=await boundStartup((async()=>{
+   const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
+   return verifyRuntimeEntry(text,entry);
+  })(),entry.webOnly?1200:6500).catch(()=>null);
+  return{bundle,entry:bundle?entry:null,meta};
  }
  const legacy=await boundStartup((async()=>{
   const bundle=await store.get(f);
@@ -870,12 +900,11 @@ async function persistNativeRuntime(store,bundle,observed){
     new TextEncoder().encode(text).byteLength>usage.quota-usage.used){
   return persistRuntimeWebOnly(store,text,entry,observed);
  }
- const committed=await store.lock(async()=>{
+ return store.lock(async()=>{
   const current=await readRuntimeMetadata(store);
   // A slower page cannot replace a runtime published after that page read the index.
   if(current?.active.digest!==observed.meta?.active.digest)return false;
   if(current?.active.digest===digest&&await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))return true;
-  const previous=observed.entry||null;
   const keep=new Set([digest,current?.active.digest,current?.previous?.digest]);
   await removeUnreferencedRuntimeParts(store,keep);
   const count=Math.ceil(text.length/runtimePartLength);
@@ -887,22 +916,9 @@ async function persistNativeRuntime(store,bundle,observed){
    await store.setMany(parts);
   }
   if(!await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))throw Error('PDA did not retain the verified SLINK runtime.');
-  const meta={schema:1,active:entry,previous:previous?.digest===digest?current?.previous||null:previous,legacyRetired:current?.legacyRetired===true};
-  await store.set(runtimeMetaKey,meta);
-  const saved=await readRuntimeMetadata(store);
-  if(saved?.active.digest!==digest||saved?.previous?.digest!==meta.previous?.digest)throw Error('PDA did not confirm the SLINK runtime index.');
-  await removeUnreferencedRuntimeParts(store,new Set([digest,saved.previous?.digest])).catch(()=>{});
-  const retired=current?.previous?.digest;
-  if(retired&&retired!==digest&&retired!==saved.previous?.digest&&globalThis.caches){
-   const staged=await store.get(stageMeta).catch(()=>undefined);
-   if(staged!==undefined&&retired!==staged?.digest){
-    await boundStartup(globalThis.caches.open(stageCacheName).then(cache=>cache.delete(runtimeCacheUrl(retired))),1000).catch(()=>{});
-   }
-  }
+  await commitRuntimeIndex(store,entry,current);
   return true;
  });
- if(committed)await boundStartup(writeRuntimeWebCache(text,digest),1000).catch(()=>{});
- return committed;
 }
 async function persistRuntimeWebOnly(store,text,entry,observed){
  if(!globalThis.caches||typeof Response!=='function')return false;
@@ -913,33 +929,53 @@ async function persistRuntimeWebOnly(store,text,entry,observed){
  return store.lock(async()=>{
   const current=await readRuntimeMetadata(store);
   if(current?.active.digest!==observed.meta?.active.digest)return false;
-  if(current?.active.digest===entry.digest&&!current.active.webOnly)return true;
-  const previous=[observed.entry,current?.active,current?.previous].find(item=>item&&!item.webOnly)||null;
-  const next={schema:1,active:{...entry,webOnly:true},previous,legacyRetired:current?.legacyRetired===true};
-  await store.set(runtimeMetaKey,next);
-  const saved=await readRuntimeMetadata(store);
-  if(saved?.active.digest!==entry.digest||!saved.active.webOnly||saved.previous?.digest!==previous?.digest){
-   throw Error('PDA did not confirm the SLINK runtime index.');
-  }
-  await removeUnreferencedRuntimeParts(store,new Set([saved.previous?.digest])).catch(()=>{});
+  await commitRuntimeIndex(store,{...entry,webOnly:true},current);
   return true;
  });
 }
-async function retireLegacyRuntime(store,entry){
- if(entry.webOnly||!store.lock||!store.list||!store.delete)return;
- await store.lock(async()=>{
-  const current=await readRuntimeMetadata(store);
-  if(current?.active.digest!==entry.digest||current.legacyRetired)return;
+async function commitRuntimeIndex(store,entry,current){
+ await store.set(runtimeMetaKey,{schema:1,active:entry,previous:null,legacyRetired:false});
+ const saved=await readRuntimeMetadata(store);
+ if(saved?.active.digest!==entry.digest||Boolean(saved.active.webOnly)!==Boolean(entry.webOnly)||saved.previous!==null){
+  throw Error('PDA did not confirm the SLINK runtime index.');
+ }
+ await pruneCommittedRuntime(store,entry,current);
+}
+async function pruneCommittedRuntime(store,entry,current){
+ // Only run after an active runtime has been verified and committed.
+ try{
+  if(!store.list||!store.delete)return;
+  await removeUnreferencedRuntimeParts(store,new Set(entry.webOnly?[]:[entry.digest]));
   const keys=await store.list();
   if(!Array.isArray(keys))return;
   if(keys.includes(f)){
-   // Prove a later boot can recover from privileged native segments alone.
-   if(!await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))return;
    await store.delete(f);
    const remaining=await store.list();
    if(!Array.isArray(remaining)||remaining.includes(f))return;
   }
-  await store.set(runtimeMetaKey,{...current,legacyRetired:true});
+  if(globalThis.caches){
+   const staged=await store.get(stageMeta);
+   const keep=new Set([entry.webOnly?entry.digest:null,staged?.digest===entry.digest?null:staged?.digest]);
+   const obsolete=new Set([entry.digest,current?.active?.digest,current?.previous?.digest]);
+   await boundStartup(globalThis.caches.open(stageCacheName).then(cache=>Promise.all(
+    [...obsolete].filter(digest=>runtimeDigestPattern.test(digest||'')&&!keep.has(digest))
+      .map(digest=>cache.delete(runtimeCacheUrl(digest)))
+   )),1000);
+  }
+  await store.set(runtimeMetaKey,{schema:1,active:entry,previous:null,legacyRetired:true});
+ }catch{
+  // A failed cleanup is retried after another verified startup.
+ }
+}
+async function retireLegacyRuntime(store,entry){
+ if(!store.lock)return;
+ await store.lock(async()=>{
+  const current=await readRuntimeMetadata(store);
+  if(current?.active.digest!==entry.digest||Boolean(current.active.webOnly)!==Boolean(entry.webOnly))return;
+  if(current.legacyRetired&&!current.previous)return;
+  const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
+  if(!await verifyRuntimeEntry(text,entry))return;
+  await pruneCommittedRuntime(store,entry,current);
  });
 }
 async function saveStaged(bundle){
@@ -998,7 +1034,7 @@ async function stageUpdate(current){
 function loadRuntime(force=false){
  if(w)return w;
  w=(async()=>{
-  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={launcherVersion:'0.4.291',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
+  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={launcherVersion:'0.4.292',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;
@@ -1028,8 +1064,7 @@ function loadRuntime(force=false){
      await executeBundle(cached);void stageUpdate(cached);
      if(store){
       if(observed.entry){
-       if(observed.text)void writeRuntimeWebCache(observed.text,observed.entry.digest).catch(()=>{});
-       if(!observed.meta?.legacyRetired)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
+       if(!observed.meta?.legacyRetired||observed.meta.previous)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
       }else{
        void persistNativeRuntime(store,cached,observed).catch(()=>{});
       }
