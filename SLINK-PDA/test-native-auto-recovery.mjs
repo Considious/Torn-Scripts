@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 
 const loader=fs.readFileSync(new URL('./SLINK_PDA_Dashboard.user.js',import.meta.url),'utf8'),source=loader.slice(loader.indexOf('function nativeStorage(){'),loader.indexOf('async function targetJournal('));
 const copy=value=>JSON.parse(JSON.stringify(value)),data={apiKey:'synthetic-key',settings:{theme:'halloween-2026',market:{watches:[{id:123,price:456}]}},accepted:{permission:'current'},sessions:{permission:{token:'synthetic-token'}},caches:{sample:'🎃'.repeat(65000)}};
 function fixture({coordination=true,nKey='data'}={}){
- const records=new Map([[nKey,{settings:{theme:'legacy'}}],['ui',{minimized:true}],['targets',{ids:[123]}]]),faults=new Map(),calls=[];let queue=Promise.resolve(),dropDelete=false,dropRestore=false,quota=false;
+ const records=new Map([[nKey,{settings:{theme:'legacy'}}],['ui',{minimized:true}],['targets',{ids:[123]}]]),faults=new Map(),calls=[];const queues=new Map();let dropDelete=false,dropRestore=false,quota=false;
  const get=async key=>{calls.push(['get',key]);const kind=faults.get(key);if(kind){const message=kind==='row'?'Row too big to fit into CursorWindow':kind==='cast'?"type 'Null' is not a subtype of type 'String' in type cast":kind;throw Object.assign(Error(message),{code:kind==='cast'?message:kind});}return copy(records.get(key)??null);};
  const set=async(key,value)=>{calls.push(['set',key]);if(quota&&key.includes(':part:')){quota=false;throw Object.assign(Error('QuotaExceeded'),{code:'QuotaExceeded'});}if(dropRestore&&/:record:[^:]+$/.test(key)){dropRestore=false;return;}records.set(key,copy(value));};
  const store={get,set,getMany:async keys=>Object.fromEntries(await Promise.all(keys.map(async key=>[key,await get(key)]))),setMany:async values=>{for(const [key,value]of Object.entries(values))await set(key,value);},list:async()=>[...records.keys()],usage:async()=>({used:1,quota:10485760}),delete:async key=>{calls.push(['delete',key]);if(!dropDelete){records.delete(key);faults.delete(key);}}};
- const locks={request:(_name,run)=>{const result=queue.catch(()=>{}).then(run);queue=result.catch(()=>{});return result;}};
+ const locks={request:(name,run)=>{const queue=queues.get(name)||Promise.resolve();const result=queue.catch(()=>{}).then(run);queues.set(name,result.catch(()=>{}));return result;}};
  const fresh=()=>{const global={crypto:webcrypto,navigator:coordination?{locks}:{},setTimeout,clearTimeout,localStorage:{getItem:()=>JSON.stringify(data)}};const c=vm.createContext({PDA_storage:store,n:nKey,i:'stats',l:'ui',c:'snoozes',isRecord:v=>!!v&&typeof v==='object'&&!Array.isArray(v),TextEncoder,globalThis:global});vm.runInContext(source,c);return c.nativeStorage();};
  const root=()=>records.get(nKey+':manual-recovery:v2').record;
  return {records,faults,calls,fresh,root,store,locks,set dropDelete(v){dropDelete=v;},set dropRestore(v){dropRestore=v;},set quota(v){quota=v;}};
@@ -88,8 +88,8 @@ const uiWorking=new Promise(resolve=>{startUi=resolve;});
 const uiWrite=sendSave(reload,'waiting-ui',uiKey,{minimized:true},null,startUi);
 try{
  await uiWorking;
- await new Promise(resolve=>setImmediate(resolve));
- assert.equal(live.records.has(uiKey),false,'Another page must wait for a native runtime write to release the storage lock');
+ await Promise.race([uiWrite,new Promise((_,reject)=>setTimeout(()=>reject(Error('Settings save was blocked by disposable runtime coordination')),100))]);
+ assert.deepEqual(live.records.get(uiKey),{minimized:true},'A stalled runtime cache lock must not block an unrelated durable settings save');
 }finally{
  releaseRuntime();
  await Promise.all([inProgress,uiWrite]);

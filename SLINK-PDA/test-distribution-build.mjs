@@ -210,6 +210,14 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
       options.onload({ status: 200, responseText: data });
       return { abort() {} };
     },
+    fetch: async input => {
+      const url = new URL(input); requests.push(url.href);
+      if (url.pathname === '/pda/manifest.json') return new Response(JSON.stringify(release.manifest), { status: 200 });
+      const path = url.pathname.split('/').pop();
+      const source = release.files.get(path);
+      const data = corrupt && path === 'runtime-1.min.js.part' ? '!' + source.slice(1) : source;
+      return data ? new Response(data, { status: 200 }) : new Response('', { status: 404 });
+    },
     PDA_evaluateJavascript: async source => {
       executions.push(source);
       host = { dataset: { slinkReady: 'true', slinkAddonsReady: 'true' } };
@@ -249,14 +257,16 @@ test('Cloudflare launcher checks a complete compiled release before a single Web
   assert.equal(result.banner, undefined);
 });
 
-test('Cloudflare launcher falls back from failed PDA transport and retains verified bundle cache', async () => {
+test('Cloudflare launcher prefers independent browser fetch and retains verified bundle cache', async () => {
   const release = await buildDistribution(original);
   const failedPath = release.manifest.bundles[0].path;
   const cacheRecords = new Map();
   const result = await startLauncher(release, { failPdaPath: failedPath, cacheRecords });
   const path = '/pda/releases/' + release.manifest.releaseId + '/' + failedPath;
   assert.equal(result.requests.filter(url => new URL(url).pathname === path).length, 2,
-    'The same Cloudflare bundle must be retried through a different supported transport');
+    'CORS-compatible fetch should download the public bundle without entering the PDA bridge');
+  assert.equal(result.requests.some(url => new URL(url).pathname === path && new URL(url).origin === 'https://pda.test'), false,
+    'CORS-compatible fetch should not enter the PDA bridge when it succeeds');
   assert.equal(result.executions.length, 1, 'Only checksum-verified bundles are executed');
   const releaseCache = [...cacheRecords.keys()].filter(url => url.includes('/pda/releases/'));
   assert.equal(releaseCache.length, release.manifest.bundles.length, 'Every verified bundle is retained in disposable browser cache');
@@ -316,7 +326,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
-  assert.equal(diagnostic.launcherVersion, '0.4.290');
+  assert.equal(diagnostic.launcherVersion, '0.4.291');
   assert.equal(diagnostic.classification, 'SLINK_DIST_CHECKSUM_MISMATCH');
   assert.equal(diagnostic.bundle, 'runtime-1.min.js.part');
   assert.equal(diagnostic.expectedBytes, release.manifest.bundles[0].bytes);

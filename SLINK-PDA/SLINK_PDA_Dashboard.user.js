@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.289
+// @version      0.4.290
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -470,7 +470,8 @@ async function collectBootstrap(){const[nativeData,e,catalog]=await Promise.all(
     list:typeof store.list==='function'?()=>store.list():null,
     usage:typeof store.usage==='function'?()=>store.usage():null,
     delete:typeof store.delete==='function'?k=>store.delete(k):null,
-    lock:globalThis.navigator?.locks?.request?lock:null
+    // Disposable cache keys use a separate lock; a wedged cache write must not block durable settings.
+    lock:globalThis.navigator?.locks?.request?run=>globalThis.navigator.locks.request('slink-pda-runtime-cache-v1',run):null
    },
   async diagnose(){
    const active=await selectedRecord().catch(()=>n);
@@ -702,7 +703,9 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await collectBootstrap();startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),await waitUntilReady();startupMark('ready');}
+async function executeBundle(e){const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
+let startupPhaseName='idle';
+async function startupPhase(name,run,timeoutMs){startupPhaseName=name;const started=Date.now();try{return await boundStartup(Promise.resolve().then(run),timeoutMs)}catch(error){error.startupPhase=name;error.code=error.code||'SLINK_STARTUP_'+name.toUpperCase().replace(/-/g,'_')+'_FAILED';const previous=globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__||{};globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...previous,code:previous.code||error.code,classification:previous.classification||error.code,startupPhase:name,nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',lastNativeOperationCategory:name==='bootstrap'?'read':name==='bridge-evaluate'?'javascript-evaluation':'readiness',nativeOperationElapsedMs:Date.now()-started,outstandingOperationUnresolved:true,summary:String(error.message||error).replace(/([?&](?:key|api_key|token)=)[^&#\s]+/gi,'$1[redacted]').slice(0,300)};throw error;}}
 function startupMark(phase){try{globalThis.performance?.mark?.('slink-pda:'+phase);}catch{}}
 const updateHint=f+':pending',updateCheck=f+':checked',rejectedRevision=f+':rejected',stageMeta=f+':stage';
 const stageCacheName='slink-pda-public-runtime',stageUrl=t+'?slink-staged=1';
@@ -946,6 +949,7 @@ async function stageUpdate(current){
 function loadRuntime(force=false){
  if(w)return w;
  w=(async()=>{
+  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={launcherVersion:'direct-source',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;
@@ -983,10 +987,8 @@ function loadRuntime(force=false){
      }
      return;
     }catch(error){
-     if(store&&observed.entry&&cached.revision&&sessionGet(rejectedRevision)!==cached.revision){
-      sessionSet(rejectedRevision,cached.revision);
-      sessionSet(updateHint,'');
-      if(sessionGet(rejectedRevision)===cached.revision){globalThis.location.reload();return;}
+     if(error?.confirmedRuntimeDefect===true&&store&&observed.entry&&cached.revision){
+      sessionSet(rejectedRevision,cached.revision);sessionSet(updateHint,'');
      }
      return showFailure(error);
     }
@@ -1010,7 +1012,7 @@ function loadRuntime(force=false){
     if(!store&&globalThis.caches)void globalThis.caches.open(stageCacheName).then(cache=>cache.delete(stageUrl)).catch(()=>{});
    }catch{console.warn('[SLINK PDA] Runtime cache not saved; running source remains active.');}
   }catch(error){
-   if(validBundle(cached)&&cached.signature!==next.signature)try{
+   if(validBundle(cached)&&cached.signature!==next.signature&&error?.confirmedRuntimeDefect===true)try{
     sessionSet(updateHint,'');sessionSet(rejectedRevision,next.revision);sessionSet(g,'1');
     if(sessionGet(g)==='1'){globalThis.location.reload();return;}
    }catch{}
