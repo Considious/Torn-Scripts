@@ -49,10 +49,10 @@ const loader = fs.readFileSync(new URL('./SLINK_PDA_Dashboard.user.js',import.me
 const bootstrapContext = { DATA_STORAGE_KEY:'data', OWN_BATTLE_STATS_STORAGE_KEY:key, STORAGE_WRITE_EVENT:'bridge',UI_STORAGE_KEY:'ui',ALERT_SNOOZE_STORAGE_KEY:'snoozes',
   n:'data',i:key,u:'targets',m:'bridge',l:'ui',c:'snoozes',
   readPersistedData:async()=>({caches:{ownBattleStats:stale}}), gmRead:async()=>fresh,
-  nativeStorage:()=>null, targetJournal:async()=>({ops:[]}),
+  nativeStorage:()=>null, targetJournal:async()=>({ops:[]}), browserRecord:()=>null,
   globalThis:{localStorage:{getItem:()=>null}}, isRecord:value=>value&&typeof value==='object' };
 vm.createContext(bootstrapContext);
-vm.runInContext(loader.slice(loader.indexOf('async function collectBootstrap()'),loader.indexOf('function nativeStorage()')),bootstrapContext);
+vm.runInContext(loader.slice(loader.indexOf('function expectsNativeStorage()'),loader.indexOf('function nativeStorage()')),bootstrapContext);
 assert.equal((await bootstrapContext.collectBootstrap())[key].total,603502,'Asynchronous native storage must be awaited before injecting startup data.');
 
 // A shared-stat API response is not considered complete until both durable

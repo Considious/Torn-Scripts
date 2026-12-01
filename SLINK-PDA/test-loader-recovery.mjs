@@ -85,11 +85,15 @@ function nativeFixture(){
  const settingsKey='slink-pda-dashboard:data:v1';
  const settings={settings:{theme:'saved'},apiKey:'fixture-key',caches:{targetList:{42:{note:'saved'}}}};
  const data=new Map([[settingsKey,settings]]),writes=[],deletes=[];
- let queue=Promise.resolve();
+ const queues=new Map();
  const fixture={
   data,writes,deletes,settings,settingsKey,
-  locks:{request:(_name,run)=>{const job=queue.then(run);queue=job.catch(()=>{});return job;}},
-  idle:()=>queue,
+  locks:{request:(name,run)=>{
+   const job=(queues.get(name)||Promise.resolve()).then(run);
+   queues.set(name,job.catch(()=>{}));
+   return job;
+  }},
+  idle:()=>Promise.all(queues.values()),
   store:{
    get:async(key,fallback)=>structuredClone(data.get(key)??fallback),
    getMany:async keys=>Object.fromEntries(keys.map(key=>[key,structuredClone(data.get(key)??null)])),
@@ -201,16 +205,15 @@ assert.deepEqual(lowSpaceUpdate.executedRevisions,[nativeRevision('B')]);
 const lowSpaceIndex=nearlyFull.data.get(indexKey);
 assert.equal(lowSpaceIndex.active.revision,nativeRevision('B'));
 assert.equal(lowSpaceIndex.active.webOnly,true);
-assert.equal(lowSpaceIndex.previous,null);
-assert(![...nearlyFull.data.keys()].some(key=>key.startsWith(partPrefix+lowSpacePrior.active.digest)), 'A verified browser-backed runtime does not retain a native build');
+assert.deepEqual(lowSpaceIndex.previous,lowSpacePrior.active);
+assert([...nearlyFull.data.keys()].some(key=>key.startsWith(partPrefix+lowSpacePrior.active.digest)), 'The verified native fallback survives a browser-only promotion');
 assert(!nearlyFull.data.has(retiredPart),'Prune obsolete runtime segments after verifying the new active index');
 assert(!nearlyFull.writes.slice(writeCount).some(key=>key.startsWith(partPrefix)),'Low-space promotion must not write new runtime segments');
 const lowSpaceReload=await run({pda:nearlyFull,stageStore:nearlyFullCache,session:new Map(lowSpaceUpdate.session),denyAll:true});
 assert.deepEqual(lowSpaceReload.executedRevisions,[nativeRevision('B')]);
 assert.equal(lowSpaceReload.requests.length,0);
-const afterEviction=await run({pda:nearlyFull,stageStore:new Map(),session:new Map(lowSpaceUpdate.session),label:'B'});
-assert.deepEqual(afterEviction.executedRevisions,[nativeRevision('B')]);
-assert(afterEviction.requests.some(url=>url.includes('source-manifest.json')));
+const afterEviction=await run({pda:nearlyFull,stageStore:new Map(),session:new Map(lowSpaceUpdate.session),denyAll:true,label:'B'});
+assert.deepEqual(afterEviction.executedRevisions,[nativeRevision('A')]);
 assert.deepEqual(nearlyFull.data.get(nearlyFull.settingsKey),nearlyFull.settings);
 
 const legacyPda=nativeFixture(),legacyWebCache=new Map();

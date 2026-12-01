@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-e992b24781c70b77d4ac3521dd8882751d7c5cbe6f0fd60cbf86f8d84492e392",
+  "revision": "sha256-d4eeb1aff2883c4555ff0f6fd71a47e8f0c791fef065efe08d2a5210d9250ccd",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -160,5 +160,5 @@
     }
   ],
   "channel": "main",
-  "clientVersion": "0.4.292"
+  "clientVersion": "0.4.293"
 }

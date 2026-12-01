@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.292
+// @version      0.4.293
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -73,33 +73,57 @@
 })();
 (async()=>{'use strict';
 if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
-const e='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/',t=e+'source-manifest.json',r=String('###PDA-APIKEY###').trim(),o='slink-pda-runtime-load-error',a='slink-pda-dashboard-host',n='slink-pda-dashboard:data:v1',s='slink-pda-dashboard:data:mirror:v1',i='slink-pda-dashboard:own-battle-stats:v1',l='slink-pda-dashboard:ui:v1',c='slink-pda-dashboard:alert-snoozes:v1',u='slink-pda-dashboard:targets:v1',d=new Set([n,i,l,c,u]),f='slink-pda-dashboard:runtime-cache:v1:main',g='slink-pda-dashboard:runtime-cache-retry:v1';let h=!1,w=null;const residentBridge=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;const m=residentBridge?.protocol===1&&residentBridge.document===document&&typeof residentBridge.channel==='string'?residentBridge.channel:'slink-pda-storage-write:'+(globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random());function showFailure(e){const t=String(e?.message||e||'Unknown startup error');console.error('SLINK PDA runtime failed to load:',e),document.getElementById(o)?.remove();const r=document.createElement('button');r.id=o,r.type='button',r.textContent='SLINK could not load. '+t.replace(/([?&](?:key|api_key|token)=)[^&#\\s]+/gi,'$1[redacted]').slice(0,350)+' Torn is unaffected — tap to retry',r.title='Startup files could not finish loading. Check your connection, tap Retry once, then update SLINK if it continues. Saved settings have not been cleared. [SLINK_RUNTIME_LOAD]',r.style.cssText='position:fixed;right:10px;bottom:76px;z-index:2147483647;max-width:calc(100vw - 20px);white-space:normal;overflow-wrap:anywhere;padding:10px 12px;border:2px solid #111;border-radius:8px;background:#b91c1c;color:#fff;font:bold 12px Arial,sans-serif',r.addEventListener('click',()=>{r.remove();return loadRuntime(!0)}),(document.body||document.documentElement).appendChild(r)}function isRecord(value){return Boolean(value&&'object'==typeof value&&!Array.isArray(value))}function hasData(value){return Boolean(isRecord(value)&&Object.keys(value).length)}function savedAt(value){return Math.max(0,Number(isRecord(value)?value._savedAt||value.savedAt:0)||0)}function writeMirror(value){if(isRecord(value))try{globalThis.localStorage?.setItem(s,JSON.stringify({schema:1,savedAt:Date.now(),data:value})),globalThis.localStorage?.setItem(n,JSON.stringify(value))}catch{}}async function readPersistedData(){
- const native=nativeStorage();
- async function read(store){
-  readPersistedData.failed=false;
-  let primary=null,primaryFailed=false;
-  try{
-   if(store){
-    const value=await store.get(n,null);
-    if(hasData(value)){writeMirror(value);return value;}
-   }
-   const value=await gmRead(n,{},store);
-   if(isRecord(value))primary=value;
-  }catch{primaryFailed=true;readPersistedData.failed=true;}
-  const mirror=(()=>{
-   try{const saved=JSON.parse(globalThis.localStorage?.getItem(s)||'null');return isRecord(saved?.data)?saved.data:isRecord(saved)?saved:null;}
-   catch{return null;}
-  })();
-  let selected=hasData(primary)?primary:mirror||{};
-  if(hasData(mirror)&&savedAt(mirror)>savedAt(selected))selected=mirror;
-  if(hasData(selected))writeMirror(selected);
-  if(selected===mirror&&selected!==primary&&!primaryFailed){
-   if(store)await store.set(n,selected);
-   else await gmWrite(n,selected);
-  }
-  return selected;
+const e='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/',t=e+'source-manifest.json',r=String('###PDA-APIKEY###').trim(),o='slink-pda-runtime-load-error',a='slink-pda-dashboard-host',n='slink-pda-dashboard:data:v1',s='slink-pda-dashboard:data:mirror:v1',i='slink-pda-dashboard:own-battle-stats:v1',l='slink-pda-dashboard:ui:v1',c='slink-pda-dashboard:alert-snoozes:v1',u='slink-pda-dashboard:targets:v1',d=new Set([n,i,l,c,u]),f='slink-pda-dashboard:runtime-cache:v1:main',g='slink-pda-dashboard:runtime-cache-retry:v1';let h=!1,w=null;const residentBridge=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;const m=residentBridge?.protocol===1&&residentBridge.document===document&&typeof residentBridge.channel==='string'?residentBridge.channel:'slink-pda-storage-write:'+(globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random());function showFailure(e){const t=String(e?.message||e||'Unknown startup error');console.error('SLINK PDA runtime failed to load:',e?.diagnostic?.classification||e?.code||'SLINK_RUNTIME_LOAD'),document.getElementById(o)?.remove();const r=document.createElement('button');r.id=o,r.type='button',r.textContent='SLINK could not load. '+t.replace(/([?&](?:key|api_key|token)=)[^&#\\s]+/gi,'$1[redacted]').slice(0,350)+' Torn is unaffected — tap to retry',r.title='Startup files could not finish loading. Check your connection, tap Retry once, then update SLINK if it continues. Saved settings have not been cleared. [SLINK_RUNTIME_LOAD]',r.style.cssText='position:fixed;right:10px;bottom:76px;z-index:2147483647;max-width:calc(100vw - 20px);white-space:normal;overflow-wrap:anywhere;padding:10px 12px;border:2px solid #111;border-radius:8px;background:#b91c1c;color:#fff;font:bold 12px Arial,sans-serif',r.addEventListener('click',()=>{r.remove();return loadRuntime(!0)}),(document.body||document.documentElement).appendChild(r)}function isRecord(value){return Boolean(value&&'object'==typeof value&&!Array.isArray(value))}function hasData(value){return Boolean(isRecord(value)&&Object.keys(value).length)}function savedAt(value){return Math.max(0,Number(isRecord(value)?value._savedAt||value.savedAt:0)||0)}function writeMirror(value){
+ if(!hasData(value))return null;
+ try{
+  const local=globalThis.localStorage;
+  if(!local)return 'Browser recovery storage is unavailable.';
+  const source=JSON.stringify({schema:1,savedAt:savedAt(value),data:value});
+  if(local.getItem(s)!==source)local.setItem(s,source);
+  return null;
+ }catch(error){
+  return error?.name==='QuotaExceededError'?'Browser storage is full. The saved settings could not be copied to the browser recovery mirror.':'The browser recovery mirror could not be updated.';
  }
- return native?native.transaction(read):read(null);
+}
+function browserRecord(key){
+ try{
+  const text=globalThis.localStorage?.getItem(key);
+  return text?JSON.parse(text.startsWith('GMV2_')?text.slice(5):text):null;
+ }catch{return null;}
+}
+async function readPersistedData(native=nativeStorage(),nativeExpected=false){
+ readPersistedData.failed=false;readPersistedData.warning=null;
+ const saved=browserRecord(s),mirror=isRecord(saved?.data)?saved.data:saved;
+ async function read(store){
+  try{
+   const primary=await gmRead(n,null,store);
+   if(isRecord(primary)&&(store||hasData(primary))){
+    readPersistedData.backend=store?'pda':'browser';
+    readPersistedData.warning=writeMirror(primary);
+    return primary;
+   }
+  }catch(error){
+   readPersistedData.failed=true;
+   readPersistedData.warning=store?'PDA settings could not be read. Retry after restarting PDA.':
+    'Browser settings could not be read. Review browser storage before retrying.';
+  }
+  if((store&&(readPersistedData.failed||hasData(mirror)))||(nativeExpected&&!store)){
+   readPersistedData.backend='read-only';
+   readPersistedData.warning||='PDA settings are unavailable. Reopen this page after PDA responds to enable saving.';
+   return isRecord(mirror)?mirror:{};
+  }
+  readPersistedData.backend=store?'pda':'browser';
+  if(!store&&!readPersistedData.failed&&hasData(mirror)){
+   try{await gmWrite(n,mirror,null);}
+   catch(error){readPersistedData.warning=error.message;}
+  }
+  return isRecord(mirror)?mirror:{};
+ }
+ return native?native.transaction(read,'bootstrap-settings'):read(null);
+}
+function expectsNativeStorage(){
+ return typeof globalThis.PDA_evaluateJavascript==='function'||
+  String(globalThis.GM_info?.scriptHandler||'').startsWith('GMforPDA');
 }
 async function collectBootstrap(){
  // A deadline does not cancel PDA work. Reuse the same bootstrap on Retry,
@@ -111,18 +135,30 @@ async function collectBootstrap(){
  };
  const task=(async()=>{
   // PDA uses a shared native bridge. Avoid overlapping these startup requests.
-  const nativeData=await step('settings',()=>readPersistedData());
-  const stats=await step('battle stats',()=>gmRead(i,null));
-  const catalog=await step('public stock cache',()=>nativeStorage()?stockCatalogTransaction():null);
+  let native=nativeStorage();
+  const expected=expectsNativeStorage();
+  if(expected&&!native){
+   await step('native bridge',async()=>{
+    for(let attempt=0;attempt<5&&!native;attempt++){
+     await new Promise(resolve=>globalThis.setTimeout(resolve,100));
+     native=nativeStorage();
+    }
+   });
+  }
+  const nativeData=await step('settings',()=>readPersistedData(native,expected));
+  collectBootstrap.backend=readPersistedData.backend;
+  const readableStore=readPersistedData.backend==='read-only'?null:native;
+  const stats=await step('battle stats',()=>gmRead(i,null,readableStore));
+  const catalog=await step('public stock cache',()=>native?stockCatalogTransaction():null);
   const data=catalog?hydrateStockCatalog(nativeData,catalog):nativeData;
   let targets;
-  try{targets=await step('targets',()=>targetJournal());if(readPersistedData.failed&&!targets.ops.some(row=>row.kind==='migration'))throw Error('Legacy target storage could not be read.');}
+  try{targets=await step('targets',()=>readPersistedData.backend==='read-only'?{ops:[],error:'Targets are unavailable until PDA storage returns.'}:targetJournal({},native));if(readPersistedData.failed&&!targets.ops.some(row=>row.kind==='migration'))throw Error('Legacy target storage could not be read.');}
   catch{targets={ops:[],error:'Target storage is unavailable. Reload to retry; saved targets have not been changed.'};}
-  let localStats=null;try{localStats=JSON.parse(globalThis.localStorage?.getItem(i)||'null');}catch{}
+  const localStats=browserRecord(i);
   const ownStats=[stats,localStats,data?.caches?.ownBattleStats].filter(value=>isRecord(value)&&Number(value.total)>0).sort((a,b)=>Number(b.checkedAt||0)-Number(a.checkedAt||0))[0]||null;
-  const ui=await step('window preferences',()=>gmRead(l,{}));
-  const snoozes=await step('alert snoozes',()=>gmRead(c,{}));
-  return {[n]:data,[i]:ownStats,[u]:targets,storageAutoRecovery:nativeStorage.automaticRecovery||null,storageWriteEvent:m,[l]:ui,[c]:snoozes};
+  const ui=await step('window preferences',()=>gmRead(l,{},readableStore));
+  const snoozes=await step('alert snoozes',()=>gmRead(c,{},readableStore));
+  return {[n]:data,[i]:ownStats,[u]:targets,storageBackend:readPersistedData.backend,storageWarning:readPersistedData.warning,storageAutoRecovery:nativeStorage.automaticRecovery||null,storageWriteEvent:m,[l]:ui,[c]:snoozes};
  })();
  collectBootstrap.pending=task;
  // New collections may refresh data only after all earlier work has settled.
@@ -130,8 +166,49 @@ async function collectBootstrap(){
  task.then(clear,clear);
  return task;
 }function nativeStorage(){
- const store=typeof PDA_storage==='object'?PDA_storage:globalThis.PDA_storage;
- if(!store||typeof store.get!=='function'||typeof store.set!=='function')return null;
+ const supported=value=>!!value&&typeof value.get==='function'&&typeof value.set==='function';
+ const injected=typeof PDA_storage==='undefined'?null:PDA_storage;
+ const bridge=[injected,globalThis.PDA_storage].find(supported);
+ if(!bridge)return null;
+ const bridgeState=nativeStorage.bridgeState||={durable:[],cache:[],active:null};
+ const bridgeLocks=globalThis.navigator?.locks;
+ function pumpBridge(){
+  if(bridgeState.active)return;
+  const job=bridgeState.durable.shift()||bridgeState.cache.shift();
+  if(!job)return;
+  bridgeState.active=job;
+  const run=()=>{
+   if(job.priority==='cache'&&globalThis.document?.visibilityState==='hidden')throw Error('Optional native runtime work deferred.');
+   const ready=globalThis.__PDA_platformReadyPromise;
+   if(!ready){
+    job.started=Date.now();
+    return job.bridge[job.method](...job.args);
+   }
+   return Promise.resolve(ready).then(()=>{
+    if(typeof globalThis.flutter_inappwebview?.callHandler!=='function'){
+     throw Object.assign(Error('PDA storage bridge is unavailable in this view.'),{code:'SLINK_NATIVE_BRIDGE_UNAVAILABLE'});
+    }
+    job.started=Date.now();
+    return job.bridge[job.method](...job.args);
+   });
+  };
+  Promise.resolve().then(()=>bridgeLocks?.request?bridgeLocks.request('slink-pda-native-bridge-v1',run):run()).then(job.resolve,job.reject).finally(()=>{
+   bridgeState.active=null;
+   pumpBridge();
+  });
+ }
+ function bridgeCall(priority,method,args){
+  if(priority==='cache'&&(globalThis.document?.visibilityState==='hidden'||bridgeState.cache.length)){
+   return Promise.reject(Error('Optional native runtime work deferred.'));
+  }
+  return new Promise((resolve,reject)=>{
+   bridgeState[priority].push({method,priority,args,bridge,resolve,reject});
+   pumpBridge();
+  });
+ }
+ const methods=['get','getMany','loadAll','list','usage','set','setMany','delete'].filter(method=>typeof bridge[method]==='function');
+ const adapter=priority=>Object.fromEntries(methods.map(method=>[method,(...args)=>bridgeCall(priority,method,args)]));
+ const store=adapter('durable'),cacheStore=adapter('cache');
  const key=value=>{if(typeof value!=='string'||!value)throw Error('SLINK storage requires a non-empty key.');return value};
  const castError=error=>/type ['"]Null['"] is not a subtype of type ['"]String['"]/i.test(String(error?.code||error?.message||error));
  const rowTooBig=error=>/Row too big to fit into CursorWindow|SQLiteBlobTooBigException/i.test([error?.code,error?.message,String(error)].join(' '));
@@ -154,14 +231,36 @@ async function collectBootstrap(){
  const segmented=value=>isRecord(value)&&value.$slinkNativeParts===1;
  const webLocks=globalThis.navigator?.locks;
  const coordinationUnavailable=()=>Error('This WebView cannot coordinate segmented native saving safely. Original records were not replaced. [SLINK_STORAGE_COORDINATION_UNAVAILABLE]');
- const lock=run=>{
+ const lock=(run,category='settings-maintenance')=>{
   if(!webLocks?.request)throw coordinationUnavailable();
-  const status=typeof collectBootstrap==='function'&&collectBootstrap.status?.pending?collectBootstrap.status:null;
-  const started=Date.now();if(status){status.category='waiting-for-settings-lock';status.lockWaitMs=0;status.lockStarted=started;}
-  return webLocks.request('slink-pda-recovered-settings-v2',()=>{if(status){status.lockWaitMs=Date.now()-started;status.category='read';delete status.lockStarted;}return run();});
+  const name='slink-pda-recovered-settings-v2';
+  const status=category==='bootstrap-settings'?collectBootstrap.status:null;
+  const started=Date.now();
+  const ownerInstance=nativeStorage.instance||=(globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random());
+  const owner={id:ownerInstance+':'+(nativeStorage.lockSequence=(nativeStorage.lockSequence||0)+1),instance:ownerInstance,category,started};
+  const controller=status&&typeof globalThis.AbortController==='function'?new globalThis.AbortController():null;
+  if(status){
+   Object.assign(status,{category:'waiting-for-settings-lock',lockWaitMs:0,lockStarted:started,lockState:'queued',cancelQueued:()=>controller?.abort()});
+   Promise.resolve().then(()=>webLocks.query?.()).then(snapshot=>{
+    const held=snapshot?.held?.find(lock=>lock.name===name);
+    if(status.lockState==='queued'&&held?.clientId)status.lockClientId=held.clientId;
+    if(status.lockState==='queued'&&nativeStorage.lockOwner)status.lockOwner=nativeStorage.lockOwner;
+   }).catch(()=>{});
+  }
+  const acquired=async()=>{
+   if(controller?.signal.aborted)throw Object.assign(Error('The queued settings lock request was cancelled. Tap Retry to try again.'),{code:'SLINK_STORAGE_LOCK_CANCELLED'});
+   owner.acquired=Date.now();nativeStorage.lockOwner=owner;
+   if(status){Object.assign(status,{lockWaitMs:Date.now()-started,category:'read',lockState:'acquired',lockOwner:owner});delete status.lockStarted;}
+   try{return await run();}finally{
+    nativeStorage.lastLock={...owner,released:Date.now()};
+    if(nativeStorage.lockOwner===owner)nativeStorage.lockOwner=null;
+    if(status)status.lockState='released';
+   }
+  };
+  return controller?webLocks.request(name,{signal:controller.signal},acquired):webLocks.request(name,acquired);
  };
- function coordinate(run){
-  if(webLocks?.request)return lock(run);
+ function coordinate(run,category){
+  if(webLocks?.request)return lock(run,category);
   const next=(nativeStorage.pending||Promise.resolve()).then(run);
   nativeStorage.pending=next.catch(()=>{});
   return next;
@@ -204,21 +303,6 @@ async function collectBootstrap(){
  async function writeParts(record,value){
   return withNativeQuota('segmented settings write',()=>writePartsInner(record,value));
  }
- function recoverySettings(value){
-  if(!isRecord(value.caches))return value;
-  const caches={...value.caches};
-  // Keep saved targets and unknown/plugin data, which can contain user work.
-  // These named records are lookup results, derived state or delivery queues.
-  for(const key of ['abroadStocks','alerts','bounties','company','dollarBazaars','ffScouter','leveling',
-   'market','merits','mugging','muggingOwnBattleStats','muggingPendingSync','museums','ownBattleStats',
-   'playerIntelligence','sharedProviders','stats','stockCatalog','targetPolling','targetStakeout',
-   'targetStakeoutAlerts','themeCatalog','war','warArmoryMembers','warPersonalStats'])delete caches[key];
-  if(isRecord(caches.plugins)){
-   caches.plugins={...caches.plugins};
-   for(const key of ['events','factionOfficers','moneyProperty','pageTools','releaseInfo'])delete caches.plugins[key];
-  }
-  return {...value,caches};
- }
  async function writeSettingsBank(record,bank,source,generation){
   const count=Math.ceil(source.length/48000);
   for(let offset=0;offset<count;offset+=4){
@@ -230,12 +314,10 @@ async function collectBootstrap(){
  }
  async function writePartsInner(record,value){
   const old=await store.get(record,null),bank=segmented(old)&&old.bank==='a'?'b':'a',source=JSON.stringify(value);
-  let prior, fallback;
   if(segmented(old)){
-   prior=JSON.stringify(await readParts(record,old));
+   const prior=JSON.stringify(await readParts(record,old));
    // No-op saves must not rotate banks or destroy the last distinct checkpoint.
    if(prior===source){await saveCheckpoint(record,old);return;}
-   fallback=JSON.stringify(recoverySettings(JSON.parse(prior)));
    await saveCheckpoint(record,old);
   }
   // Write the inactive bank and verify its header before changing the old bank.
@@ -243,20 +325,7 @@ async function collectBootstrap(){
   await store.set(record,header);
   const saved=await store.get(record,null);if(JSON.stringify(saved)!==JSON.stringify(header))throw Error('PDA did not confirm the segmented settings save. Keep this page open; original records were not cleared.');
   (nativeStorage.partsCache ||= new Map()).set(record,{header:JSON.stringify(saved),source});
-  const checkpointReady=await saveCheckpoint(record,saved);
-  if(checkpointReady&&fallback&&fallback!==prior){
-   // Acknowledge the verified save independently of fallback maintenance.
-   // Reacquire the same lock before changing chunks another tab can select.
-   void lock(async()=>{
-    if(JSON.stringify(await store.get(record,null))!==JSON.stringify(saved))return;
-    const compact=await writeSettingsBank(record,old.bank,fallback,old.generation);
-    if(!await saveCheckpoint(record,compact)||typeof store.delete!=='function')return;
-    for(let offset=compact.count;offset<old.count;offset+=4){
-     const keys=Array.from({length:Math.min(4,old.count-offset)},(_,index)=>record+':part:'+old.bank+':'+(offset+index));
-     await Promise.all(keys.map(key=>store.delete(key)));
-    }
-   }).catch(error=>{quotaFailure('settings fallback compaction',error);});
-  }
+  await saveCheckpoint(record,saved);
  }
  const checkpointKey=(record,bank)=>record+':checkpoint:'+bank;
  async function saveCheckpoint(record,header){
@@ -454,7 +523,6 @@ async function collectBootstrap(){
      if(!webLocks?.request)throw coordinationUnavailable();
      const header=await store.get(selected,null);
      out[keys[index]]=await readParts(selected,header);
-     await saveCheckpoint(selected,header);
      nativeStorage.segmentFailure=null;
     }catch(error){if(allowAutomatic&&keys.length===1&&keys[0]===n&&await automaticallyRecoverLocked(selected))return getManyLocked(keys,false);nativeStorage.segmentFailure=castError(error)&&error.code===error.message?{record:selected,kind:'Null/String',stage:'native-response'}:null;const wrapped=failed('recovered settings segment read',error);wrapped.message+=' [SLINK_NATIVE_READ: record=recovered settings; batch='+(castError(error)?'Null/String':'other failure')+'; single=segment read; all=not attempted]';throw wrapped;}
    }else out[keys[index]]=value;
@@ -506,12 +574,12 @@ async function collectBootstrap(){
   ...(typeof store.loadAll==='function'?{loadAll:()=>store.loadAll()}:{}),
   ...(typeof store.delete==='function'?{delete:async k=>store.delete(key(k)===n?await selectedRecord():k)}:{})
  };
- function transaction(run){
+ function transaction(run,category='settings-transaction'){
   return coordinate(()=>{
    // A different page may have migrated or reset the settings selection.
    nativeStorage.selection=null;
    return run(scoped);
-  });
+  },category);
  }
  async function setMany(values){
   const selected=Object.hasOwn(values,n)&&canSegment()?await selectedRecord():undefined;
@@ -525,18 +593,29 @@ async function collectBootstrap(){
   set:(k,value)=>{key(k);return setMany({[k]:value});},
   setMany,recoverSettings,resetSettings,
    runtimeCache:{
-    get:k=>store.get(k,null),
-    getMany:typeof store.getMany==='function'?keys=>store.getMany(keys):null,
-    set:(k,value)=>withNativeQuota('runtime cache metadata write',()=>store.set(k,value)),
-    setMany:typeof store.setMany==='function'?values=>withNativeQuota('runtime cache segment write',()=>store.setMany(values)):null,
-    list:typeof store.list==='function'?()=>store.list():null,
-    usage:typeof store.usage==='function'?()=>store.usage():null,
-    delete:typeof store.delete==='function'?k=>store.delete(k):null,
-    // Disposable cache keys use a separate lock; a wedged cache write must not block durable settings.
+    get:k=>cacheStore.get(k,null),
+    getMany:typeof cacheStore.getMany==='function'?keys=>cacheStore.getMany(keys):null,
+    set:(k,value)=>withNativeQuota('runtime cache metadata write',()=>cacheStore.set(k,value)),
+    setMany:typeof cacheStore.setMany==='function'?values=>withNativeQuota('runtime cache segment write',()=>cacheStore.setMany(values)):null,
+    list:typeof cacheStore.list==='function'?()=>cacheStore.list():null,
+    usage:typeof cacheStore.usage==='function'?()=>cacheStore.usage():null,
+    delete:typeof cacheStore.delete==='function'?k=>cacheStore.delete(k):null,
+    // Keep cache metadata transactions separate from settings. Bridge calls still serialize.
     lock:globalThis.navigator?.locks?.request?run=>globalThis.navigator.locks.request('slink-pda-runtime-cache-v1',run):null
    },
   async diagnose(){
-   const active=await selectedRecord().catch(()=>n);
+   function diagnosticRead(run){
+    let timer;
+    return Promise.race([Promise.resolve().then(run),new Promise((_,reject)=>{
+     timer=globalThis.setTimeout(()=>reject(Object.assign(Error('Diagnostic read timed out.'),{diagnosticTimeout:true})),2000);
+    })]).finally(()=>globalThis.clearTimeout(timer));
+   }
+   let active;
+   try{active=await diagnosticRead(selectedRecord);}
+   catch(error){
+    if(error.diagnosticTimeout)return{nativeAvailable:true,status:'operation-still-pending',reads:{selection:{status:'timeout'}}};
+    active=n;
+   }
    const report={nativeAvailable:true,manualRecoveryVersion:3,manualResetVersion:2,automaticRecoveryVersion:1,automaticRecovery:nativeStorage.automaticRecovery||null,checkpointStatus:nativeStorage.checkpointStatus||'not-created',lastQuotaFailure:nativeStorage.lastQuotaFailure||null,coordinationAvailable:canSegment(),selectedRecord:active===n?'original':'recovered',reads:{}};
    const type=value=>value===null?'null':Array.isArray(value)?'array':typeof value;
    for(const [name,run,summarize]of [
@@ -546,11 +625,10 @@ async function collectBootstrap(){
     ['usage',()=>store.usage(),value=>({usedBytes:Number.isFinite(value?.used)?value.used:null,quotaBytes:Number.isFinite(value?.quota)?value.quota:null})]
    ]){
     const method={settingsBatch:'getMany',settingsSingle:'get'}[name]||name;if(typeof store[method]!=='function'){report.reads[name]={status:'unavailable'};continue;}
-    let timer;try{const value=await Promise.race([Promise.resolve().then(run),new Promise((_,reject)=>{timer=globalThis.setTimeout(()=>reject(Object.assign(Error('diagnostic timeout'),{diagnosticTimeout:true})),2000);})]);report.reads[name]={status:'ok',...summarize(value)};}
+    try{const value=await diagnosticRead(run);report.reads[name]={status:'ok',...summarize(value)};}
     catch(error){report.reads[name]={status:error.diagnosticTimeout?'timeout':'failed',kind:rowTooBig(error)?'RowTooBig':castError(error)?'Null/String':/QuotaExceeded/i.test(String(error.code||''))?'quota':'other',stage:rowTooBig(error)||typeof error.code==='string'&&error.code===error.message?'native-response':'bridge-or-helper-rejection'};if(error.diagnosticTimeout)break;}
-    finally{globalThis.clearTimeout(timer);}
    }
-   report.recoveryActive=await selectedRecord().then(record=>record!==n,()=>false);
+   report.recoveryActive=active!==n;
    report.segmentReadFailure=nativeStorage.segmentFailure?.record===active?{kind:nativeStorage.segmentFailure.kind,stage:nativeStorage.segmentFailure.stage}:null;
    const failures=['Null/String','RowTooBig'];
    const repairable=report.coordinationAvailable&&report.reads.list?.settingsListed===true&&((report.reads.settingsBatch?.stage==='native-response'&&failures.includes(report.reads.settingsBatch?.kind)&&report.reads.settingsSingle?.stage==='native-response'&&failures.includes(report.reads.settingsSingle?.kind))||report.segmentReadFailure?.stage==='native-response');
@@ -616,6 +694,7 @@ function mergeChanges(e,current,t){if(JSON.stringify(e)===JSON.stringify(current
  let legacy;
  try{legacy=typeof globalThis.GM_getValue==='function'?await globalThis.GM_getValue(key,fallback):fallback;}
  catch(error){if(d.has(key))throw error;return fallback;}
+ if(d.has(key)&&!isRecord(legacy))legacy=browserRecord(key)??legacy;
  if(!store||!isRecord(legacy)||!Object.keys(legacy).length||!d.has(key))return legacy;
  async function migrate(scoped){
   const current=await scoped.get(key,null);
@@ -703,9 +782,15 @@ async function persistStockCatalog(value,current,submitted){
 }
 async function gmWrite(key,value,store=nativeStorage()){
  if(store){await store.set(key,value);return;}
- if(typeof globalThis.GM_setValue!=='function')throw Error('Browser storage unavailable.');
- await globalThis.GM_setValue(key,value);
- if(typeof globalThis.GM_getValue==='function'&&JSON.stringify(await globalThis.GM_getValue(key,null))!==JSON.stringify(value))throw Error('Browser storage write was not retained.');
+ if(typeof globalThis.GM_setValue!=='function')throw Object.assign(Error('Browser storage unavailable.'),{code:'SLINK_BROWSER_STORAGE_UNAVAILABLE'});
+ try{await globalThis.GM_setValue(key,value);}
+ catch(error){
+  if(error?.name==='QuotaExceededError')throw Object.assign(Error('Browser storage is full. Review browser storage and retry saving.'),{code:'SLINK_BROWSER_STORAGE_QUOTA'});
+  throw error;
+ }
+ if(typeof globalThis.GM_getValue==='function'&&JSON.stringify(await globalThis.GM_getValue(key,null))!==JSON.stringify(value)){
+  throw Object.assign(Error('Browser storage write was not retained. Settings are available on this page. [SLINK_BROWSER_STORAGE_NOT_RETAINED]'),{code:'SLINK_BROWSER_STORAGE_NOT_RETAINED'});
+ }
 }
 function validBundle(value){return Boolean(isRecord(value)&&1===value.schema&&[2,3].includes(value.storageProtocol)&&'string'==typeof value.runtimeSource&&value.runtimeSource.length>1e3&&Array.isArray(value.addonSources)&&value.addonSources.every(source=>'string'==typeof source&&source.length>100))}async function requestSource(e){if('function'==typeof globalThis.PDA_httpGet){const t=await globalThis.PDA_httpGet(e),r=Number(t?.status||t?.statusCode||200);if(r<200||r>=300)throw new Error('SLINK source download returned HTTP '+r+'.');const o=String(t?.data??t?.responseText??'');if(t?.error||!o.trim()||/^error[, :]|^Exception:/i.test(o))throw new Error('SLINK source connection failed.');return o}if('function'==typeof globalThis.GM_xmlhttpRequest)return await new Promise((t,r)=>{globalThis.GM_xmlhttpRequest({method:'GET',url:e,timeout:2e4,onload:e=>e.status>=200&&e.status<300?t(String(e.responseText||'')):r(new Error('SLINK source download returned HTTP '+e.status+'.')),onerror:()=>r(new Error('SLINK source download failed.')),ontimeout:()=>r(new Error('SLINK source download timed out.'))})});if('function'==typeof globalThis.fetch){const t='function'==typeof AbortController?new AbortController:null,r=globalThis.setTimeout(()=>t?.abort(),8e3);try{const r=await globalThis.fetch(e,{signal:t?.signal,credentials:'omit'});if(!r.ok)throw new Error('SLINK source download returned HTTP '+r.status+'.');return await r.text()}finally{globalThis.clearTimeout(r)}}throw new Error('No SLINK source download transport is available.')}async function fetchSource(e){const mirror=e.replace('https://raw.githubusercontent.com/Considious/Torn-Scripts/','https://cdn.jsdelivr.net/gh/Considious/Torn-Scripts@'),t=h?[mirror,e]:[e,mirror];
 // Only the script's public source URL is mirrored; never API keys or user data.
@@ -765,25 +850,41 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.292',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.293',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
 let startupPhaseName='idle';
 async function startupPhase(name,run,timeoutMs){
  startupPhaseName=name;const started=Date.now();let timer,unresolved=true;
  const operation=Promise.resolve().then(run);
  operation.then(()=>{unresolved=false;},()=>{unresolved=false;});
  try{return await Promise.race([operation,new Promise((_,reject)=>{timer=globalThis.setTimeout(()=>{
-  const record=name==='bootstrap'?collectBootstrap.status?.record:null;
-  const message=name==='bootstrap'?'PDA has not finished loading saved data'+(record?' ('+record+')':'')+'. Saved records have not been changed. Tap Retry after PDA responds.':name==='bridge-evaluate'?'PDA has not confirmed runtime execution. Reload this page before retrying.':'SLINK has not signalled runtime readiness. Reload this page before retrying.';
-  reject(Error(message));
+  const status=name==='bootstrap'?collectBootstrap.status:null;
+  const record=status?.record;
+  const queued=status?.lockState==='queued';
+  const message=name==='bootstrap'?'PDA has not finished loading saved data'+(record?' ('+record+')':'')+'. '+(queued?'The settings lock is busy. Tap Retry.':'If PDA stays unresponsive, fully close and reopen PDA.'):name==='bridge-evaluate'?'PDA has not confirmed runtime execution. Reload this page before retrying.':'SLINK has not signalled runtime readiness. Reload this page before retrying.';
+  reject(Object.assign(Error(message),{startupTimeout:true}));
+  if(queued)status.cancelQueued?.();
  },timeoutMs);})]);}
  catch(error){
   error.startupPhase=name;error.code=error.code||'SLINK_STARTUP_'+name.toUpperCase().replace(/-/g,'_')+'_FAILED';
-  const previous=globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__||{},status=collectBootstrap.status;
-  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...previous,code:error.code,classification:error.code,startupPhase:name,
-   bootstrapRecord:name==='bootstrap'?status?.record:null,nativeBridgeAvailable:!!nativeStorage(),
+  const previous=globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__||{},status=name==='bootstrap'?collectBootstrap.status:null;
+  const bridgeAvailable=!!nativeStorage();
+  let classification=error.code;
+  if(status?.lockState==='queued')classification='SLINK_STORAGE_LOCK_WAIT';
+  else if(name==='bootstrap'&&unresolved)classification=bridgeAvailable?'SLINK_STORAGE_NATIVE_STALLED':'SLINK_STORAGE_BROWSER_STALLED';
+  const summary=error.startupTimeout?error.message:name==='bootstrap'?'PDA could not read the '+(status?.record||'bootstrap')+' record. Reopen PDA and retry.':name==='bridge-evaluate'?'PDA could not start the verified SLINK runtime. Reopen this page and retry.':'SLINK did not finish initializing. Reopen this page and retry.';
+  error.diagnostic={launcherVersion:previous.launcherVersion,distributionChannel:previous.distributionChannel,revision:previous.revision,startupAttemptId:previous.startupAttemptId,code:error.code,classification,startupPhase:name,
+   bootstrapRecord:status?.record??null,nativeBridgeAvailable:bridgeAvailable,
    lastNativeOperationCategory:name==='bootstrap'?(status?.category||'read'):name==='bridge-evaluate'?'javascript-evaluation':'readiness',
    storageLockWaitMs:status?.lockStarted?Date.now()-status.lockStarted:status?.lockWaitMs??null,nativeOperationElapsedMs:Date.now()-(name==='bootstrap'&&status?.started||started),
-   outstandingOperationUnresolved:unresolved,summary:String(error.message||error).replace(/([?&](?:key|api_key|token)=)[^&#\s]+/gi,'$1[redacted]').slice(0,300)};
+   lockAcquisitionStatus:status?.lockState,lockOwnerInstance:status?.lockOwner?.instance,lockOwnerCategory:status?.lockOwner?.category,
+   lockOperationId:status?.lockOwner?.id,lockClientId:status?.lockClientId,
+   pendingStorageOperationCount:(nativeStorage.bridgeState?.durable.length||0)+(nativeStorage.bridgeState?.cache.length||0),
+   nativeBridgeMethod:nativeStorage.bridgeState?.active?.method,
+   nativeBridgeOperationElapsedMs:nativeStorage.bridgeState?.active?.started?Date.now()-nativeStorage.bridgeState.active.started:null,
+   storageBackend:collectBootstrap.backend, pageVisibility:globalThis.document?.visibilityState,
+   outstandingOperationUnresolved:unresolved&&status?.lockState!=='queued',summary};
+  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__=error.diagnostic;
+  if(!error.startupTimeout)error.message=summary;
   throw error;
  }finally{globalThis.clearTimeout(timer);}
 }
@@ -865,13 +966,15 @@ async function readNativeRuntime(store){
  if(meta===undefined)return{bundle:null,entry:null,meta};
  const rejected=sessionGet(rejectedRevision);
  if(meta){
-  const entry=meta.active;
-  if(entry.revision===rejected)return{bundle:null,entry:null,meta};
-  const bundle=await boundStartup((async()=>{
-   const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
-   return verifyRuntimeEntry(text,entry);
-  })(),entry.webOnly?1200:6500).catch(()=>null);
-  return{bundle,entry:bundle?entry:null,meta};
+  for(const entry of [meta.active,meta.previous]){
+   if(!entry||entry.revision===rejected)continue;
+   const bundle=await boundStartup((async()=>{
+    const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
+    return verifyRuntimeEntry(text,entry);
+   })(),entry.webOnly?1200:6500).catch(()=>null);
+   if(bundle)return{bundle,entry,meta};
+  }
+  return{bundle:null,entry:null,meta};
  }
  const legacy=await boundStartup((async()=>{
   const bundle=await store.get(f);
@@ -918,6 +1021,9 @@ async function persistNativeRuntime(store,bundle,observed){
   if(!await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))throw Error('PDA did not retain the verified SLINK runtime.');
   await commitRuntimeIndex(store,entry,current);
   return true;
+ }).catch(error=>{
+  if(error?.nativeQuota)return persistRuntimeWebOnly(store,text,entry,observed);
+  throw error;
  });
 }
 async function persistRuntimeWebOnly(store,text,entry,observed){
@@ -934,18 +1040,20 @@ async function persistRuntimeWebOnly(store,text,entry,observed){
  });
 }
 async function commitRuntimeIndex(store,entry,current){
- await store.set(runtimeMetaKey,{schema:1,active:entry,previous:null,legacyRetired:false});
+ const previous=entry.webOnly?[current?.active,current?.previous].find(candidate=>candidate&&!candidate.webOnly&&candidate.digest!==entry.digest)||null:null;
+ await store.set(runtimeMetaKey,{schema:1,active:entry,previous,legacyRetired:false});
  const saved=await readRuntimeMetadata(store);
- if(saved?.active.digest!==entry.digest||Boolean(saved.active.webOnly)!==Boolean(entry.webOnly)||saved.previous!==null){
+ if(saved?.active.digest!==entry.digest||Boolean(saved.active.webOnly)!==Boolean(entry.webOnly)||saved.previous?.digest!==previous?.digest){
   throw Error('PDA did not confirm the SLINK runtime index.');
  }
- await pruneCommittedRuntime(store,entry,current);
+ await pruneCommittedRuntime(store,entry,saved,current);
 }
-async function pruneCommittedRuntime(store,entry,current){
+async function pruneCommittedRuntime(store,entry,metadata,current){
  // Only run after an active runtime has been verified and committed.
  try{
   if(!store.list||!store.delete)return;
-  await removeUnreferencedRuntimeParts(store,new Set(entry.webOnly?[]:[entry.digest]));
+  const previous=metadata.previous;
+  await removeUnreferencedRuntimeParts(store,new Set([entry,previous].filter(item=>item&&!item.webOnly).map(item=>item.digest)));
   const keys=await store.list();
   if(!Array.isArray(keys))return;
   if(keys.includes(f)){
@@ -962,7 +1070,7 @@ async function pruneCommittedRuntime(store,entry,current){
       .map(digest=>cache.delete(runtimeCacheUrl(digest)))
    )),1000);
   }
-  await store.set(runtimeMetaKey,{schema:1,active:entry,previous:null,legacyRetired:true});
+  await store.set(runtimeMetaKey,{schema:1,active:entry,previous,legacyRetired:true});
  }catch{
   // A failed cleanup is retried after another verified startup.
  }
@@ -972,10 +1080,10 @@ async function retireLegacyRuntime(store,entry){
  await store.lock(async()=>{
   const current=await readRuntimeMetadata(store);
   if(current?.active.digest!==entry.digest||Boolean(current.active.webOnly)!==Boolean(entry.webOnly))return;
-  if(current.legacyRetired&&!current.previous)return;
+  if(current.legacyRetired)return;
   const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
   if(!await verifyRuntimeEntry(text,entry))return;
-  await pruneCommittedRuntime(store,entry,current);
+  await pruneCommittedRuntime(store,entry,current,current);
  });
 }
 async function saveStaged(bundle){
@@ -1033,12 +1141,13 @@ async function stageUpdate(current){
 }
 function loadRuntime(force=false){
  if(w)return w;
+ const startupAttemptId=globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random();
  w=(async()=>{
-  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={launcherVersion:'0.4.292',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
+  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.293',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;
-  const cached=store?observed.bundle:await gmRead(f,null).catch(()=>null);
+  const cached=store?observed.bundle:await boundStartup(gmRead(f,null),1500).catch(()=>null);
   startupMark(validBundle(cached)?'cache-hit':'cache-miss');
   const retry=sessionGet(g);
   if(retry)sessionSet(g,'');
@@ -1064,7 +1173,7 @@ function loadRuntime(force=false){
      await executeBundle(cached);void stageUpdate(cached);
      if(store){
       if(observed.entry){
-       if(!observed.meta?.legacyRetired||observed.meta.previous)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
+       if(!observed.meta?.legacyRetired)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
       }else{
        void persistNativeRuntime(store,cached,observed).catch(()=>{});
       }
@@ -1137,7 +1246,7 @@ function runStorageJob(run){
 }
 const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new CustomEvent(m+':ack',{detail:JSON.stringify({id:payload.id,ok:e,backend:nativeStorage()?'pda':'browser',error:t,value:value,phase:phase})}))}catch{}};document.addEventListener(m,event=>{let payload;try{payload=JSON.parse(String(event?.detail||''))}catch{return}if(isRecord(payload)&&payload.action==='diagnose'&&typeof payload.id==='string'){
  const reply=report=>document.dispatchEvent(new CustomEvent(m+':diagnostic',{detail:JSON.stringify({id:payload.id,report})}));
- if(nativeOutstanding){reply({nativeAvailable:!!nativeStorage(),status:'operation-still-pending'});return;}
+ if(nativeOutstanding||nativeStorage.bridgeState?.active){reply({nativeAvailable:!!nativeStorage(),status:'operation-still-pending'});return;}
  const store=nativeStorage();if(!store){reply({nativeAvailable:false});return;}
  void store.diagnose().then(reply,()=>reply({nativeAvailable:true,status:'diagnostic-failed'}));return;
 }if(isRecord(payload)&&['recover-settings','reset-settings'].includes(payload.action)&&typeof payload.id==='string'){
@@ -1158,7 +1267,7 @@ const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new 
     if(typeof globalThis.GM_deleteValue!=='function')throw Error('Storage delete unavailable.');
     await globalThis.GM_deleteValue(payload.key);
    }
-   try{globalThis.localStorage?.removeItem(s);globalThis.localStorage?.removeItem(n);}catch{}
+   try{globalThis.localStorage?.removeItem(s);}catch{}
    return;
   }
   const current=await gmRead(payload.key,null,store);
@@ -1183,6 +1292,10 @@ const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new 
    }
   }
   await gmWrite(payload.key,value,store);
+  if(payload.key===n){
+   const warning=writeMirror(value);
+   try{document.dispatchEvent(new CustomEvent(m+':mirror-status',{detail:JSON.stringify({warning})}));}catch{}
+  }
  }
  if(isRecord(payload)&&payload.action==='retry'){
   if(!nativeOutstanding)storagePaused=false;
@@ -1190,14 +1303,14 @@ const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new 
  }
  if(!isRecord(payload)||!d.has(payload.key)||(payload.remove&&payload.key!==n)||(!payload.remove&&!isRecord(payload.value)))return;
  if(storagePaused){acknowledge(payload,false,pausedStorageError().message);return;}
- if(!payload.remove&&payload.key!==u){
-  if(payload.key===n)writeMirror(payload.value);
-  else try{globalThis.localStorage?.setItem(payload.key,JSON.stringify(payload.value));}catch{}
- }
  if(payload.protocol===2)acknowledge(payload,false,'',undefined,'queued');
  e=e.catch(()=>{}).then(()=>runStorageJob(async()=>{
   if(payload.protocol===2)acknowledge(payload,false,'',undefined,'working');
   const native=nativeStorage();
-  return native?native.transaction(store=>applyStoragePayload(payload,store)):applyStoragePayload(payload,null);
+  const backend=collectBootstrap.backend;
+  if(backend==='read-only'||backend==='pda'&&!native||backend==='browser'&&native){
+   throw Error('PDA storage availability changed. Keep this page open to preserve pending changes, then reopen SLINK when PDA responds. [SLINK_STORAGE_BACKEND_CHANGED]');
+  }
+  return native?native.transaction(store=>applyStoragePayload(payload,store),'user-save'):applyStoragePayload(payload,null);
  })).then(value=>acknowledge(payload,true,'',value),error=>acknowledge(payload,false,String(error?.message||error?.code||'Storage write failed')));
 });Object.defineProperty(globalThis,'__SLINK_PDA_STORAGE_BRIDGE__',{value:Object.freeze({protocol:1,document,channel:m}),configurable:true});}(),await loadRuntime()})();

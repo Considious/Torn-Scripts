@@ -862,7 +862,8 @@ typeof global.__SLINK_PDA_STORAGE_BRIDGE__.channel==='string'
 );
 const pendingStorageWrites=new Map(), failedStorageWrites=new Map(), latestStorageWrites=new Map();
 let storageAutoRecoveryNotice=typeof PDA_BOOTSTRAP!=='undefined'&&PDA_BOOTSTRAP.storageAutoRecovery?.status==='recovered'?PDA_BOOTSTRAP.storageAutoRecovery:null;
-let storageWriteSequence=0, storageBackendName='unknown';
+let storageMirrorWarning=PDA_BOOTSTRAP.storageWarning||null;
+let storageWriteSequence=0, storageBackendName=PDA_BOOTSTRAP.storageBackend||'unknown';
 let acknowledgedDataBase=null,acknowledgedDataSequence=0;
 let pdaTargetRecords=null;
 let pdaPreferenceTimer=null;
@@ -904,7 +905,7 @@ function updateStorageNotice() {
 try {
 const node=moduleRoot('access')?.querySelector('[data-storage-status]');
 if (node) {
-node.textContent=failedStorageWrites.size?'Some SLINK changes are not saved. Keep this page open and retry.':pendingStorageWrites.size?'Saving changes…':storageAutoRecoveryNotice?'SLINK repaired local storage automatically from a verified saved copy. Please check your most recent settings changes.':storageBackendName==='browser'?'Saved in browser storage; this PDA version has no confirmed native storage.':'';
+node.textContent=failedStorageWrites.size?'Some SLINK changes are not saved. Keep this page open and retry.':pendingStorageWrites.size?'Saving changes…':storageMirrorWarning?storageMirrorWarning:storageAutoRecoveryNotice?'SLINK repaired local storage automatically from a verified saved copy. Please check your most recent settings changes.':storageBackendName==='browser'?'Saved in browser storage; this PDA version has no confirmed native storage.':'';
 node.hidden=!node.textContent;
 }
 const recover=moduleRoot('access')?.querySelector('[data-action="recover-native-settings"]');
@@ -914,6 +915,9 @@ const retry=moduleRoot('access')?.querySelector('[data-action="retry-local-stora
 if (retry) retry.hidden=!failedStorageWrites.size;
 } catch {}
 }
+if (PDA_STORAGE_WRITE_EVENT) document.addEventListener(PDA_STORAGE_WRITE_EVENT+':mirror-status',event=>{
+try{const notice=JSON.parse(String(event.detail||''));storageMirrorWarning=typeof notice?.warning==='string'?notice.warning:null;updateStorageNotice();}catch{}
+});
 if (PDA_STORAGE_WRITE_EVENT) document.addEventListener(PDA_STORAGE_WRITE_EVENT+':repaired',event=>{
 try{const notice=JSON.parse(String(event.detail||''));if(notice?.status==='recovered'){storageAutoRecoveryNotice={status:'recovered'};updateStorageNotice();}}catch{}
 });
@@ -1050,7 +1054,7 @@ const parsed = JSON.parse(global.localStorage.getItem(STORAGE_KEY) || '{}');
 if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) local = parsed;
 } catch {}
 const bootstrap=PDA_BOOTSTRAP[STORAGE_KEY];
-const selected=newestStoredRecord([bootstrap,persistent,local],{...persistent,...local});
+const selected=PDA_BOOTSTRAP.storageBackend==='pda'&&storedRecord(bootstrap)?bootstrap:newestStoredRecord([bootstrap,persistent,local],{...persistent,...local});
 return normalizeUiState(selected);
 }
 function writeState() {
@@ -1079,7 +1083,10 @@ function recordHasData(value) {
 return Boolean(storedRecord(value) && Object.keys(value).length);
 }
 function readLocalRecord(key) {
-try { return storedRecord(JSON.parse(global.localStorage.getItem(key) || 'null')); }
+try {
+const source=global.localStorage.getItem(key);
+return source?storedRecord(JSON.parse(source.startsWith('GMV2_')?source.slice(5):source)):null;
+}
 catch { return null; }
 }
 function readDataMirror() {
@@ -1108,7 +1115,6 @@ const record = storedRecord(value);
 if (!record) return;
 try {
 global.localStorage.setItem(DATA_MIRROR_KEY, JSON.stringify({ schema:1, savedAt:storedRecordSavedAt(record) || Date.now(), data:record }));
-global.localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(record));
 } catch {}
 }
 function storageRead(key, fallback) {
@@ -1125,6 +1131,7 @@ if (!(value && typeof value.then === 'function')) gmValue = value;
 } catch {}
 if (key === DATA_STORAGE_KEY) {
 const bootstrapped = storedRecord(PDA_BOOTSTRAP[key]);
+if (PDA_BOOTSTRAP.storageBackend && bootstrapped) return memory || bootstrapped;
 const mirror = readDataMirror();
 const legacy = readLocalRecord(DATA_STORAGE_KEY);
 // The loader-vetted primary record is authoritative for legacy data. Once
@@ -1151,8 +1158,10 @@ if([DATA_STORAGE_KEY,OWN_BATTLE_STATS_STORAGE_KEY,STORAGE_KEY,ALERT_SNOOZE_STORA
 storageWrite.records ||= new Map();
 storageWrite.records.set(key,snapshot);
 }
-if (key === DATA_STORAGE_KEY) writeDataMirror(snapshot);
-else if (!(typeof TARGET_RECORDS_KEY!=='undefined' && key===TARGET_RECORDS_KEY)) try {global.localStorage.setItem(key,JSON.stringify(snapshot));} catch {}
+if (![DATA_STORAGE_KEY,OWN_BATTLE_STATS_STORAGE_KEY,STORAGE_KEY,ALERT_SNOOZE_STORAGE_KEY].includes(key) &&
+    !(typeof TARGET_RECORDS_KEY!=='undefined' && key===TARGET_RECORDS_KEY)) {
+try {global.localStorage.setItem(key,JSON.stringify(snapshot));} catch {}
+}
 const id=++storageWriteSequence;
 latestStorageWrites.set(key,id);
 let finish,fail;
@@ -1185,6 +1194,7 @@ Promise.resolve().then(async()=>{
 if (typeof GM_API.set !== 'function') throw new Error('SLINK browser storage unavailable.');
 await GM_API.set(key,snapshot);
 if (typeof GM_API.get==='function' && JSON.stringify(await GM_API.get(key,null))!==JSON.stringify(snapshot)) throw new Error('SLINK browser storage did not retain this write.');
+if(key===DATA_STORAGE_KEY)writeDataMirror(snapshot);
 storageBackendName='browser';pendingStorageWrites.get(id)?.resolve();
 }).catch(error=>pendingStorageWrites.get(id)?.reject(error));
 }
@@ -1277,7 +1287,7 @@ safeSettingsAt = Math.max(0, Number(safe?.savedAt) || storedRecordSavedAt(safeSe
 } catch {}
 const valueSettings = storedRecord(value.settings);
 const valueSavedAt = storedRecordSavedAt(value);
-const settingsSource = recordHasData(safeSettings) && (!recordHasData(valueSettings) || safeSettingsAt > valueSavedAt)
+const settingsSource = (typeof PDA_BOOTSTRAP==='undefined'||!PDA_BOOTSTRAP.storageBackend) && recordHasData(safeSettings) && (!recordHasData(valueSettings) || safeSettingsAt > valueSavedAt)
 ? safeSettings
 : valueSettings || {};
 const alertSnoozes = mergeAlertSnoozes(
@@ -1545,8 +1555,6 @@ return pdaTargetRefresh;
 }
 try {
 if (!Number(dataState._savedAt)) dataState._savedAt = Date.now();
-global.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ schema:1, savedAt:dataState._savedAt, data:dataState.settings }));
-writeDataMirror(dataState);
 } catch {}
 function moduleActivityMap() {
 const value = dataState.caches.moduleActivity;

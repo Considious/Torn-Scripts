@@ -4,12 +4,14 @@ const DIST_DOWNLOAD_TIMEOUT_MS=30000;
 const DIST_RETRY_DELAYS_MS=[500,1500];
 const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
+const DIST_CACHE_TIMEOUT_MS=750;
+const distStalledNative=new Set();
 const DIST_LAUNCHER_VERSION='DISTRIBUTION_LAUNCHER_VERSION';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 function distError(code,message,details={}){const error=new Error(message);error.code=code;Object.assign(error,details);return error;}
 function distTransports(url){
- const publicDistribution=(()=>{try{return new URL(url).hostname==='slinkwarworker.richard-johnson554.workers.dev'||new URL(url).hostname.endsWith('.pages.dev')||new URL(url).hostname.endsWith('.workers.dev');}catch{return false;}})();
+ const publicDistribution=(()=>{try{return new URL(url).origin===new URL(compiledManifestUrl).origin;}catch{return false;}})();
  const native=typeof globalThis.PDA_httpGet==='function';
  const transports=[];
  // In PDA, GM_xmlhttpRequest(GET) delegates to PDA_httpGet. Do not retry the
@@ -21,17 +23,21 @@ function distTransports(url){
  return transports;
 }
 async function distRequest(url,name,transport,timeoutMs=DIST_DOWNLOAD_TIMEOUT_MS){
- const started=Date.now();let timer,settled=false,request,cancel=()=>{};
- const timeout=new Promise((_,reject)=>{timer=globalThis.setTimeout(()=>{if(settled)return;settled=true;try{cancel();}catch{}reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name,elapsed:Date.now()-started}));},timeoutMs);});
+ const started=Date.now();let timer,settled=false,nativePending=false,cancel=()=>{};
+ const nativeRequest={};
+ if(name==='PDA_httpGet'&&distStalledNative.size)throw distError('SLINK_DIST_NATIVE_BUSY','PDA HTTP is still responding to an earlier request.',{transport:name});
+ const timeout=new Promise((_,reject)=>{timer=globalThis.setTimeout(()=>{if(settled)return;settled=true;if(nativePending)distStalledNative.add(nativeRequest);try{cancel();}catch{}reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name,elapsed:Date.now()-started}));},timeoutMs);});
  const operation=(async()=>{
   let text,status=200;
   if(name==='PDA_httpGet'){
-   request=transport(url);cancel=()=>{try{request?.abort?.();}catch{}};
-   const response=await request;status=Number(response?.status||response?.statusCode||200);
+   nativePending=true;
+   let response;
+   try{response=await transport(url);}finally{nativePending=false;distStalledNative.delete(nativeRequest);}
+   status=Number(response?.status||response?.statusCode||200);
    text=String(response?.data??response?.responseText??'');
    if(response?.error)throw distError('SLINK_DIST_TRANSPORT_FAILED','PDA_httpGet failed.',{transport:name});
   }else if(name==='GM_xmlhttpRequest'){
-   text=await new Promise((resolve,reject)=>{let handle;try{handle=transport({method:'GET',url,timeout:timeoutMs,anonymous:true,withCredentials:false,onload:r=>r.status>=200&&r.status<300?resolve(String(r.responseText||'')):reject(distError('SLINK_DIST_HTTP_ERROR','HTTP '+r.status,{transport:name,status:r.status,retryAfter:r.responseHeaders||''})),onerror:()=>reject(distError('SLINK_DIST_TRANSPORT_FAILED','Network request failed.',{transport:name})),ontimeout:()=>reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name})),onabort:()=>reject(distError('SLINK_DIST_TIMEOUT','Download was cancelled.',{transport:name}))});}catch(error){reject(error);}request=handle;cancel=()=>handle?.abort?.();});
+   text=await new Promise((resolve,reject)=>{let handle;try{handle=transport({method:'GET',url,timeout:timeoutMs,anonymous:true,withCredentials:false,onload:r=>r.status>=200&&r.status<300?resolve(String(r.responseText||'')):reject(distError('SLINK_DIST_HTTP_ERROR','HTTP '+r.status,{transport:name,status:r.status,retryAfter:r.responseHeaders||''})),onerror:()=>reject(distError('SLINK_DIST_TRANSPORT_FAILED','Network request failed.',{transport:name})),ontimeout:()=>reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name})),onabort:()=>reject(distError('SLINK_DIST_TIMEOUT','Download was cancelled.',{transport:name}))});}catch(error){reject(error);}cancel=()=>handle?.abort?.();});
   }else{
    const controller=typeof AbortController==='function'?new AbortController():null;cancel=()=>controller?.abort();
    const response=await transport(url,{credentials:'omit',cache:'no-store',signal:controller?.signal});status=response.status;
@@ -43,44 +49,99 @@ async function distRequest(url,name,transport,timeoutMs=DIST_DOWNLOAD_TIMEOUT_MS
   if(!String(text).trim())throw distError('SLINK_DIST_NETWORK_ERROR','The server returned an empty bundle.',{transport:name});
   settled=true;return String(text);
  })();
- try{return await Promise.race([operation,timeout]);}finally{globalThis.clearTimeout(timer);}
+ try{return await Promise.race([operation,timeout]);}
+ catch(error){
+  if(error?.transport===name)throw error;
+  throw distError('SLINK_DIST_TRANSPORT_FAILED','The download transport failed before returning a usable response.',{
+   transport:name,elapsed:Date.now()-started,networkFailureClass:error?.name==='TypeError'?'TypeError':error?.name==='AbortError'?'AbortError':'Error'
+  });
+ }finally{globalThis.clearTimeout(timer);}
 }
 function distTransient(error){return !error?.status||error.status===408||error.status===429||error.status>=500||error.code==='SLINK_DIST_TIMEOUT'||error.code==='SLINK_DIST_NETWORK_ERROR'||error.code==='SLINK_DIST_TRANSPORT_FAILED'||error.code==='SLINK_DIST_SIZE_MISMATCH'||error.code==='SLINK_DIST_CHECKSUM_MISMATCH';}
 function distRetryDelay(error,attempt){if(error?.status===429){const raw=String(error.retryAfter||'').match(/(?:^|\r?\n)retry-after:\s*([^\r\n]+)/i)?.[1]||error.retryAfter;const seconds=Number(raw);if(Number.isFinite(seconds))return Math.min(5000,Math.max(0,seconds*1000));const date=Date.parse(raw||'');if(Number.isFinite(date))return Math.min(5000,Math.max(0,date-Date.now()));}return DIST_RETRY_DELAYS_MS[attempt]||0;}
-async function distFetch(url,timeoutMs=12000){
- const transports=distTransports(url);if(!transports.length)throw distError('SLINK_DIST_TRANSPORT_FAILED','No supported download transport is available.');
- const started=Date.now(),deadline=started+timeoutMs;let lastError;
- for(let attempt=0;attempt<transports.length;attempt++){
-  const remaining=deadline-Date.now();if(remaining<=0)break;
-  if(attempt){const delay=Math.min(distRetryDelay(lastError,attempt-1)+Math.random()*200,Math.max(0,deadline-Date.now()));if(delay)await new Promise(resolve=>globalThis.setTimeout(resolve,delay));}
-  const [name,transport]=transports[attempt];
-  try{return await distRequest(url,name,transport,Math.max(1,deadline-Date.now()));}
-  catch(error){lastError=error;error.attempt=attempt+1;error.elapsed=Date.now()-started;if(Date.now()>=deadline)break;if(!distTransient(error))throw error;}
- }
- lastError=lastError||distError('SLINK_DIST_TIMEOUT','Manifest retrieval exceeded its overall deadline.');
- lastError.failureCode=lastError.failureCode||lastError.code;lastError.code='SLINK_DIST_RETRIES_EXHAUSTED';lastError.elapsed=Date.now()-started;lastError.attempt=lastError.attempt||transports.length;throw lastError;
-}
-async function distCache(){try{return globalThis.caches?await globalThis.caches.open(DIST_CACHE_NAME):null;}catch{return null;}}
-async function distCached(url,bundle){const cache=await distCache();if(!cache)return null;const valid=async key=>{try{const response=await cache.match(key);if(!response)return null;const source=await response.text();return new TextEncoder().encode(source).byteLength===bundle.bytes&&await stageDigest(source)===bundle.sha256?source:null;}catch{return null;}};const current=await valid(url);if(current!==null)return current;try{await cache.delete(url);const filename=new URL(url).pathname.split('/').pop();for(const key of await cache.keys()){if(key.url===url)continue;let path;try{path=new URL(key.url).pathname;}catch{continue;}if(!path.endsWith('/'+filename))continue;const source=await valid(key);if(source===null)continue;await cache.put(url,new Response(source,{headers:{'Content-Type':'text/plain;charset=utf-8'}}));return source;}}catch{}return null;}
-async function distSave(url,source){const cache=await distCache();if(!cache)return;try{await cache.put(url,new Response(source,{headers:{'Content-Type':'text/plain;charset=utf-8'}}));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-DIST_MAX_CACHE_ENTRIES)))await cache.delete(key);}catch{}}
-async function distDownload(url,bundle,manifest){
- const prior=await distCached(url,bundle);if(prior!==null)return prior;
- if(distInFlight.has(url))return distInFlight.get(url);
- const task=(async()=>{let lastError,transports=distTransports();if(!transports.length)throw distError('SLINK_DIST_TRANSPORT_FAILED','No supported download transport is available.');
-  const started=Date.now();
-  for(let attempt=0;attempt<3;attempt++){
-   if(attempt)await new Promise(resolve=>globalThis.setTimeout(resolve,distRetryDelay(lastError,attempt-1)+Math.random()*200));
-   const [name,transport]=transports[attempt%transports.length];
-   try{const source=await distRequest(url,name,transport);const size=new TextEncoder().encode(source).byteLength;if(size!==bundle.bytes)throw distError('SLINK_DIST_SIZE_MISMATCH','Bundle size did not match the manifest.',{transport:name,expected:bundle.bytes,actual:size});if(await stageDigest(source)!==bundle.sha256)throw distError('SLINK_DIST_CHECKSUM_MISMATCH','Bundle SHA-256 did not match the manifest.',{transport:name});await distSave(url,source);return source;}catch(error){lastError=error;Object.assign(error,{attempt:attempt+1,expectedBytes:bundle.bytes,releaseId:manifest.releaseId,revision:manifest.revision,elapsed:Date.now()-started});if(!distTransient(error))throw error;}
+async function distFetch(url,timeoutMs=12000,verify){
+ const transports=distTransports(url);
+ if(!transports.length)throw distError('SLINK_DIST_TRANSPORT_FAILED','No supported download transport is available.');
+ const started=Date.now(),deadline=started+timeoutMs,transportAttempts=[];
+ const limit=verify?3:Math.max(2,transports.length);
+ let lastError;
+ for(let index=0;index<limit;index++){
+  const [name,transport]=transports[index%transports.length];
+  if(name==='PDA_httpGet'&&distStalledNative.size)continue;
+  if(index>=transports.length){
+   const delay=Math.min(distRetryDelay(lastError,index-transports.length),Math.max(0,deadline-Date.now())/4);
+   if(delay)await new Promise(resolve=>globalThis.setTimeout(resolve,delay));
   }
-  lastError.failureCode=lastError.code;lastError.code='SLINK_DIST_RETRIES_EXHAUSTED';lastError.bundle=url.split('/').pop();lastError.attempt=3;throw lastError;
- })().finally(()=>distInFlight.delete(url));distInFlight.set(url,task);return task;
+  const remaining=deadline-Date.now();
+  if(remaining<=0)break;
+  const attemptStart=Date.now();
+  try{
+   const source=await distRequest(url,name,transport,Math.ceil(remaining/(limit-index)));
+   if(verify)await verify(source,name);
+   return source;
+  }catch(error){
+   if(error.code==='SLINK_DIST_NATIVE_BUSY')continue;
+   lastError=error;
+   transportAttempts.push({transport:name,classification:error.code,elapsedMs:Date.now()-attemptStart,httpStatus:error.status??null,networkFailureClass:error.networkFailureClass??null});
+   Object.assign(error,{attempt:transportAttempts.length,elapsed:Date.now()-started,transportAttempts});
+   // An alternate transport can still work after an HTTP failure. Retry
+   // the same transport only when the failure was transient.
+   if(index>=transports.length-1&&!distTransient(error))throw error;
+  }
+ }
+ if(!lastError)throw distError('SLINK_DIST_TRANSPORT_FAILED','No download transport became available.',{attempt:0,transportAttempts});
+ lastError.failureCode=lastError.code;
+ lastError.code='SLINK_DIST_RETRIES_EXHAUSTED';
+ throw lastError;
+}
+let distCacheOpen;
+function distCache(){
+ if(!globalThis.caches)return null;
+ return distCacheOpen||=(Promise.resolve().then(()=>globalThis.caches.open(DIST_CACHE_NAME)).catch(()=>{
+  distCacheOpen=null;
+  return null;
+ }));
+}
+async function distCached(url,bundle){
+ const cache=await distCache();if(!cache)return null;
+ const valid=async key=>{
+  const response=await cache.match(key);
+  if(!response)return null;
+  const source=await response.text();
+  return new TextEncoder().encode(source).byteLength===bundle.bytes&&await stageDigest(source)===bundle.sha256?source:null;
+ };
+ const current=await valid(url);
+ if(current!==null)return current;
+ const filename=new URL(url).pathname.split('/').pop();
+ for(const key of await cache.keys()){
+  if(key.url===url||!new URL(key.url).pathname.endsWith('/'+filename))continue;
+  const source=await valid(key);
+  if(source!==null){void boundStartup(distSave(url,source),DIST_CACHE_TIMEOUT_MS).catch(()=>{});return source;}
+ }
+ return null;
+}
+async function distSave(url,source){const cache=await distCache();if(!cache)return;try{await cache.put(url,new Response(source,{headers:{'Content-Type':'text/plain;charset=utf-8'}}));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-DIST_MAX_CACHE_ENTRIES)))await cache.delete(key);}catch{}}
+async function distDownload(url,bundle){
+ if(distInFlight.has(url))return distInFlight.get(url);
+ const task=(async()=>{
+  const prior=await boundStartup(distCached(url,bundle),DIST_CACHE_TIMEOUT_MS).catch(()=>null);
+  if(prior!==null)return prior;
+  const source=await distFetch(url,DIST_DOWNLOAD_TIMEOUT_MS,async(source,transport)=>{
+   const size=new TextEncoder().encode(source).byteLength;
+   if(size!==bundle.bytes)throw distError('SLINK_DIST_SIZE_MISMATCH','Bundle size did not match the manifest.',{transport,expected:bundle.bytes,actual:size});
+   if(await stageDigest(source)!==bundle.sha256)throw distError('SLINK_DIST_CHECKSUM_MISMATCH','Bundle SHA-256 did not match the manifest.',{transport});
+  });
+  void boundStartup(distSave(url,source),DIST_CACHE_TIMEOUT_MS).catch(()=>{});
+  return source;
+ })().finally(()=>distInFlight.delete(url));
+ distInFlight.set(url,task);
+ return task;
 }
 async function readSourceManifest(timeoutMs=0){
  const key=compiledManifestUrl;let request=manifestInFlight.get(key);if(!request){request=distFetch(compiledManifestUrl+'?t='+Date.now(),timeoutMs||12000).finally(()=>manifestInFlight.delete(key));manifestInFlight.set(key,request);}
  let text;
- try{text=await (timeoutMs?boundStartup(request,timeoutMs):request);}catch(error){
-  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR',launcherVersion:DIST_LAUNCHER_VERSION,releaseId:null,revision:null,bundle:'manifest.json',expectedBytes:null,transport:error?.transport||null,attempt:error?.attempt||1,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,verifiedBundles:0,totalBundles:0,cachedRuntimeAvailable:false,fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1)};
+ try{text=await request;}catch(error){
+  error.diagnostic={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR',launcherVersion:DIST_LAUNCHER_VERSION,startupAttemptId:globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__?.startupAttemptId,releaseId:null,revision:null,bundle:'manifest.json',expectedBytes:null,transport:error?.transport||null,transportAttempts:error?.transportAttempts||[],attempt:error?.attempt??0,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,verifiedBundles:0,totalBundles:0,cachedRuntimeAvailable:false,fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1)};
   throw error;
  }
  let manifest;
@@ -120,7 +181,6 @@ function cachedDistributionParts(cached,runtimeCount){
  return [...parts,source.slice(offset),...cached.addonSources];
 }
 async function fetchBundle(manifest,cached){
- globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__=null;
  if(!globalThis.crypto?.subtle)throw Error('SLINK cannot verify distribution files because SHA-256 is unavailable.');
  manifest=manifest||await readSourceManifest();
  const releaseRoot=new URL('releases/'+manifest.releaseId+'/',compiledManifestUrl);
@@ -140,21 +200,20 @@ async function fetchBundle(manifest,cached){
      sources[index]=cachedParts[index];
      continue;
     }
-    const source=await distDownload(new URL(bundle.path,releaseRoot).href,bundle,manifest);
+    const source=await distDownload(new URL(bundle.path,releaseRoot).href,bundle);
     sources[index]=source;
    }catch(error){
     failed=true;
     const code=error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR';
-    const diagnostic={code:error?.code||code,classification:code,launcherVersion:DIST_LAUNCHER_VERSION,
+    const diagnostic={code:error?.code||code,classification:code,launcherVersion:DIST_LAUNCHER_VERSION,startupAttemptId:globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__?.startupAttemptId,
      releaseId:manifest.releaseId,revision:manifest.revision,bundle:bundle.path,expectedBytes:bundle.bytes,
-     transport:error?.transport||null,attempt:error?.attempt||1,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,
+     transport:error?.transport||null,transportAttempts:error?.transportAttempts||[],attempt:error?.attempt??0,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,
      verifiedBundles:sources.filter(source=>typeof source==='string').length,totalBundles:sources.length,
-     cachedRuntimeAvailable:Boolean(cached),fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1||error?.transport&&error.transport!=='PDA_httpGet')};
+     cachedRuntimeAvailable:Boolean(cached),fallbackOrRetryAttempted:Boolean(error?.attempt>1)};
     diagnostic.summary=String(error?.message||'Bundle download failed.').replace(/([?&](?:key|api_key|token)=)[^&#\s]+/gi,'$1[redacted]').slice(0,300);
-    globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__=diagnostic;
     error.diagnostic=diagnostic;
     error.message='SLINK could not finish downloading '+bundle.path+'. '+diagnostic.verifiedBundles+' of '+diagnostic.totalBundles+' bundles verified. '+(error?.message||'Download failed.')+' '+diagnostic.attempt+' attempt'+(diagnostic.attempt===1?'':'s')+' made.';
-    throw Error('SLINK distribution '+manifest.releaseId+'/'+bundle.path+': '+(error?.message||'Bundle download failed.'));
+    throw error;
    }
   }
  }));

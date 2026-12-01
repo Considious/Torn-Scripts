@@ -8,13 +8,14 @@ const current={apiKey:'synthetic-retained-key',settings:{theme:'halloween-2026',
 const plain=value=>JSON.parse(JSON.stringify(value));
 function fixture({broken=false,locks=true,kind='row'}={}){
  const records=new Map([['data',broken?plain(current):{settings:{theme:'legacy'},apiKey:'legacy'}],['ui',{minimized:true}],['targets',{ids:[123]}]]),calls=[];
- let tail=Promise.resolve(),dropPart=false,dropHeader=false,quota=false,dropDelete=false;
+ const queues=new Map();
+ let dropPart=false,dropHeader=false,quota=false,dropDelete=false;
  const failure=()=>Object.assign(Error(kind==='row'?"DatabaseException(Row too big to fit into CursorWindow requiredPos=0, totalRows=1) sql 'SELECT value FROM script_storage WHERE sid = ? AND key = ?'":kind==='quota'?'QuotaExceeded':'Unrelated database failure'),{code:kind==='row'?'DatabaseException':kind});
  const get=async key=>{calls.push(['get',key]);const value=records.get(key)??null;
   if((key==='data'&&broken)||Buffer.byteLength(JSON.stringify(value),'utf8')>140000)throw failure();return plain(value);};
  const set=async(key,value)=>{calls.push(['set',key]);if(quota&&key.includes(':part:')){quota=false;throw Object.assign(Error('QuotaExceeded'),{code:'QuotaExceeded'});}if(dropPart&&key.includes(':part:')){dropPart=false;return;}if(dropHeader&&key.includes(':record:')&&!key.includes(':part:')){dropHeader=false;return;}records.set(key,plain(value));};
  const store={get,set,getMany:async keys=>Object.fromEntries(await Promise.all(keys.map(async k=>[k,await get(k)]))),setMany:async values=>{for(const [k,v]of Object.entries(values))await set(k,v);},list:async()=>[...records.keys()],usage:async()=>({used:5000000,quota:10485760}),loadAll:async()=>{calls.push(['loadAll']);throw failure();},delete:async key=>{calls.push(['delete',key]);assert(key==='data'||key.startsWith('data:manual-recovery:'),'Only SLINK settings may be deleted');if(!dropDelete)records.delete(key);}};
- const navigator=locks?{locks:{request:(_name,run)=>{const result=tail.catch(()=>{}).then(run);tail=result.catch(()=>{});return result;}}}:{};
+ const navigator=locks?{locks:{request:(name,run)=>{const result=(queues.get(name)||Promise.resolve()).then(run);queues.set(name,result.catch(()=>{}));return result;}}}:{};
  const adapter=()=>{const context=vm.createContext({PDA_storage:store,n:'data',i:'stats',l:'ui',c:'snoozes',isRecord:v=>!!v&&typeof v==='object'&&!Array.isArray(v),TextEncoder,globalThis:{crypto:webcrypto,navigator,setTimeout,clearTimeout}});vm.runInContext(source,context);return context.nativeStorage();};
  return {records,calls,adapter,set dropPart(v){dropPart=v;},set dropHeader(v){dropHeader=v;},set quota(v){quota=v;},set dropDelete(v){dropDelete=v;}};
 }
