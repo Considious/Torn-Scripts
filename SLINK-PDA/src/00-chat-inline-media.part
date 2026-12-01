@@ -391,9 +391,10 @@
             style?.remove();style=null;root=next;pressed=new WeakMap();lastPress=null;
             if(!root)return;
             style=document.createElement('style');
+            const quoteStyle='background-color:#34465b;color:#f5f7fa';
             style.textContent=highlight
-                ?'[data-slink-chat-quote]::highlight(slink-reply-quote){color:color-mix(in srgb,currentColor 72%,transparent)}'
-                :'[data-slink-chat-quote]::first-line{color:color-mix(in srgb,currentColor 72%,transparent)}';
+                ?'[data-slink-chat-quote]::highlight(slink-reply-quote){'+quoteStyle+'}'
+                :'[data-slink-chat-quote]::first-line{'+quoteStyle+'}';
             style.textContent+=' [data-slink-chat-reply]{position:fixed;z-index:2147483601;box-sizing:border-box;white-space:nowrap;padding:3px 7px;min-height:22px;border:1px solid var(--slt-border,#507aa2);border-radius:5px;background:var(--slt-control,#1b64a2);color:var(--slt-text,white);font:600 12px system-ui;cursor:pointer} [data-slink-chat-reply][hidden]{display:none!important}';
             document.head.append(style);
             if(highlight)global.CSS.highlights.set(highlightName,highlight);
