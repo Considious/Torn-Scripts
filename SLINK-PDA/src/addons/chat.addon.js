@@ -54,9 +54,10 @@
     observer?.disconnect();
     discovery?.();
     discovery=null;
-    if (!enabled || !activity.eligible()) { motePicker?.close(); activity.cancel(scanTimer); scanTimer=null; closeMenu(); return; }
+    if (!enabled || !activity.eligible()) { motePicker?.close(); replyTools?.sync(null); activity.cancel(scanTimer); scanTimer=null; closeMenu(); return; }
     observedChat=document.getElementById('chatRoot');
-    if(observedChat)observer.observe(observedChat,{childList:true,subtree:true});
+    replyTools?.sync(observedChat);
+    if(observedChat)observer.observe(observedChat,{childList:true,subtree:true,characterData:true});
     // Newsletter is the only tool that needs page-content discovery. Ordinary
     // attacks/crimes must not make us search every inserted gameplay subtree.
     if(isNewsletterPage()||!observedChat)observer.observe(document.documentElement,{childList:true,subtree:true});
@@ -76,6 +77,7 @@
     observer = new MutationObserver(mutations => {
       if (!activity.eligible()) return;
       if(document.getElementById('chatRoot')!==observedChat){syncActivity();return;}
+      replyTools?.update(mutations);
       if (menuChatRoot && !menuChatRoot.isConnected) closeMenu();
       const selector = CHAT_ROOT_SELECTOR + ',' + CHAT_HEADER_DISCOVERY_SELECTOR + ',' + COMPOSER_SELECTOR + ',[data-testid="editor-root"]';
       if (mutations.some(mutation=>mutation.target?.closest?.(CHAT_HEADER_SELECTOR)) || mutations.some(mutation => !mutation.target?.closest?.('[class*="message___"],[class*="senderContainer___"]')&&[...(mutation.addedNodes || [])].some(node => node.nodeType === 1 && (node.matches?.(selector) || node.querySelector?.(selector))))) scheduleScan();
@@ -98,23 +100,29 @@
   });
 
 
+  function chatContextFor(target) {
+    const chat=target?.closest?.('#chatRoot');
+    const known=target?.closest?.(CHAT_ROOT_SELECTOR);
+    if(known)return known;
+    if(!chat)return null;
+    for(let node=target.parentElement;node&&node!==chat;node=node.parentElement){
+      const header=node.querySelector(CHAT_HEADER_DISCOVERY_SELECTOR);
+      if(header&&minimizeControl(header)){
+        const candidate=chatRootFromHeader(header);
+        if(candidate?.contains(target))return candidate;
+      }
+    }
+    return null;
+  }
+
   function shortcutComposer(event) {
     const composer=event.target;
     if(!enabled||!activity.eligible()||event.isComposing||!composer?.matches?.('textarea'))return null;
-    const chat=composer.closest('#chatRoot');
-    let root=composer.closest(CHAT_ROOT_SELECTOR);
-    if(!root&&chat){
-      for(let node=composer.parentElement;node&&node!==chat;node=node.parentElement){
-        const header=node.querySelector(CHAT_HEADER_DISCOVERY_SELECTOR);
-        if(header&&minimizeControl(header)){
-          const candidate=chatRootFromHeader(header);
-          if(candidate&&contextComposer(candidate)===composer){root=candidate;break;}
-        }
-      }
-    }
+    const root=chatContextFor(composer);
     return root&&contextComposer(root)===composer?{root,composer}:null;
   }
 
+  const replyTools=globalThis.SLINK_CHAT_MEDIA?.createChatReplies({contextFor:chatContextFor,composerFor:contextComposer,write:setComposerContent});
   const motePicker=globalThis.SLINK_CHAT_MEDIA?.createMotePicker({write:setComposerContent});
   document.addEventListener('keydown',event=>{
     if(motePicker?.keydown(event))return;
