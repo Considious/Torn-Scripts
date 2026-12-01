@@ -54,7 +54,7 @@
     observer?.disconnect();
     discovery?.();
     discovery=null;
-    if (!enabled || !activity.eligible()) { activity.cancel(scanTimer); scanTimer=null; closeMenu(); return; }
+    if (!enabled || !activity.eligible()) { motePicker?.close(); activity.cancel(scanTimer); scanTimer=null; closeMenu(); return; }
     observedChat=document.getElementById('chatRoot');
     if(observedChat)observer.observe(observedChat,{childList:true,subtree:true});
     // Newsletter is the only tool that needs page-content discovery. Ordinary
@@ -115,7 +115,9 @@
     return root&&contextComposer(root)===composer?{root,composer}:null;
   }
 
+  const motePicker=globalThis.SLINK_CHAT_MEDIA?.createMotePicker({write:setComposerContent});
   document.addEventListener('keydown',event=>{
+    if(motePicker?.keydown(event))return;
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Enter',' '].includes(event.key))return;
     const match=/^\s*\/(gif|sticker|emote)\s*$/i.exec(event.target?.value||'');
     if(!match)return;
@@ -131,13 +133,14 @@
   },true);
 
   document.addEventListener('input',event=>{
-    if(!event.isTrusted||event.isComposing||!String(event.target?.value||'').includes(':'))return;
+    if(!event.isTrusted||event.isComposing)return;
     const target=shortcutComposer(event);
-    if(!target)return;
+    if(!target){motePicker?.close();return;}
     const {composer}=target,text=composer.value,end=composer.selectionStart;
     const token=/(?:^|\s)(:[a-z0-9_-]+\.[a-z0-9_-]+:)$/i.exec(text.slice(0,end))?.[1];
     const entry=token&&globalThis.SLINK_CHAT_MEDIA?.firstMote(token);
-    if(!entry)return;
+    if(!entry){motePicker?.update(composer);return;}
+    motePicker?.close();
     const mote={row:entry.row,start:end-token.length};
     const url=mote.row.imageUrl;
     setComposerContent(composer,text.slice(0,mote.start)+url+text.slice(end));

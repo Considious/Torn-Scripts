@@ -46,6 +46,126 @@
         return null;
     }
 
+
+    function motePrefix(composer) {
+        const end=composer.selectionStart;
+        if(end!==composer.selectionEnd||end===null)return null;
+        const match=/(?:^|\s):([a-z][a-z0-9_-]{0,39})(?:\.([a-z0-9_-]{0,40}))?$/i.exec(composer.value.slice(0,end));
+        if(!match||/[a-z0-9_.:-]/i.test(composer.value.charAt(end)))return null;
+        const group=match[1].toLowerCase(),query=(match[2]||'').toLowerCase();
+        return {start:end-group.length-1-(match[2]===undefined?0:query.length+1),end,group,query};
+    }
+
+    function moteSuggestions({group,query}) {
+        const rank=row=>{
+            const [namespace,slug]=row.shortcode.slice(1,-1).toLowerCase().split('.');
+            if(!namespace.startsWith(group))return -1;
+            if(!query||slug===query)return 0;
+            if(slug.startsWith(query))return 1;
+            return (slug+' '+row.title.toLowerCase()).split(/[^a-z0-9]+/).some(part=>part.startsWith(query))?2:-1;
+        };
+        return [...motes.values()].map(row=>({row,rank:rank(row)})).filter(item=>item.rank>=0)
+            .sort((a,b)=>a.rank-b.rank).slice(0,6).map(item=>item.row);
+    }
+
+    function createMotePicker({write,document=global.document}) {
+        let composer=null,host=null,list=null,notice=null,model=null,rows=[],selected=0,previous,events;
+        const listId='slink-mote-suggestions';
+        const attributes=['aria-controls','aria-activedescendant'];
+        function close(){
+            events?.abort();events=null;host?.remove();host=null;
+            if(composer)for(const name of attributes){
+                if(previous[name]===null)composer.removeAttribute(name);else composer.setAttribute(name,previous[name]);
+            }
+            composer=null;rows=[];
+        }
+        function place(){
+            if(!composer?.isConnected||!composer.getClientRects().length){close();return;}
+            const rect=composer.getBoundingClientRect(),viewport=global.visualViewport;
+            const left=viewport?.offsetLeft||0,top=viewport?.offsetTop||0;
+            const w=viewport?.width||global.innerWidth,h=viewport?.height||global.innerHeight;
+            const width=Math.max(0,Math.min(290,w-16,Math.max(180,rect.width)));
+            const above=rect.top-top-8,below=top+h-rect.bottom-8,useAbove=above>=120||above>=below;
+            const max=Math.max(0,Math.min(216,useAbove?above:below));
+            if(max<32||width<80){close();return;}
+            host.style.width=width+'px';
+            host.style.left=Math.max(left+8,Math.min(rect.left,left+w-width-8))+'px';
+            host.style.maxHeight=max+'px';
+            host.style.top=(useAbove?rect.top-host.offsetHeight-5:rect.bottom+5)+'px';
+        }
+        function highlight(index){
+            selected=index;
+            const options=[...list.children];
+            for(let i=0;i<options.length;i++)options[i].setAttribute('aria-selected',String(i===index));
+            if(options[index]){
+                composer.setAttribute('aria-activedescendant',options[index].id);
+                const option=options[index],top=option.offsetTop;
+                if(top<host.scrollTop)host.scrollTop=top;
+                else if(top+option.offsetHeight>host.scrollTop+host.clientHeight)host.scrollTop=top+option.offsetHeight-host.clientHeight;
+            }else composer.removeAttribute('aria-activedescendant');
+        }
+        function choose(index){
+            const row=rows[index],input=composer,match=input&&motePrefix(input);
+            if(!row||!match||match.end!==model.end||match.group!==model.group||match.query!==model.query){close();return false;}
+            const after=input.value.slice(match.end),gap=!after||!/^\s/.test(after)?' ':'';
+            const before=input.value.slice(0,match.start),value=before+row.imageUrl+gap+after;
+            const caret=before.length+row.imageUrl.length+gap.length;
+            close();write(input,value);input.setSelectionRange(caret,caret);
+            return true;
+        }
+        function open(input){
+            close();composer=input;
+            previous=Object.fromEntries(attributes.map(name=>[name,input.getAttribute(name)]));
+            host=document.createElement('div');host.dataset.slinkMoteSuggestions='';
+            host.style.cssText='position:fixed;z-index:2147483600;overflow:auto;overscroll-behavior:contain';
+            host.innerHTML='<style>[data-slink-mote-suggestions]{box-sizing:border-box;background:var(--slt-surface,var(--slink-bg-panel,#24252d));color:var(--slt-text,var(--slink-text,#f5f5f7));border:1px solid var(--slt-border,var(--slink-border,#747782));border-radius:8px;box-shadow:0 4px 14px #0007;font:13px system-ui}[data-slink-mote-suggestions] [data-options]{display:grid;padding:3px}[data-slink-mote-suggestions] [data-options]:empty{display:none}[data-slink-mote-suggestions] button{display:flex;align-items:center;gap:7px;width:100%;min-height:30px;padding:4px 6px;text-align:left;border:1px solid transparent;border-radius:4px;background:transparent;color:inherit;font:inherit;cursor:pointer}[data-slink-mote-suggestions] button[aria-selected="true"],[data-slink-mote-suggestions] button:hover{background:var(--slt-control,var(--slink-bg-control,#383a46));border-color:var(--slt-accent,var(--slink-accent,#cba9fa))}[data-slink-mote-suggestions] img{width:25px;height:25px;object-fit:contain}[data-slink-mote-suggestions] small{margin-inline-start:auto}[data-slink-mote-suggestions] p{margin:0;padding:8px}[data-slink-mote-suggestions] p:empty{display:none}</style><div data-options role="listbox" aria-label="Slinkmotes"></div><p role="status"></p>';
+            list=host.querySelector('[data-options]');list.id=listId;notice=host.querySelector('p');
+            // Keep focus in the draft while the list handles clicks and taps.
+            host.addEventListener('pointerdown',event=>event.preventDefault());
+            document.body.append(host);input.setAttribute('aria-controls',listId);
+            events=new global.AbortController();const signal=events.signal;
+            input.addEventListener('blur',close,{signal});
+            document.addEventListener('pointerdown',event=>{
+                if(event.target!==composer&&!host?.contains(event.target))close();
+            },{signal,capture:true});
+            global.addEventListener('scroll',place,{signal,capture:true,passive:true});
+            global.addEventListener('resize',place,{signal});
+            global.visualViewport?.addEventListener('resize',place,{signal});
+            global.visualViewport?.addEventListener('scroll',place,{signal});
+        }
+        function update(input){
+            const match=input&&motePrefix(input);
+            if(!match){close();return;}
+            const matches=moteSuggestions(match),known=['jack-o-slink','gobfather'].some(name=>name.startsWith(match.group));
+            if(!matches.length&&(!known||match.group.length<2)){close();return;}
+            if(composer!==input)open(input);
+            model=match;rows=matches;
+            list.replaceChildren(...rows.map((row,i)=>{
+                const option=document.createElement('button');option.type='button';option.tabIndex=-1;option.id=listId+'-'+i;option.setAttribute('role','option');
+                const url=row.previewUrl||(!row.animated?row.imageUrl:'');
+                if(url){const image=document.createElement('img');image.alt='';image.referrerPolicy='no-referrer';image.src=url;option.append(image);}
+                const title=document.createElement('span');title.textContent=row.title;
+                const code=document.createElement('small');code.textContent=row.shortcode;option.append(title,code);
+                option.onclick=()=>choose(i);return option;
+            }));
+            notice.textContent=rows.length?'':motes.size?'No matching Slinkmotes.':'No Slinkmotes have been published yet.';
+            place();if(host)highlight(0);
+        }
+        function keydown(event){
+            if(!host||event.target!==composer||event.isComposing||event.defaultPrevented)return false;
+            if(event.key==='Escape'){close();}
+            else if(rows.length&&['ArrowUp','ArrowDown','Enter','Tab'].includes(event.key)&&!event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey){
+                if(event.key==='ArrowUp'||event.key==='ArrowDown')highlight((selected+rows.length+(event.key==='ArrowDown'?1:-1))%rows.length);
+                else if(!choose(selected))return false;
+            }else{
+                if(['ArrowLeft','ArrowRight','Home','End'].includes(event.key))close();
+                return false;
+            }
+            event.preventDefault();event.stopImmediatePropagation();return true;
+        }
+        return {update,keydown,close};
+    }
+
     // Detect direct images, GIFs, and Giphy page links
     function getMediaUrl(rawText) {
         if (!rawText) return null;
@@ -254,6 +374,6 @@
   const api={sync,refresh,stop(){stopped=true;generation++;unsubscribe?.();cleanup();}};
   document.__slinkInlineChatMedia=api;return api;
  }
- global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl,searchMotes,firstMote});
+ global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl,searchMotes,firstMote,createMotePicker});
 })(globalThis);
 
