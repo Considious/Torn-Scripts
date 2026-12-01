@@ -33,6 +33,45 @@
         typeof row.title==='string' && typeof row.imageUrl==='string' && directImage.test(row.imageUrl) &&
         (!row.previewUrl||(typeof row.previewUrl==='string'&&directImage.test(row.previewUrl)))
     ).map(row=>[row.shortcode.toLowerCase(),row]));
+    const motePacks=Object.freeze({
+        gobfather:Object.freeze({name:'GobFather',permission:'Candy Cartel',scope:'slink.theme.candy-cartel'}),
+        'jack-o-slink':Object.freeze({name:'Jack O’ Slink',permission:'Halloween 2026',scope:'slink.theme.halloween'})
+    });
+    const moteOrigin='https://slinkwarworker.richard-johnson554.workers.dev';
+    let loadingMotes;
+    function loadMotes(){
+        if(motes.size)return Promise.resolve();
+        if(loadingMotes)return loadingMotes;
+        loadingMotes=Promise.resolve().then(()=>global.SLINK_PDA_PLUGIN_API.loadStickerCatalog()).then(value=>{
+            if(value?.schema!==1||!Array.isArray(value.rows)||!value.rows.length||value.rows.length>512)throw Error('Slinkmotes catalog is invalid.');
+            const rows=new Map();
+            for(const row of value.rows){
+                const match=typeof row?.shortcode==='string'&&/^:([a-z0-9-]+)\.([a-z0-9-]+):$/.exec(row.shortcode);
+                const pack=match?.[1];
+                const family=Object.hasOwn(motePacks,pack)&&motePacks[pack];
+                const asset=typeof row?.image==='string'&&/^assets\/stickers\/([a-z0-9-]+)\/[a-z0-9-]+\.[a-f0-9]{64}\.(gif|png|webp)$/.exec(row.image);
+                const still=typeof row?.preview==='string'&&/^assets\/stickers\/([a-z0-9-]+)\/[a-z0-9-]+\.[a-f0-9]{64}\.(png|webp)$/.exec(row.preview);
+                if(!family||asset?.[1]!==pack||row.preview!==null&&still?.[1]!==pack||
+                    typeof row.title!=='string'||!row.title.trim()||row.title.length>90||rows.has(row.shortcode))throw Error('Slinkmotes catalog contains an invalid sticker.');
+                rows.set(row.shortcode,Object.freeze({...family,pack,shortcode:row.shortcode,title:row.title,
+                    animated:asset[2]==='gif',imageUrl:moteOrigin+'/api/'+row.image,
+                    previewUrl:still?moteOrigin+'/api/'+row.preview:''}));
+            }
+            for(const [code,row] of rows)motes.set(code,row);
+        }).finally(()=>{loadingMotes=null;});
+        return loadingMotes;
+    }
+    async function authorizeMote(row){
+        if(!row.pack)return true;
+        const api=global.SLINK_PDA_PLUGIN_API;
+        const pack=Object.hasOwn(motePacks,row.pack)&&motePacks[row.pack];
+        if(!pack)throw Error('Unknown Slinkmotes pack.');
+        if(!api||api.moduleMonitoringEnabled('chat')===false)throw Error('SLINK Chat is switched off.');
+        await api.ensurePermission(false);
+        if(api.moduleMonitoringEnabled('chat')===false||!api.hasScope('slink.qol.chat'))throw Error('Chat permission is required.');
+        if(!api.hasScope(pack.scope))throw Error('Requires '+pack.permission+' to send.');
+        return true;
+    }
     function searchMotes(query='') {
         const term=query.trim().toLowerCase();
         return [...motes.values()].filter(row=>!term||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term));
@@ -41,7 +80,7 @@
         if(!motes.size||!text?.includes(':'))return null;
         for(const match of text.matchAll(motePattern)){
             const row=motes.get(match[2].toLowerCase());
-            if(row)return {row,token:match[2],start:match.index+match[1].length};
+            if(row&&!row.pack)return {row,token:match[2],start:match.index+match[1].length};
         }
         return null;
     }
@@ -68,11 +107,12 @@
             .sort((a,b)=>a.rank-b.rank).slice(0,6).map(item=>item.row);
     }
 
-    function createMotePicker({write,document=global.document}) {
-        let composer=null,host=null,list=null,notice=null,model=null,rows=[],selected=0,previous,events;
+    function createMotePicker({write,canUse=()=>false,document=global.document}) {
+        let composer=null,host=null,list=null,notice=null,model=null,rows=[],selected=0,previous,events,generation=0;
         const listId='slink-mote-suggestions';
         const attributes=['aria-controls','aria-activedescendant'];
         function close(){
+            generation++;
             events?.abort();events=null;host?.remove();host=null;
             if(composer)for(const name of attributes){
                 if(previous[name]===null)composer.removeAttribute(name);else composer.setAttribute(name,previous[name]);
@@ -107,10 +147,22 @@
         function choose(index){
             const row=rows[index],input=composer,match=input&&motePrefix(input);
             if(!row||!match||match.end!==model.end||match.group!==model.group||match.query!==model.query){close();return false;}
-            const after=input.value.slice(match.end),gap=!after||!/^\s/.test(after)?' ':'';
-            const before=input.value.slice(0,match.start),value=before+row.imageUrl+gap+after;
-            const caret=before.length+row.imageUrl.length+gap.length;
-            close();write(input,value);input.setSelectionRange(caret,caret);
+            if(row.pack&&!canUse(row)){notice.textContent='Requires '+row.permission+' to send.';return true;}
+            const draft=input.value,ticket=generation;
+            const insert=()=>{
+                if(ticket!==generation||input!==composer||input.value!==draft||
+                    input.selectionStart!==match.end||input.selectionEnd!==match.end)return;
+                const after=draft.slice(match.end),gap=!after||!/^\s/.test(after)?' ':'';
+                const before=draft.slice(0,match.start),value=before+row.imageUrl+gap+after;
+                const caret=before.length+row.imageUrl.length+gap.length;
+                close();write(input,value);input.setSelectionRange(caret,caret);
+            };
+            if(row.pack){
+                void authorizeMote(row).then(allowed=>{
+                    if(allowed===true)insert();
+                    else if(ticket===generation&&notice)notice.textContent='Requires '+row.permission+' to send.';
+                }).catch(error=>{if(ticket===generation&&notice)notice.textContent=error.message;});
+            }else insert();
             return true;
         }
         function open(input){
@@ -136,7 +188,20 @@
         function update(input){
             const match=input&&motePrefix(input);
             if(!match){close();return;}
-            const matches=moteSuggestions(match),known=['jack-o-slink','gobfather'].some(name=>name.startsWith(match.group));
+            const known=Object.keys(motePacks).some(name=>name.startsWith(match.group));
+            if(!motes.size&&known&&match.group.length>=2){
+                const draft=input.value;
+                if(composer!==input)open(input);
+                const current=++generation;
+                rows=[];list.replaceChildren();
+                notice.textContent='Loading Slinkmotes…';
+                place();
+                void loadMotes().then(()=>{
+                    if(current===generation&&input===composer&&input.value===draft)update(input);
+                }).catch(error=>{if(current===generation&&notice)notice.textContent=error.message;});
+                return;
+            }
+            const matches=moteSuggestions(match);
             if(!matches.length&&(!known||match.group.length<2)){close();return;}
             if(composer!==input)open(input);
             model=match;rows=matches;
@@ -145,7 +210,7 @@
                 const url=row.previewUrl||(!row.animated?row.imageUrl:'');
                 if(url){const image=document.createElement('img');image.alt='';image.referrerPolicy='no-referrer';image.src=url;option.append(image);}
                 const title=document.createElement('span');title.textContent=row.title;
-                const code=document.createElement('small');code.textContent=row.shortcode;option.append(title,code);
+                const code=document.createElement('small');code.textContent=row.pack&&!canUse(row)?'Requires '+row.permission:row.shortcode;option.append(title,code);
                 option.onclick=()=>choose(i);return option;
             }));
             notice.textContent=rows.length?'':motes.size?'No matching Slinkmotes.':'No Slinkmotes have been published yet.';
@@ -646,6 +711,6 @@
   const api={sync,refresh,stop(){stopped=true;generation++;unsubscribe?.();cleanup();}};
   document.__slinkInlineChatMedia=api;return api;
  }
- global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl,searchMotes,firstMote,createMotePicker,createChatReplies});
+ global.SLINK_CHAT_MEDIA=Object.freeze({mount,getMediaUrl,loadMotes,searchMotes,firstMote,authorizeMote,createMotePicker,createChatReplies});
 })(globalThis);
 

@@ -49,6 +49,7 @@
   let inlineMedia = null;
   let enabled = false;
   const activity = globalThis.SLINK_PDA_PAGE_ACTIVITY;
+  const canUseMote=row=>!row.pack||Boolean(enabled&&pluginApi?.hasScope('slink.qol.chat')&&pluginApi.hasScope(row.scope));
   function syncActivity() {
     inlineMedia?.sync();
     observer?.disconnect();
@@ -126,7 +127,7 @@
   }
 
   const replyTools=globalThis.SLINK_CHAT_MEDIA?.createChatReplies({contextFor:chatContextFor,composerFor:contextComposer,write:setComposerContent});
-  const motePicker=globalThis.SLINK_CHAT_MEDIA?.createMotePicker({write:setComposerContent});
+  const motePicker=globalThis.SLINK_CHAT_MEDIA?.createMotePicker({write:setComposerContent,canUse:canUseMote});
   document.addEventListener('keydown',event=>{
     if(motePicker?.keydown(event))return;
     if(event.defaultPrevented||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||!['Enter',' '].includes(event.key))return;
@@ -509,7 +510,7 @@
     menu.hidden = true;
     menu.addEventListener('pointerdown', (event) => event.stopPropagation());
     menuMacros=document.createElement('div');menuMacros.dataset.ccbMacros='';
-    windowMedia=globalThis.SLINK_CHAT_WINDOW_MEDIA?.({menu,macros:menuMacros,send:sendMediaToChat,isActive:()=>enabled&&activity.eligible()&&!!menuChatRoot?.isConnected,layout:()=>{if(menuChatRoot)positionMenu(menuChatRoot);}});
+    windowMedia=globalThis.SLINK_CHAT_WINDOW_MEDIA?.({menu,macros:menuMacros,send:sendMediaToChat,canUseMote,isActive:()=>enabled&&activity.eligible()&&!!menuChatRoot?.isConnected,layout:()=>{if(menuChatRoot)positionMenu(menuChatRoot);}});
     if(!windowMedia)menu.append(menuMacros);
     document.body.appendChild(menu);
     return menu;
@@ -783,10 +784,16 @@
   }
 
   // Explicit user-clicked media send. No scheduled sends or clipboard step.
-  async function sendMediaToChat(url) {
+  async function sendMediaToChat(url,mote) {
     const target=menuChatRoot,composer=contextComposer(target);
     if(sending||!enabled||!activity.eligible()||!target?.isConnected||!composer)throw Error('Open the chat and try again.');
     if(!/^https?:\/\//i.test(url))throw Error('This media link is unavailable.');
+    if(mote?.pack){
+      const generation=activity.token();
+      if(await globalThis.SLINK_CHAT_MEDIA.authorizeMote(mote)!==true)throw Error('Requires '+mote.permission+' to send.');
+      if(sending||!enabled||!activity.current(generation)||menuChatRoot!==target||menu?.hidden||!composer.isConnected)
+        throw Error('The chat changed. Open it and try again.');
+    }
     const draft=contextContent(target,composer).trim();
     if(draft&&!window.confirm('Send your existing draft together with this image?'))throw Error('Not sent. Your draft is unchanged.');
     const button=contextSendButton(target,composer);
@@ -797,7 +804,7 @@
       // Same native setter/input/change path used by the original GIF script.
       setContextContent(target,composer,message);
       const ready=await waitForEnabledSend(button);
-      if(!ready||!enabled||!activity.eligible()||menuChatRoot!==target||menu?.hidden||!composer.isConnected||contextContent(target,composer)!==message)
+      if(!ready||!enabled||!activity.eligible()||menuChatRoot!==target||menu?.hidden||!composer.isConnected||contextContent(target,composer)!==message||(mote?.pack&&!canUseMote(mote)))
         throw Error('Not sent. The chat changed or Send is unavailable.');
       button.click();
     }finally{sending=false;}

@@ -103,13 +103,16 @@
         if(row.mp4){if(!video){video=document.createElement('video');video.muted=true;video.loop=true;video.playsInline=true;video.preload='none';video.src=row.mp4;image.replaceWith(video);}if(video.paused){stopMedia();void video.play().catch(()=>{status.textContent='Preview unavailable. You can still copy the link.';});}else video.pause();}
         else if(image.dataset.playing){image.src=still;delete image.dataset.playing;}else{stopMedia();image.dataset.still=still;image.dataset.playing='true';image.src=full;}
       };
-      const copy=document.createElement('button');copy.type='button';copy.textContent=options.chatWindow?'Send to chat':'Copy link';copy.disabled=!(options.chatWindow?(full||share):share);
-      copy.onclick=async()=>{if(!active())return;
+      const locked=Boolean(row.pack)&&options.canUseMote?.(row)!==true;
+      const copy=document.createElement('button');copy.type='button';
+      copy.textContent=locked?'Requires '+row.permission:options.chatWindow?'Send to chat':'Copy link';
+      copy.disabled=locked||!(options.chatWindow?(full||share):share);
+      copy.onclick=async()=>{if(!active()||row.pack&&options.canUseMote?.(row)!==true)return;
       if(options.chatWindow){
         copy.disabled=true;
-        try{await options.send?.(full||share);status.textContent='Sent.';}
+        try{await options.send?.(full||share,row.pack?row:undefined);status.textContent='Sent.';}
         catch(error){status.textContent=error.message||'Could not send. Please retry.';}
-        finally{copy.disabled=false;}return;
+        finally{copy.disabled=Boolean(row.pack)&&options.canUseMote?.(row)!==true;}return;
       }
       $('[data-link-label]').hidden=false;$('[data-link]').value=share;
       try{await navigator.clipboard.writeText(share);status.textContent='Link copied. Paste it into chat and send when ready.';}
@@ -117,18 +120,36 @@
       };
       actions.append(play,copy);tile.append(actions);return tile;
     }
-    function renderMotes(text){
+    async function renderMotes(text){
       if(!active())return;
-      revision++;queued=null;clearTimeout(searchTimer);stopMedia();results.replaceChildren();
-      const rows=global.SLINK_CHAT_MEDIA?.searchMotes(text)||[];
-      const grid=document.createElement('div');grid.className='grid';grid.dataset.provider='slinkmotes';
-      for(const row of rows)grid.append(renderTile({...row,previewUrl:row.previewUrl||(!row.animated?row.imageUrl:''),shareUrl:row.imageUrl}));
-      results.append(grid);
-      status.textContent=rows.length?'':text?'No matching Slinkmotes.':'No Slinkmotes have been added yet.';
-      state();options.layout?.();
+      const ticket=++revision;
+      queued=null;clearTimeout(searchTimer);stopMedia();results.replaceChildren();
+      status.textContent='Loading Slinkmotes…';
+      state();
+      try{
+        await global.SLINK_CHAT_MEDIA?.loadMotes?.();
+        if(ticket!==revision||mediaType!=='mote'||!active())return;
+        const rows=global.SLINK_CHAT_MEDIA?.searchMotes(text)||[];
+        const groups=new Map();
+        for(const row of rows){
+          const name=row.pack?row.name:'';
+          let grid=groups.get(name);
+          if(!grid){
+            const section=document.createElement('section');section.className='provider';
+            if(name){const heading=document.createElement('h4');heading.textContent=name;section.append(heading);}
+            grid=document.createElement('div');grid.className='grid';grid.dataset.provider='slinkmotes';
+            section.append(grid);results.append(section);groups.set(name,grid);
+          }
+          grid.append(renderTile({...row,previewUrl:row.previewUrl||(!row.animated?row.imageUrl:''),shareUrl:row.imageUrl}));
+        }
+        status.textContent=rows.length?'':text?'No matching Slinkmotes.':'No Slinkmotes have been added yet.';
+      }catch(error){
+        if(ticket===revision&&active())status.textContent=error.message||'Slinkmotes could not load. Retry Search.';
+      }
+      if(ticket===revision&&active())options.layout?.();
     }
     function schedule(text,next=false,delay=450){
-      if(mediaType==='mote'){renderMotes(text);return;}
+      if(mediaType==='mote'){void renderMotes(text);return;}
       revision++;queued={text,next};clearTimeout(searchTimer);
       if(!active())return;
       searchTimer=setTimeout(()=>{if(!searching){const job=queued;queued=null;if(job)void load(job.text,job.next);}},Math.max(delay,1100-(Date.now()-lastSearch)));
@@ -204,7 +225,7 @@
       queryInput.placeholder=target==='mote'?'Search Slinkmotes':target==='sticker'?'Search stickers':'Search GIFs';
       queryInput.setAttribute('aria-label',queryInput.placeholder);
       suspended=false;
-      if(target==='mote'){renderMotes(queryInput.value);if(focus)queryInput.focus();return;}
+      if(target==='mote'){void renderMotes(queryInput.value);if(focus)queryInput.focus();return;}
       const opening=++revision;suspended=false;await ready;await save();if(opening!==revision||!active())return;
       const ticket=revision;
       try{const settings=await client.get();if(ticket===revision&&!Object.keys(dirty).length&&active())applySettings(settings);}catch(error){status.textContent='Could not refresh media settings: '+String(error?.message||'Please retry.');$('[data-load-retry]').hidden=false;return;}
@@ -215,7 +236,7 @@
     },async stop(){stopped=true;suspend();clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);if(typeof unsubscribe==='function')unsubscribe();visibleObserver?.disconnect();await save();}};
   };
   // Retain the media node across macro updates; its owner supplies activity/placement.
-  global.SLINK_CHAT_WINDOW_MEDIA = function attachMedia({menu,macros,isActive,layout,send}) {
+  global.SLINK_CHAT_WINDOW_MEDIA = function attachMedia({menu,macros,isActive,layout,send,canUseMote}) {
     const tabs=document.createElement('div');tabs.className='ccb-media-tabs';tabs.setAttribute('aria-label','SLINK chat tools');
     const surface=document.createElement('div');surface.dataset.ccbMedia='';surface.hidden=true;
     let panel=null,current='macros';
@@ -224,7 +245,7 @@
       menu.dataset.ccbMediaOpen=String(type!=='macros');
       for(const button of tabs.querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.ccbView===type));
       if(type==='macros')panel?.suspend();else {
-        if(!panel){panel=global.SLINK_GIPHY_PANEL(undefined,{chatWindow:true,send,layout,selectSlinkmotes:()=>select('motes',true),isActive:()=>isActive()&&!surface.hidden&&!menu.hidden});surface.append(panel.host);}
+        if(!panel){panel=global.SLINK_GIPHY_PANEL(undefined,{chatWindow:true,send,layout,canUseMote,selectSlinkmotes:()=>select('motes',true),isActive:()=>isActive()&&!surface.hidden&&!menu.hidden});surface.append(panel.host);}
         void panel.open(type==='motes'?'mote':type==='stickers'?'sticker':'gif',focus);
       }layout();
     }

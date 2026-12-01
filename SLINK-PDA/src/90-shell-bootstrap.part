@@ -2281,6 +2281,10 @@ save:savePdaChanges,
 listen:listenPdaAction,
 hasScope,
 ensurePermission:ensurePermissionSession,
+loadStickerCatalog:()=>{
+  if(!moduleMonitoringEnabled('chat')||!hasScope('slink.qol.chat'))throw Error('Chat permission is required to preview stickers.');
+  return requestJson(URLS.war+'/api/assets/stickers/catalog.json',{timeout:8000,timeoutMessage:'Slinkmotes catalog timed out. Retry Search.'});
+},
 factionChat:factionNodeAccess,
 openFactionRooms:()=>{selectPage('qualityOfLife',false);selectSubpage('qualityOfLife','faction-rooms',false);openDashboard();},
 tornJson,
