@@ -5,7 +5,7 @@
   const Q=global.SLINK_QOL;
   function create(host){
     const doc=host.document||global.document;
-    let config=Q.normalize(),loaded=false,allowed=false,stopped=false,observer=null,scope=null,timer=null,busy=false,preparing=false,queue=Promise.resolve(),context=null,seenAt=0;
+    let config=Q.normalize(),loaded=false,allowed=false,stopped=false,observer=null,inventoryRootObserver=null,scope=null,timer=null,busy=false,preparing=false,queue=Promise.resolve(),context=null,seenAt=0;
     let items=new Map(),metadata=new Map(),bonus={},catalogAt=0,profileAt=0,bonusAt=0,status='',tray=null,links=null,manager=null,style=null,lastRoute='',inputPending=false,lastMedical=null;
     const changed=new Set();
     const activity=global.SLINK_PDA_PAGE_ACTIVITY;
@@ -129,8 +129,23 @@
       }
       observer ||= new MutationObserver(()=>schedule());observer.observe(scope,{childList:true,subtree:true,characterData:true});
     }
+    const inventoryScopeSelector='#mainContainer,.content-wrapper[role="main"],#mainwrap';
+    function watchInventoryRoot(){
+      inventoryRootObserver ||= new MutationObserver(()=>{
+        if(active()&&(scope ? !scope.isConnected : doc.querySelector(inventoryScopeSelector)))schedule();
+      });
+      if(!scope){
+        if(doc.body)inventoryRootObserver.observe(doc.body,{childList:true,subtree:true});
+        return;
+      }
+      // Watch for removal of the container or any of its wrappers without
+      // receiving descendant mutations from unrelated parts of Torn.
+      for(let parent=scope.parentElement;parent;parent=parent.parentElement){
+        inventoryRootObserver.observe(parent,{childList:true});
+      }
+    }
     function scan(){
-      timer=null;observer?.disconnect();
+      timer=null;observer?.disconnect();inventoryRootObserver?.disconnect();
       if(!permitted()||!config.enabled||!['quickItems','effects','values','customLinks'].some(k=>config[k])){cleanNative();return;}
       if(!active())return;
       installStyle();const source=route();if(source!==lastRoute){items.clear();seenAt=0;lastRoute=source;}
@@ -138,7 +153,8 @@
       else{links?.remove();links=null;}
       if(!config.quickItems&&!config.effects&&!config.values){tray?.remove();tray=null;scope?.querySelectorAll('.slink-qol-add,.slink-qol-info,.slink-qol-effect').forEach(n=>n.remove());return;}
       if(!source){tray?.remove();tray=null;tradeValues();return;}
-      scope=source==='inventory'?doc.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap'):doc.querySelector('.content-wrapper[role="main"],#mainContainer,#mainwrap');
+      scope=doc.querySelector(source==='inventory'?inventoryScopeSelector:'.content-wrapper[role="main"],#mainContainer,#mainwrap');
+      if(source==='inventory')watchInventoryRoot();
       if(!scope)return;
       if(config.effects&&host.info&&(!catalogAt||Date.now()-catalogAt>=86400000||!bonusAt||Date.now()-bonusAt>=15*60000)&&!autoInfo&&Date.now()-autoTriedAt>60_000){autoTriedAt=Date.now();autoInfo=refreshInfo(false).catch(()=>{}).finally(()=>{autoInfo=null;});}
       const rows=readRows(source);items=new Map(rows.map(x=>[x.id,x]));seenAt=Date.now();decorate(source,rows);
@@ -167,7 +183,7 @@
       if(doc.documentElement.hasAttribute(attribute)!==hide)doc.documentElement.toggleAttribute(attribute,hide);
     }
     function schedule(){syncBazaarDescription();if(!timer&&!stopped)timer=global.setTimeout(scan,120);}
-    function cleanNative(){syncBazaarDescription();observer?.disconnect();tray?.remove();tray=null;links?.remove();links=null;scope?.querySelectorAll('.slink-qol-add,.slink-qol-info,.slink-qol-effect').forEach(n=>n.remove());}
+    function cleanNative(){syncBazaarDescription();observer?.disconnect();inventoryRootObserver?.disconnect();tray?.remove();tray=null;links?.remove();links=null;scope?.querySelectorAll('.slink-qol-add,.slink-qol-info,.slink-qol-effect').forEach(n=>n.remove());}
     function readLife(){const el=doc.querySelector('#barLife,[id^="barLife"],[aria-label^="Life:"]');const text=[el?.textContent,el?.getAttribute('title'),el?.getAttribute('aria-label')].join(' ');const m=text.replace(/,/g,'').match(/(\d+)\s*\/\s*(\d+)/);return m&&+m[2]>0?100*(1-+m[1]/+m[2]):null;}
     function currentHospital(){const el=doc.querySelector('#sidebar [title*="Hospital" i] [data-time],#sidebar [data-time][title*="Hospital" i],#sidebar [data-state="hospital"]');const until=Number(el?.dataset.time||el?.dataset.until);if(until>Date.now()/1000)return (until*1000-Date.now())/60000;return null;}
     function medicalSignature(value){return JSON.stringify([value?.life?.current,value?.life?.maximum,value?.status?.state,value?.status?.until]);}
@@ -212,7 +228,7 @@
     async function sync(){try{const result=await host.load();allowed=result.allowed!==false;config=Q.normalize(result.settings);loaded=true;if(!allowed)cleanNative();else if(host.cached){const c=await host.cached();metadata=new Map(Q.catalog(c.catalog).map(x=>[x.id,x]));bonus=Q.bonuses(c.perks);catalogAt=Number(c.catalogAt)||0;profileAt=Number(c.profileAt)||0;bonusAt=Number(c.perksAt)||0;context=c.context||null;}drawManager();schedule();
       if(allowed&&config.enabled&&host.updates&&!updateChecked){updateChecked=true;void host.updates().then(data=>{const release=data?.[host.product];if(Q.versionCompare(release?.version,host.version)>0){notice('SLINK '+release.version+' is available.');const href=Q.safeUrl(release.url);if(href){const update=node('aside',undefined,{class:'slink-qol slink-page-ui slink-page-card','aria-label':'SLINK update available'});update.append(node('a','SLINK '+release.version+' available',{href,target:'_blank',rel:'noopener noreferrer'}),button('Dismiss',()=>update.remove()));doc.querySelector('#sidebar')?.prepend(update);}}}).catch(()=>{});}
     }catch(error){allowed=false;cleanNative();if(manager){manager.replaceChildren(node('p','Page tools could not load. Verify access and reopen this tab.'));manager.append(node('div',undefined,{role:'status'}));}notice('Settings could not be loaded: '+error.message);}}
-    const wake=()=>{syncBazaarDescription();if(!active()){observer?.disconnect();return;}schedule();};
+    const wake=()=>{syncBazaarDescription();if(!active()){observer?.disconnect();inventoryRootObserver?.disconnect();return;}schedule();};
     const unsubscribe=activity?.subscribe(wake);
     doc.addEventListener('visibilitychange',wake);global.addEventListener('focus',wake);global.addEventListener('blur',wake);global.addEventListener('hashchange',wake);global.addEventListener('popstate',wake);
     return Object.freeze({sync,refreshInfo,mutate,subscribe(fn){changed.add(fn);return()=>changed.delete(fn);},mount(root){manager=root;installStyle();if(loaded)drawManager();else void sync();},unmount(){manager=null;inputPending=false;},getSettings:()=>config,stop(){stopped=true;unsubscribe?.();observer?.disconnect();global.clearTimeout(timer);cleanNative();style?.remove();doc.removeEventListener('visibilitychange',wake);for(const [name,fn]of [['focus',wake],['blur',wake],['hashchange',wake],['popstate',wake]])global.removeEventListener(name,fn);}});
