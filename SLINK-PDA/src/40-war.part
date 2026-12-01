@@ -300,6 +300,7 @@ if (current.busy && !current.data) { root.innerHTML = moduleMessage('Loading you
 if (current.error && !current.data) { root.innerHTML = moduleMessage(current.error, 'error'); return; }
 const data = current.data?.data;
 if (!data) { root.innerHTML = moduleMessage('Your daily player snapshot has not been loaded yet.'); return; }
+pdaCompanion?.react('progress');
 const seven = data.periods[7], thirty = data.periods[30];
 const table = (title, rows) => `<article class="card"><h2>${escapeHtml(title)}</h2><div class="stat-table"><div class="stat-row head"><span></span><strong>7 days</strong><strong>30 days</strong></div>${rows.map(([label, key, digits = 2, formatter = perDay]) => `<div class="stat-row"><span>${escapeHtml(label)}</span><strong>${formatter(seven[key], 7, digits)}</strong><strong>${formatter(thirty[key], 30, digits)}</strong></div>`).join('')}</div></article>`;
 root.innerHTML = `<div class="module-toolbar"><span>Updated ${relativeTime(current.data.at)} Â· Torn historical stats update daily</span></div>${current.error ? moduleMessage(current.error, 'error') : ''}<div class="grid">
@@ -728,7 +729,16 @@ add('arsonUnique', dailyCrimeUniqueDuePda(crimeById.arsonUnique), 'Check todayâ€
 return [...external(), ...rows].filter(alert => Number(snoozed[alert.id] || 0) <= Date.now());
 }
 function updateAlertIndicator(count, rows) {
-if(Array.isArray(rows)&&pdaCompanion)pdaCompanion.observe('efficiency',global.SLINK_COMPANIONS.efficiencyRows(rows));
+if(Array.isArray(rows)&&pdaCompanion){
+  pdaCompanion.observe('efficiency',global.SLINK_COMPANIONS.efficiencyRows(rows,Number(dataState.settings.alerts.stackModeSince)>0));
+  const snapshot=moduleState.alerts.data||dataState.caches.alerts;
+  if(dataState.settings.monitoring.alerts!==false&&Date.now()-Number(snapshot?.at)<15*60_000)
+    pdaCompanion.updateContext({
+      ...global.SLINK_COMPANIONS.profileContext(snapshot.body?.profile),
+      celebration:Number(dataState.settings.alerts.cityDoneDay)===utcDay()||
+        (finite(snapshot.cityBought)!==null&&Number(snapshot.cityBought)>=100)
+    });
+}
 const alertTotal = Math.max(0, Number(count) || 0);
 const marketDeals = marketWatchLimit() > 0 ? marketOpportunities(moduleState.market.data || marketRuntime()) : [];
 const marketTotal = marketDeals.length;

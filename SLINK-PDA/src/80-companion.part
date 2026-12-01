@@ -13,10 +13,21 @@
     mishap:{priority:0,cooldown:90_000,fallback:'sleep',duration:5498},
     sleep:{priority:0,cooldown:45_000,fallback:'sleep',duration:5504},
     peek:{priority:0,cooldown:45_000,fallback:'peek',duration:3497},
+    briefing:{priority:2,cooldown:90_000,fallback:'alert',duration:4900,signal:true},
+    opportunity:{priority:2,cooldown:90_000,fallback:'alert',duration:5400,signal:true},
+    timeSensitive:{priority:2,cooldown:90_000,fallback:'alert',duration:4500,signal:true},
+    progress:{priority:1,cooldown:10*60_000,fallback:'alert',duration:5800,signal:true},
+    celebration:{priority:2,cooldown:5*60_000,fallback:'alert',duration:4800,context:true,signal:true},
+    entrance:{priority:1,cooldown:10*60_000,fallback:'alert',duration:3000,signal:true},
+    hospital:{priority:6,cooldown:20*60_000,fallback:'alert',duration:8500,context:true},
+    unread:{priority:2,cooldown:10*60_000,fallback:'alert',duration:7900,context:true},
+    abroad:{priority:1,cooldown:20*60_000,fallback:'sleep',duration:5600,context:true},
+    cash:{priority:3,cooldown:15*60_000,fallback:'alert',duration:5700,context:true},
+    fullEnergy:{priority:3,cooldown:10*60_000,fallback:'alert',duration:5400,context:true},
     victory:{priority:5,cooldown:0,fallback:'alert',duration:3002}
   });
   function register(entry) { catalogue.set(entry.id,Object.freeze(entry)); }
-  function create({allowed,open,asset,loadArtwork,settingsParent,setSettingsAvailable,avoidElements=()=>[],dockTarget=()=>null,storage}) {
+  function create({allowed,open,asset,loadArtwork,settingsParent,setSettingsAvailable,avoidElements=()=>[],dockTarget=()=>null,storage,getTheme=()=>null}) {
     const doc=global.document, motion=global.matchMedia('(prefers-reduced-motion: reduce)'), key='slink.companions.v1';
     let settings={};
     try { storage??=global.localStorage;settings=JSON.parse(storage.getItem(key))||{}; } catch {}
@@ -24,7 +35,8 @@
     let entry=null, art=null, x=0,y=0, facing=1, state='idle', started=0, frame=0, timer=0, speechTimer=0, resumeSpeech=null, dragging=null, mouseOver=false, initialized=false, lastLine='', lastTalk=0, pending=null, latest=null, focused=true, safetyFrame=0;
     let reaction=null, utterance=null, seenVictory=null, queuedVictory=null, activityAt=0, woke=false, rapid=false, routeKey;
     try{activityAt=Number(global.sessionStorage.getItem('slink.companion.active'))||0;}catch{}
-    const reactionTimes=new Map(),outstanding=new Map();
+    const reactionTimes=new Map(),outstanding=new Map(),contextStates=new Map(),pendingContext=new Set();
+    let observedChat=null,chatObserver=null,approachingChat=null;
     const samples=new Map(), controller=new AbortController(), {signal}=controller;
     const host=doc.createElement('div');
     const overlayStyle='position:fixed;inset:0;pointer-events:none;z-index:9500;overflow:hidden';
@@ -116,7 +128,7 @@
       }
       const spot=spots().at(-1);if(spot)place(...spot);else place(l,t);
     }
-    const spriteSheets = new Map();
+    let viewport=null,viewportContext=null;    const spriteSheets = new Map();
     const spriteLoads = new Set();
     const spriteErrors = new Map();
     const artworkStatus = doc.createElement('p');
@@ -147,13 +159,19 @@
       if (spriteLoads.has(id) || spriteErrors.has(id)) return;
       spriteLoads.add(id);
       const generation = artworkGeneration;
-      void loadArtwork(id).then(bitmap=>{
+      void loadArtwork(id,entry.id).then(bitmap=>{
         if (generation !== artworkGeneration || signal.aborted) { bitmap.close(); return; }
         if (bitmap.width !== config.columns * config.cell || bitmap.height !== config.rows * config.cell) {
           bitmap.close();
           throw new Error('Jack’s HD sprite sheet has the wrong dimensions.');
         }
         spriteSheets.set(id,bitmap);
+        if(spriteSheets.size>10){
+          const keep=new Set([id,entry.spriteStates?.idle||'idle',entry.spriteStates?.walk||'walk',reaction?.sprite, reaction?.effect,
+            ...(entry.sprites?.[reaction?.sprite]?.overlays||[]).flat().map(cue=>cue.effectId)]);
+          const discard=[...spriteSheets.keys()].find(key=>!keep.has(key));
+          if(discard){spriteSheets.get(discard).close();spriteSheets.delete(discard);}
+        }
         if (state === 'idle' && visible()) paint();
       }).catch(error=>{
         if (generation !== artworkGeneration || signal.aborted) return;
@@ -176,8 +194,39 @@
       ctx.drawImage(bitmap, (index % config.columns) * cell, Math.floor(index / config.columns) * cell,
         cell, cell, left, top, size, size);
     }
+    function clearViewport(){
+      if(viewportContext&&viewport.width)viewportContext.clearRect(0,0,viewport.width,viewport.height);
+    }
+    function viewportLayer(){
+      if(!viewport){
+        viewport=doc.createElement('canvas');
+        viewport.setAttribute('aria-hidden','true');
+        viewport.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+        shadow.prepend(viewport);
+        viewportContext=viewport.getContext('2d');
+      }
+      if(!viewportContext)return null;
+      const {w,h}=bounds(),scale=Math.min(1,1024/Math.max(w,h,1));
+      const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
+      if(viewport.width!==width||viewport.height!==height){viewport.width=width;viewport.height=height;}
+      return viewportContext;
+    }
+    function drawOverlays(sprites, overlays, size, left, top){
+      for (const cue of overlays||[]) {
+        const config=sprites[cue.effectId], image=spriteSheets.get(cue.effectId);
+        if(!config||!image)continue;
+        const cell=config.cell,index=cue.frameIndex,sx=(index%config.columns)*cell,sy=Math.floor(index/config.columns)*cell;
+        if(config.viewport){
+          const layer=viewportLayer();
+          if(layer)layer.drawImage(image,sx,sy,cell,cell,0,0,viewport.width,viewport.height);
+        }else{
+          const space=size*cue.scale;
+          ctx.drawImage(image,sx,sy,cell,cell,left+cue.offsetX/512*size-space/2,top+cue.offsetY/512*size-space/2,space,space);
+        }
+      }
+    }
     function drawSprite() {
-      const id = reaction?.sprite ?? state;
+      const id = reaction?.sprite ?? entry?.spriteStates?.[state] ?? state;
       const sprites = entry?.sprites;
       const config = sprites?.[id];
       if (!loadArtwork || !config || (!reaction && state !== 'idle' && state !== 'walk')) return false;
@@ -190,9 +239,12 @@
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
       const elapsed = animated ? Math.max(0,global.performance.now() - started) : 0;
       const looping = !reaction || reaction.loop;
-      const index = frameAt(config, elapsed, looping);
+      const step = frameAt(config, elapsed, looping), index=config.order?.[step]??step;
       const size = 203, left = (220 - size) / 2, top = 194 - size * 234 / 256;
+      ctx.save();
+      if(facing<0&&config.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
       drawSheet(bitmap, config, index, size, left, top);
+      if(animated)drawOverlays(sprites,config.overlays?.[step],size,left,top);
       const effect = reaction?.effect && sprites[reaction.effect];
       const effectFrame = config.effects?.[index];
       if (animated && effect && Number.isInteger(effectFrame)) {
@@ -200,8 +252,9 @@
         if (effectImage) drawSheet(effectImage, effect, effectFrame, size, left, top);
         else loadSprite(reaction.effect, effect);
       }
+      ctx.restore();
       if (state === 'idle' && animated && speech.hidden && !reaction) {
-        const next = config.durations.slice(0, index + 1).reduce((sum, duration) => sum + duration, 0);
+        const next = config.durations.slice(0, step + 1).reduce((sum, duration) => sum + duration, 0);
         idleArtworkTimer = global.setTimeout(() => {
           idleArtworkTimer = 0;
           if (state === 'idle' && visible()) paint();
@@ -212,10 +265,15 @@
     function paint(reach=0,dy=0,squash=0,glow=false,tilt=0){
       if(!ctx||!art?.naturalWidth)return;
       ctx.clearRect(0,0,220,200);ctx.save();
-      if(facing<0){ctx.translate(220,0);ctx.scale(-1,1);}
+      clearViewport();
+      if(reaction?.dim&&!reduced()){
+        const layer=viewportLayer();
+        if(layer){layer.fillStyle='rgba(0, 0, 0, .16)';layer.fillRect(0,0,viewport.width,viewport.height);}
+      }
       if(tilt){ctx.translate(110,190);ctx.rotate(tilt);ctx.translate(-110,-190);}
       ctx.filter=glow?'brightness(1.16)':'none';
       if(drawSprite()){ctx.restore();return;}
+      if(facing<0){ctx.translate(220,0);ctx.scale(-1,1);}
       if(entry?.draw){try{entry.draw(ctx,art,{reach,dy,squash,glow,tilt,width:220,height:200});}finally{ctx.restore();}return;}
       const w=171,h=w*art.naturalHeight/art.naturalWidth,foot=194, rows=36;
       const height=f=>foot-h*(1-f)+dy*(1-f)+squash*(1-f*f);
@@ -233,6 +291,7 @@
         timer=0;
         if(!entry||!visible()||dragging||mouseOver||!speech.hidden){idle();return;}
         if(jack.hidden){keepClear();paint();if(jack.hidden){idle();return;}}
+        if(dispatchContext())return;
         if(ignoredAlerts())return;
         if(settings.chatter&&Date.now()-lastTalk>180000){say('idle');return;}
         if(reduced()){paint(0,0,18);idle();return;}
@@ -262,7 +321,7 @@
       stopIdleArtwork();
       global.clearTimeout(timer);timer=0;
       global.cancelAnimationFrame(frame);frame=0;global.cancelAnimationFrame(safetyFrame);safetyFrame=0;
-      reaction=null;state='idle';started=global.performance.now();box.style.transform=dock?'scale('+(.46*105/width)+')':'translate3d('+x+'px,'+y+'px,0)';
+      approachingChat=null;clearViewport();reaction=null;state='idle';started=global.performance.now();box.style.transform=dock?'scale('+(.46*105/width)+')':'translate3d('+x+'px,'+y+'px,0)';
     }
     function animate(kind,destination=x,destinationY=y,sequence=null){
       stop();reaction=sequence;state=kind;started=global.performance.now();
@@ -299,7 +358,8 @@
         if(sequence?.sprite&&spriteSheets.has(sequence.sprite)){edge=0;tilt=0;}
         box.style.transform='translate3d('+(x+edge)+'px,'+y+'px,0)';
         paint(reach,dy,squash,kind==='alert'&&p<.85,tilt);
-        if(p<1)frame=global.requestAnimationFrame(tick);else{stop();paint();idle();}
+        if(p<1)frame=global.requestAnimationFrame(tick);
+        else{const arrived=approachingChat;stop();if(!arrived?.()){paint();idle();}}
       };
       frame=global.requestAnimationFrame(tick);
     }
@@ -337,12 +397,18 @@
       return true;
     }
     function play(event,category,id){
-      const spec=entry?.reactions?.[event],now=Date.now(),rules=reactionRules[event];
+      const variants=entry?.reactions?.[event];
+      const spec=Array.isArray(variants)?variants[Math.floor(Math.random()*variants.length)]:variants;
+      const now=Date.now(),rules=reactionRules[event];
       if(!spec||!rules||!canReact()||reaction?.priority>=rules.priority||(reactionTimes.get(event)||0)+rules.cooldown>now)return false;
       const victoryKey=id?'slink.companion.victory':null;
       const sprite=entry.sprites?.[spec.sprite],effect=entry.sprites?.[spec.effect];
       if(loadArtwork&&sprite&&!spriteSheets.has(spec.sprite))loadSprite(spec.sprite,sprite);
       if(loadArtwork&&effect&&!spriteSheets.has(spec.effect))loadSprite(spec.effect,effect);
+      if(loadArtwork&&!reduced()){
+        const overlays=new Set((sprite?.overlays||[]).flat().map(cue=>cue.effectId));
+        for(const id of overlays)if(entry.sprites[id]&&!spriteSheets.has(id))loadSprite(id,entry.sprites[id]);
+      }
       const pool=(entry.phrases?.[category]||entry.phrases?.general||[]).filter(line=>line!==lastLine);
       const lines=rules.priority===0&&!settings.chatter?[]:spec.lines||((category&&pool.length)?[[0,pool[Math.floor(Math.random()*pool.length)],3500]]:[]);
       reactionTimes.set(event,now);
@@ -389,6 +455,72 @@
       }catch{}
       activity();
     }
+    function chatIndicator(){
+      const root=doc.getElementById('chatRoot');
+      if(!root)return {badge:null,count:0};
+      const indicators=root.querySelectorAll('[data-unread-count],[class*="unreadCount" i],[class*="unread-count" i],[aria-label*="unread" i],[title*="unread" i]');
+      const hits=[];
+      for(const node of indicators){
+        if(!node.getClientRects().length||node.closest('[hidden],[aria-hidden="true"]'))continue;
+        const label=node.getAttribute('aria-label')||node.getAttribute('title')||'';
+        const value=node.dataset.unreadCount??label.match(/(?:^|\s)(\d+)\+?\s+(?:new\s+)?unread/iu)?.[1]??node.textContent.trim();
+        if(/^\d+\+?$/.test(value)&&Number.parseInt(value,10)>0)hits.push({node,count:Number.parseInt(value,10)});
+      }
+      const independent=hits.filter(hit=>!hits.some(other=>hit!==other&&other.node.contains(hit.node)));
+      return {badge:independent[0]?.node||null,count:independent.reduce((sum,hit)=>sum+hit.count,0)};
+    }
+    function checkChat(){
+      const root=entry?.reactions?.unread&&visible()?doc.getElementById('chatRoot'):null;
+      if(root!==observedChat){
+        chatObserver?.disconnect();observedChat=root;
+        if(root&&global.MutationObserver){
+          chatObserver??=new global.MutationObserver(()=>updateContext({unread:chatIndicator().count>=2}));
+          chatObserver.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['data-unread-count','aria-label','title','class','hidden']});
+        }
+      }
+      if(root)updateContext({unread:chatIndicator().count>=2});
+    }
+    function updateContext(values){
+      for(const [event,active] of Object.entries(values||{})){
+        if(!reactionRules[event]?.context||typeof active!=='boolean')continue;
+        if(contextStates.get(event)===active)continue;
+        contextStates.set(event,active);
+        if(active)pendingContext.add(event);else pendingContext.delete(event);
+      }
+      dispatchContext();
+    }
+    function dispatchContext(){
+      if(!canReact()||settings.alerts==='silent'||approachingChat)return;
+      for(const event of ['hospital','cash','fullEnergy','unread','celebration','abroad']){
+        if(!pendingContext.has(event)||!entry.reactions?.[event]||(settings.alerts==='minimal'&&event!=='hospital'))continue;
+        const now=Date.now(),key='slink.companion.context.'+event;
+        let last=0;
+        try{last=Number(global.sessionStorage.getItem(key))||0;}catch{}
+        if(now-last<reactionRules[event].cooldown){pendingContext.delete(event);continue;}
+        const finish=()=>{
+          if(!contextStates.get(event)||!play(event))return false;
+          pendingContext.delete(event);
+          try{global.sessionStorage.setItem(key,String(Date.now()));}catch{}
+          return true;
+        };
+        if(event==='unread'&&!reduced()&&!reaction&&settings.movement!=='stay'){
+          const {badge}=chatIndicator();
+          const target=badge?.closest('button,[role="button"]')||badge;
+          if(target){
+            const box=target.getBoundingClientRect(),blocked=obstacles();
+            const options=[[box.left-width-10,box.top-height/2],[box.right+10,box.top-height/2],[box.left-width/2,box.top-height-10]];
+            const point=options.map(point=>fit(...point)).find(([a,b])=>Math.hypot(a-x,b-y)>20&&[.25,.5,.75,1].every(f=>safeRect(x+(a-x)*f,y+(b-y)*f,width,height,blocked)));
+            if(point){
+              const [a,b]=point;
+              facing=a===x?facing:Math.sign(a-x);animate('walk',a,b);
+              approachingChat=finish;
+              return true;
+            }
+          }
+        }
+        if(finish())return true;
+      }
+    }
     function ignoredAlerts(){
       const now=Date.now(),mode=settings.alerts||'important';
       if(mode==='silent'||mode==='minimal'||!canReact()||!entry.reactions?.ignored)return false;
@@ -406,7 +538,8 @@
     }
     function sync(){
       const eligible=[...catalogue.values()].filter(item=>allowed(item.scope));
-      const requested=settings.id??eligible.find(item=>item.defaultEnabled)?.id;
+      const preferredTheme=getTheme();
+      const requested=settings.id??eligible.find(item=>item.theme&&item.theme===preferredTheme)?.id??eligible.find(item=>item.defaultEnabled)?.id;
       const next=eligible.find(item=>item.id===requested)||null;
       panel.hidden=!eligible.length;
       setSettingsAvailable?.(eligible.length>0);
@@ -423,17 +556,24 @@
       field('size').value=['small','normal','large'].includes(settings.size)?settings.size:'normal';
       updateSize();
       if(entry===next&&initialized){onVisibility();return;}
-      stop();clearSpeech();global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;host.hidden=true;moveToDock(null);
+      stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;host.hidden=true;moveToDock(null);
       if(!entry)return;
       jack.setAttribute('aria-label',entry.name+' — Open SLINK. Drag to move.');
       const image=new Image();art=image;
-      image.onload=()=>{if(art!==image||signal.aborted)return;restorePosition();host.hidden=false;paint();onVisibility();};
+      image.onload=()=>{
+        if(art!==image||signal.aborted)return;
+        restorePosition();host.hidden=false;paint();onVisibility();
+        if(!entry.reactions?.entrance)return;
+        const key='slink.companion.entrance.'+entry.id;
+        try{if(!global.sessionStorage.getItem(key)&&react('entrance'))global.sessionStorage.setItem(key,'1');}catch{}
+      };
       image.src=asset(entry);
     }
     function observe(source,rows){
       if(!Array.isArray(rows))return;
       const byId=new Map(rows.filter(row=>row?.id).map(row=>[String(row.id),row])),before=samples.get(source);
       samples.set(source,byId);
+      if(source==='efficiency')updateContext({fullEnergy:rows.some(row=>row?.category==='energy_full')});
       if(!before||!entry)return;
       const now=Date.now(), mode=settings.alerts||'important';
       if(mode==='silent'||!visible())return;
@@ -441,7 +581,7 @@
       for(const [key,alert] of outstanding){
         if(alert.source===source&&!byId.has(alert.id))outstanding.delete(key);
       }
-      const fresh=rows.filter(row=>included(row)&&!before.has(String(row.id)));
+      const fresh=rows.filter(row=>included(row)&&!before.has(String(row.id))&&!(row.category==='energy_full'&&entry.reactions?.fullEnergy));
       if(entry.reactions?.ignored&&mode!=='minimal'){
         for(const row of fresh){
           const id=String(row.id);
@@ -451,7 +591,9 @@
         while(outstanding.size>40)outstanding.delete(outstanding.keys().next().value);
       }
       const current=fresh.find(row=>row.critical)||fresh[0];
-      const event=current?.critical?'urgent':'routine',category=current?.category||'general';
+      const category=current?.category||'general';
+      const preferred=category==='market_alert'?'opportunity':['travel_ready','cooldown_ready'].includes(category)?'timeSensitive':current?.important?'briefing':'routine';
+      const event=current?.critical?'urgent':entry.reactions?.[preferred]?preferred:'routine';
       if(current&&(entry.reactions?.[event]?play(event,category):now-lastTalk>(current.critical?20000:60000)&&say(category))){
         latest={source,id:String(current.id)};
         pending=current.important?{...latest,after:now+180000}:null;
@@ -464,18 +606,21 @@
     }
     function onVisibility(){
       if(signal.aborted||!entry||!art?.naturalWidth)return;
-      if(!visible()){stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
+      if(!visible()){chatObserver?.disconnect();observedChat=null;stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
       const target=dockTarget()||null;
       if(target!==dock){
         stop();moveToDock(target);clearSpeech();stop();
         if(!dock)place(x,y,false);
         paint(0,0,dock?12:0);
       }
-      if(!dock){navigation();if(!frame&&state==='idle'&&!idleArtworkTimer)paint();recheck();}
+      if(!dock){checkChat();navigation();dispatchContext();if(!frame&&state==='idle'&&!idleArtworkTimer)paint();recheck();}
     }
     function react(event,id){
       id=String(id);
-      if(event!=='victory'||!entry?.reactions?.victory||settings.alerts==='silent'||!/^\d+$/.test(id))return false;
+      if(event!=='victory'){
+        return Boolean(reactionRules[event]?.signal&&settings.alerts!=='silent'&&settings.alerts!=='minimal'&&play(event));
+      }
+      if(!entry?.reactions?.victory||settings.alerts==='silent'||!/^\d+$/.test(id))return false;
       if(seenVictory===id||readLocal('slink.companion.victory')===id){queuedVictory=null;return false;}
       if(play(event,null,id)){queuedVictory=null;return true;}
       if(queuedVictory?.id!==id)queuedVictory={id,until:Date.now()+120_000};
@@ -544,6 +689,7 @@
       if(!entry||host.hidden||!visible()||dragging||dock||safetyFrame)return;
       safetyFrame=global.requestAnimationFrame(()=>{
         safetyFrame=0;if(!entry||host.hidden||!visible()||dragging||dock)return;
+        if(entry.reactions?.unread&&observedChat!==doc.getElementById('chatRoot'))checkChat();
         if((preferred&&!frame)||jack.hidden||!safeRect(x,y,width,height)){stop();clearSpeech();keepClear();paint();}
         if(!speech.hidden&&!safeRect(x+parseFloat(speech.style.left),y+parseFloat(speech.style.top),speech.offsetWidth,speech.offsetHeight))clearSpeech();
         if(!timer&&!frame)idle();
@@ -557,13 +703,46 @@
     doc.addEventListener('visibilitychange',onVisibility,{signal});
     motion.addEventListener('change',()=>{sync();stop();paint();idle();},{signal});
     sync();
-    return Object.freeze({sync,observe,react,onVisibility,destroy(){controller.abort();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
+    return Object.freeze({sync,observe,react,updateContext,onVisibility,destroy(){controller.abort();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
   }
-  function efficiencyRows(rows) {
+  function efficiencyRows(rows, stackMode = false) {
     const categories={energyFull:'energy_full',nerveFull:'nerve_high',energyRefill:'energy_high',nerveRefill:'nerve_high',drugCooldown:'cooldown_ready',medicalCooldown:'cooldown_ready',boosterCooldown:'cooldown_ready'};
-    return rows.filter(row=>row?.id).map(row=>{const id=String(row.id),category=categories[id]||(/retal/i.test(id)?'retal':/stakeout/i.test(id)?'war_target':/market/i.test(id)?'market_alert':/travel|flight|abroad/i.test(id)?'travel_ready':'general');return {id,category,important:row.tone==='urgent'||['energyFull','nerveFull'].includes(id)||['retal','war_target','market_alert','travel_ready'].includes(category),critical:id==='energyFull'||category==='retal'};});
+    return rows.filter(row=>row?.id&&!(stackMode&&['energyFull','energyRefill'].includes(row.id))).map(row=>{const id=String(row.id),category=categories[id]||(/retal/i.test(id)?'retal':/stakeout/i.test(id)?'war_target':/market/i.test(id)?'market_alert':/travel|flight|abroad/i.test(id)?'travel_ready':'general');return {id,category,important:row.tone==='urgent'||['energyFull','nerveFull'].includes(id)||['retal','war_target','market_alert','travel_ready'].includes(category),critical:id==='energyFull'||category==='retal'};});
   }
-  global.SLINK_COMPANIONS=Object.freeze({register,create,efficiencyRows});
+  function profileContext(profile){
+    const state=String(profile?.status?.state||'').trim().toLowerCase();
+    return state?{hospital:state==='hospital'||state==='hospitalized',abroad:state==='abroad'||state==='traveling'||state==='travelling'}:{};
+  }
+  function cashContext(amount){
+    if(amount==null||amount==='')return {};
+    const cash=Number(amount);
+    return Number.isFinite(cash)?{cash:cash>=10_000_000}:{};
+  }
+  global.SLINK_COMPANIONS=Object.freeze({register,create,efficiencyRows,profileContext,cashContext});
+  register({id:'gobfather',name:'The GobFather',scope:'slink.theme.candy-cartel',theme:'candy-cartel',asset:'gobfather.webp',
+    sprites:global.SLINK_GOBFATHER_ARTWORK,spriteStates:{idle:'hat-tip-idle',walk:'swagger'},reactions:Object.freeze({
+      entrance:{sprite:'side-entrance',lines:[[450,'Welcome, kid.',2500]]},
+      awake:{sprite:'bottom-rise',lines:[[700,'Back to family business.',2800]]},
+      dizzy:{sprite:'pocket-watch',lines:[[650,'Slow down, kid. We got time.',2800]]},
+      routine:[{sprite:'point-and-advise'},{sprite:'candy-bribe'}],
+      briefing:{sprite:'family-meeting'},
+      opportunity:{sprite:'the-offer',lines:[[900,'I got an offer for ya.',2900]]},
+      timeSensitive:{sprite:'pocket-watch',lines:[[650,'Clock’s tickin’, kid.',2700]]},
+      progress:{sprite:'ledger',lines:[[1100,'This goes on the books.',2600]]},
+      celebration:{sprite:'candy-celebration',lines:[[650,'Now that’s good business!',2800]]},
+      urgent:[{sprite:'finger-wag'},{sprite:'chocolate-slam'}],
+      ignored:{sprite:'nobody-ignores',lines:[[650,'Are you ignorin’ the GobFather?',2800],[5400,'Nobody ignores the GobFather.',2900]]},
+      mishap:[{sprite:'gobstopper-flip'},{sprite:'cane-tap'},{sprite:'chain-polish'}],
+      sleep:{sprite:'desk-lean'},peek:{sprite:'side-peek'},
+      hospital:{sprite:'hospital',dim:true,lines:[[1200,'Look how they massacred my boy.',3500]]},
+      unread:{sprite:'unread-messages',lines:[[1300,'You got people tryin’ to talk to ya!',3200],[5200,'Do you even read?',2500]]},
+      abroad:{sprite:'abroad',lines:[[500,'International family business, eh?',3100]]},
+      cash:{sprite:'excess-cash',lines:[[1000,'Put that away, kid!',2600]]},
+      fullEnergy:{sprite:'full-energy',lines:[[700,'Time to put some muscle to work.',2900]]},
+      victory:{sprite:'war-victory',lines:[[650,'To the family!',3200]]}
+    }),phrases:{general:['C’mere. We gotta talk.','We got unfinished business, kid.','I got a little advice for ya.'],
+      idle:['Family business is lookin’ sweet today.','Take your time, kid.'],retal:['That’s bad business.','We got unfinished business, kid.']}
+  });
   register({id:'jack-o-slink',name:'Jack O’ Slink',scope:'slink.theme.halloween',asset:'jack-o-slink.webp',defaultEnabled:true,sprites:global.SLINK_JACK_ARTWORK,reactions:Object.freeze({
     awake:{sprite:'tap',effect:'crack',lines:[[0,'Hello?',1500],[1600,'Are you awake?',2200],[6050,'Oops…',2300]]},
     ignored:{sprite:'tap',effect:'crack',lines:[[0,'Hey, you there?',1550],[1600,'Those alerts are piling up.',2250],[6050,'Oops…',2300]]},

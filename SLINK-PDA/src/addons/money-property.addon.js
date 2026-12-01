@@ -295,6 +295,7 @@ if(!enabled()){root.textContent='Money & Property is paused. Resume it in Access
 if (!api.hasScope(SCOPE)) { root.innerHTML = api.lockedModule(SCOPE,'Money & Property'); return; }
 const current = cache();
 const status = current.status;
+globalThis.SLINK_COMPANION_CONTEXT?.(globalThis.SLINK_COMPANIONS.cashContext(status?.money?.cashOnHand));
 const config = settings();
 if (!status) {
 root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Money &amp; Property</h2><span class="muted">Bank, property, loan, cashier-check and stock-benefit reminders.</span></div><button type="button" data-mp-action="refresh">'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<p>Refresh to load your current Torn financial snapshot.</p></article></div>';
