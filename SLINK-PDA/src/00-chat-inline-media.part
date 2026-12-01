@@ -168,11 +168,12 @@
 
 
     function createChatReplies({contextFor,composerFor,write,document=global.document}) {
-        const bodySelector='[class*="body___"][class*="message___"],[class*="messageText___"],.msg';
+        const bodySelector='[class*="body___"][class*="message___"],[class*="messageText___"],[data-testid="message-text"],.msg';
+        const messageSelector=bodySelector+',[class*="message___"]';
         const rowSelector='[class*="messageContent___"],[class*="messageWrapper___"],[class*="messageRow___"]';
-        const senderSelector='[class*="sender___"],[class*="senderContainer___"] a[href*="profiles.php"]';
+        const senderSelector='[class*="sender___"],[class*="senderName___"],[class*="authorName___"],[data-sender-name],[class*="senderContainer___"] a[href*="profiles.php"]';
         const cancelSelector='[aria-label="Cancel message selection"]';
-        const selectedSelector='[aria-selected="true"],[data-selected="true"],[class*="selected___" i],[class*="selectedMessage___" i],[class*="messageSelected___" i],[class*="isSelected___" i]';
+        const selectedSelector='[aria-selected="true"],[data-selected="true"],[data-state="selected"],[class*="selected___" i],[class*="selectedMessage___" i],[class*="messageSelected___" i],[class*="isSelected___" i]';
         let root=null,events=null,style=null,pressed=new WeakMap(),lastPress=null,placement=0;
         const buttons=new Map(),quotes=new Map();
         const highlightName='slink-reply-quote';
@@ -183,7 +184,11 @@
             const closest=node?.closest?.(bodySelector);
             if(closest)return closest;
             const bodies=node?.querySelectorAll?.(bodySelector);
-            return bodies?.length===1?bodies[0]:!bodies?.length&&node?.matches?.(rowSelector)?node:null;
+            if(bodies?.length===1)return bodies[0];
+            if(bodies?.length)return null;
+            if(node?.matches?.(rowSelector+','+messageSelector))return node;
+            const messages=node?.querySelectorAll?.(messageSelector);
+            return messages?.length===1?messages[0]:null;
         }
 
         function messageQuote(body,context){
@@ -194,26 +199,30 @@
                 if(names.length===1){sender=names[0];break;}
                 if(names.length>1)break;
             }
-            if(!sender)return null;
+            if(!sender){
+                // Torn groups consecutive messages under one sender heading.
+                const prior=[...context.querySelectorAll(senderSelector)].filter(name=>
+                    !body.contains(name)&&(name.compareDocumentPosition(body)&global.Node.DOCUMENT_POSITION_FOLLOWING));
+                sender=prior.at(-1);
+            }
             let message=body.innerText||body.textContent||'';
-            if(body.contains(sender)){
+            if(sender&&body.contains(sender)){
                 const content=document.createRange();content.setStartAfter(sender);content.setEnd(body,body.childNodes.length);
                 message=content.toString();
             }
-            message=message.replace(/\s+/g,' ').trim();
-            const name=sender.textContent.trim();
-            return name&&message?{sender:name,message}:null;
+            const name=(sender?.getAttribute('data-sender-name')||sender?.textContent||'').replace(/\s+/g,' ').trim();
+            return message.trim()?{sender:name,message:message.trim()}:null;
         }
 
         function remember(event){
-            if(event.button!==0&&event.type!=='contextmenu')return;
+            if(event.button!==undefined&&event.button!==0&&event.type!=='contextmenu')return;
             const target=event.target;
-            const hit=target?.closest?.(bodySelector)||target?.closest?.(rowSelector);
+            const hit=target?.closest?.(bodySelector)||target?.closest?.(rowSelector)||target?.closest?.(messageSelector);
             const body=messageBody(hit),context=body&&contextFor(body);
             if(!context)return;
             const selecting=[...context.querySelectorAll(cancelSelector)].some(node=>node.closest('button')?.getClientRects().length);
             if(selecting)return;
-            lastPress={body,context,at:Date.now()};
+            lastPress={body,context,quote:messageQuote(body,context),at:Date.now()};
             pressed.set(context,lastPress);
         }
 
@@ -257,9 +266,43 @@
             });
         }
 
-        function candidateFor(context){
+        function selectedQuote(context) {
+            const body=selectedBody(context);
+            if(body){const quote=messageQuote(body,context);if(quote)return quote;}
             const recent=pressed.get(context);
-            return selectedBody(context)||(recent&&Date.now()-recent.at<10_000?recent.body:null);
+            return recent&&Date.now()-recent.at<10_000?recent.quote:null;
+        }
+
+        async function readAfterCopy(copy) {
+            const clipboard=global.navigator?.clipboard;
+            if(typeof clipboard?.readText!=='function'||!document.hasFocus())return null;
+            const before=await clipboard.readText();
+            if(!document.hasFocus()||!copy.isConnected||!isCopyOne(copy))return null;
+            copy.click();
+            for(const delay of [0,50,120]){
+                if(delay)await new Promise(resolve=>global.setTimeout(resolve,delay));
+                if(!document.hasFocus())return null;
+                const after=await clipboard.readText();
+                if(after!==before&&after.trim())return {sender:'',message:after.trim()};
+            }
+            return null;
+        }
+
+        function replyDraft(quote,composer) {
+            const header='↪ '+(quote.sender?quote.sender+' ':''),draft=composer.value;
+            const budget=Math.min(96,composer.maxLength>0?composer.maxLength-header.length-draft.length-1:Infinity);
+            if(budget<2)return null;
+            const lines=quote.message.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+            const firstLines=lines.slice(0,2).join(' ').replace(/\s+/g,' ');
+            const glyphs=Array.from(firstLines);
+            let message=firstLines;
+            if(firstLines.length>budget||lines.length>2){
+                message=glyphs.slice(0,budget-1).join('');
+                if(message.length>budget-1)message=message.slice(0,budget-1).replace(/[\uD800-\uDBFF]$/,'');
+                message=message.trimEnd()+'…';
+            }
+            const prefix=header+message+'\n';
+            return draft.startsWith(prefix)?draft:prefix+draft;
         }
 
         function inspectCopy(copy){
@@ -271,8 +314,8 @@
                 if(rect.left<chat.right&&rect.right>chat.left&&rect.top<chat.bottom&&rect.bottom>chat.top)context=lastPress.context;
             }
             if(!context||!composerFor(context))return;
-            const candidate=candidateFor(context)||current?.body;
-            if(current){current.body=candidate;place(copy,current.button,context);return;}
+            const quote=selectedQuote(context)||current?.quote;
+            if(current){current.quote=quote;place(copy,current.button,context);return;}
             const button=document.createElement('button');button.type='button';
             button.dataset.slinkChatReply='';button.textContent='↪ Reply';
             button.title='Quote the selected chat message';
@@ -280,26 +323,36 @@
             button.style.color=colors.color;
             if(colors.backgroundColor!=='rgba(0, 0, 0, 0)'&&colors.backgroundColor!=='transparent')
                 button.style.backgroundColor=colors.backgroundColor;
-            button.onclick=event=>{
+            button.onclick=async event=>{
                 event.stopPropagation();
                 if(!copy.isConnected||!root?.contains(context)||!isCopyOne(copy))return;
-                const target=selectedBody(context)||buttons.get(copy)?.body||candidateFor(context),composer=composerFor(context);
-                const quote=target?.isConnected&&context.contains(target)&&messageQuote(target,context);
-                if(!composer||!quote){button.textContent='Reselect message';button.title='Select the message again so SLINK can read its author and text.';place(copy,button,context);return;}
-                const header='↪ '+quote.sender+' ',draft=composer.value;
-                const limit=composer.maxLength>0?composer.maxLength-header.length-draft.length-1:Infinity;
-                if(limit<2){button.textContent='Draft is full';return;}
-                const message=quote.message.length>limit?quote.message.slice(0,limit-1)+'…':quote.message;
-                const prefix=header+message+'\n',value=draft.startsWith(prefix)?draft:prefix+draft;
-                const cancel=copy.querySelector(cancelSelector);
+                const composer=composerFor(context);
+                if(!composer)return;
+                let source=selectedQuote(context)||buttons.get(copy)?.quote;
+                const nativeCopy=!source;
+                if(nativeCopy){
+                    if(!event.isTrusted)return;
+                    button.disabled=true;
+                    try{source=await readAfterCopy(copy);}catch{}
+                    finally{button.disabled=false;}
+                }
+                if(!source){
+                    button.textContent='Quote unavailable';
+                    button.title='Torn did not expose a new clipboard copy of that message.';
+                    if(copy.isConnected)place(copy,button,context);
+                    return;
+                }
+                if(!root?.contains(context)||composerFor(context)!==composer||!composer.isConnected)return;
+                const value=replyDraft(source,composer);
+                if(value===null){button.textContent='Draft is full';return;}
                 pressed.delete(context);
-                cancel?.dispatchEvent(new global.MouseEvent('click',{bubbles:true,cancelable:true}));
+                if(!nativeCopy)copy.querySelector(cancelSelector)?.dispatchEvent(new global.MouseEvent('click',{bubbles:true,cancelable:true}));
                 write(composer,value);
                 composer.setSelectionRange(value.length,value.length);
                 removeButton(copy);
             };
             document.body.append(button);
-            buttons.set(copy,{button,body:candidate,context});
+            buttons.set(copy,{button,quote,context});
             place(copy,button,context);
         }
 
@@ -347,6 +400,7 @@
             events=new global.AbortController();const signal=events.signal;
             root.addEventListener('pointerdown',remember,{signal,capture:true});
             root.addEventListener('contextmenu',remember,{signal,capture:true});
+            root.addEventListener('touchstart',remember,{signal,capture:true,passive:true});
             root.addEventListener('pointerup',()=>global.requestAnimationFrame(()=>{
                 if(!root||!lastPress||Date.now()-lastPress.at>=10_000)return;
                 for(const item of document.querySelectorAll(cancelSelector))inspectCopy(item.closest('button'));
