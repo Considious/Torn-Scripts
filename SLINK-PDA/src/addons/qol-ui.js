@@ -8,7 +8,11 @@
     let config=Q.normalize(),loaded=false,allowed=false,stopped=false,observer=null,scope=null,timer=null,busy=false,preparing=false,queue=Promise.resolve(),context=null,seenAt=0;
     let items=new Map(),metadata=new Map(),bonus={},catalogAt=0,profileAt=0,bonusAt=0,status='',tray=null,links=null,manager=null,style=null,lastRoute='',inputPending=false,lastMedical=null;
     const changed=new Set();
-    const active=()=>!stopped&&allowed&&(!host.allowed||host.allowed())&&doc.visibilityState!=='hidden'&&doc.hasFocus();
+    const activity=global.SLINK_PDA_PAGE_ACTIVITY;
+    const permitted=()=>!stopped&&allowed&&(!host.allowed||host.allowed());
+    // A visible PDA WebView can report no focus. Only item-use actions need focus.
+    const active=()=>permitted()&&(activity?.eligible()??doc.visibilityState!=='hidden');
+    const canUse=()=>active()&&doc.hasFocus();
     const route=()=>{const u=new URL(global.location.href);return u.pathname==='/item.php'?'inventory':u.pathname==='/factions.php'&&(/armoury|armory/i.test(u.hash)||doc.querySelector('.armoury-tabs,.armoury-points-wrap,#faction-armoury-tabs'))?'armory':null;};
     function node(tag, text, attrs) { return global.SLINK_CORE.dom.el(tag, text, attrs, doc); }
     function button(label,fn,attrs={}){const b=node('button',label,{type:'button',...attrs});b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();Promise.resolve(fn(event)).catch(error=>notice(error.message||String(error)));});return b;}
@@ -126,7 +130,9 @@
       observer ||= new MutationObserver(()=>schedule());observer.observe(scope,{childList:true,subtree:true,characterData:true});
     }
     function scan(){
-      timer=null;observer?.disconnect();if(!active()||!config.enabled||!['quickItems','effects','values','customLinks'].some(k=>config[k])){cleanNative();return;}
+      timer=null;observer?.disconnect();
+      if(!permitted()||!config.enabled||!['quickItems','effects','values','customLinks'].some(k=>config[k])){cleanNative();return;}
+      if(!active())return;
       installStyle();const source=route();if(source!==lastRoute){items.clear();seenAt=0;lastRoute=source;}
       if(config.customLinks&&config.links.length){const target=doc.querySelector('#sidebar')||doc.querySelector('.content-wrapper[role="main"]');if(target){if(!links||links.parentNode!==target){links?.remove();links=node('nav',undefined,{class:'slink-qol slink-qol-links slink-page-ui slink-page-card','aria-label':'SLINK custom links'});target.prepend(links);}const key=JSON.stringify(config.links);if(links.dataset.renderKey!==key){links.dataset.renderKey=key;links.replaceChildren();for(const l of config.links)links.append(node('a',l.name,{href:l.href,...(l.newTab?{target:'_blank',rel:'noopener noreferrer'}:{})}));}}}
       else{links?.remove();links=null;}
@@ -168,13 +174,13 @@
     async function use(source,id,event){if(preparing)return;preparing=true;tray?.querySelectorAll('[data-qol-use]').forEach(b=>b.disabled=true);try{return await performUse(source,id,event);}finally{preparing=false;schedule();}}
     async function performUse(source,id,event){
       if(!event.isTrusted)throw Error('Quick use requires your own click or tap.');
-      if(busy||!active()||!config.enabled||!config.quickItems||route()!==source)return;
-      const access=await host.load();if(access.allowed===false||!active()||route()!==source)return;
+      if(busy||!canUse()||!config.enabled||!config.quickItems||route()!==source)return;
+      const access=await host.load();if(access.allowed===false||!canUse()||route()!==source)return;
       if(!Q.normalize(access.settings).favorites.some(f=>f.source===source&&f.id===id))throw Error('This shortcut has changed. Reopen Page tools.');
       if(!config.favorites.some(f=>f.source===source&&f.id===id))throw Error('This shortcut is no longer saved.');
-      if(['heal-exit','heal-max','blood-heal'].includes(id)&&Date.now()-bonusAt>15*60000){await refreshInfo(false);scan();if(!active()||route()!==source)return;}
+      if(['heal-exit','heal-max','blood-heal'].includes(id)&&Date.now()-bonusAt>15*60000){await refreshInfo(false);scan();if(!canUse()||route()!==source)return;}
       let chosen=items.get(id);const dataAge=Date.now()-bonusAt;
-      if(['heal-exit','heal-max'].includes(id)){context=await host.profile(true);profileAt=Date.now();if(!active()||route()!==source)return;}
+      if(['heal-exit','heal-max'].includes(id)){context=await host.profile(true);profileAt=Date.now();if(!canUse()||route()!==source)return;}
       if(id==='heal-exit'||id==='heal-max'){
         if(lastMedical&&medicalSignature(context)===lastMedical)throw Error('Torn’s medical status has not caught up with the last use yet. No item used. Wait for the status to update, or choose a specific favorite yourself.');
         const life=context?.life,missingLife=Number(life?.maximum)>0?100*(1-Number(life.current)/Number(life.maximum)):readLife();
@@ -207,8 +213,9 @@
       if(allowed&&config.enabled&&host.updates&&!updateChecked){updateChecked=true;void host.updates().then(data=>{const release=data?.[host.product];if(Q.versionCompare(release?.version,host.version)>0){notice('SLINK '+release.version+' is available.');const href=Q.safeUrl(release.url);if(href){const update=node('aside',undefined,{class:'slink-qol slink-page-ui slink-page-card','aria-label':'SLINK update available'});update.append(node('a','SLINK '+release.version+' available',{href,target:'_blank',rel:'noopener noreferrer'}),button('Dismiss',()=>update.remove()));doc.querySelector('#sidebar')?.prepend(update);}}}).catch(()=>{});}
     }catch(error){allowed=false;cleanNative();if(manager){manager.replaceChildren(node('p','Page tools could not load. Verify access and reopen this tab.'));manager.append(node('div',undefined,{role:'status'}));}notice('Settings could not be loaded: '+error.message);}}
     const wake=()=>{syncBazaarDescription();if(!active()){observer?.disconnect();return;}schedule();};
+    const unsubscribe=activity?.subscribe(wake);
     doc.addEventListener('visibilitychange',wake);global.addEventListener('focus',wake);global.addEventListener('blur',wake);global.addEventListener('hashchange',wake);global.addEventListener('popstate',wake);
-    return Object.freeze({sync,refreshInfo,mutate,subscribe(fn){changed.add(fn);return()=>changed.delete(fn);},mount(root){manager=root;installStyle();if(loaded)drawManager();else void sync();},unmount(){manager=null;inputPending=false;},getSettings:()=>config,stop(){stopped=true;observer?.disconnect();global.clearTimeout(timer);cleanNative();style?.remove();doc.removeEventListener('visibilitychange',wake);for(const [name,fn]of [['focus',wake],['blur',wake],['hashchange',wake],['popstate',wake]])global.removeEventListener(name,fn);}});
+    return Object.freeze({sync,refreshInfo,mutate,subscribe(fn){changed.add(fn);return()=>changed.delete(fn);},mount(root){manager=root;installStyle();if(loaded)drawManager();else void sync();},unmount(){manager=null;inputPending=false;},getSettings:()=>config,stop(){stopped=true;unsubscribe?.();observer?.disconnect();global.clearTimeout(timer);cleanNative();style?.remove();doc.removeEventListener('visibilitychange',wake);for(const [name,fn]of [['focus',wake],['blur',wake],['hashchange',wake],['popstate',wake]])global.removeEventListener(name,fn);}});
   }
   global.SLINK_QOL_UI=Object.freeze({create});
 })(globalThis);
