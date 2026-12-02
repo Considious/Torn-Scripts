@@ -11,22 +11,30 @@ const observerTimers=new Map(), observers=[];
 let inventoryRoot=null, timerId=0;
 const body={isConnected:true,parentElement:null};
 const wrapper={isConnected:true,parentElement:body};
-const title={childNodes:[]};
 function inventoryContainer(){
   let price=null;
+  const nameWrap={childNodes:[]};
+  const header={
+    querySelector:selector=>selector===':scope > .name-wrap'?nameWrap:null,
+    append(label){
+      price=label;
+      label.parentNode=header;
+      label.remove=()=>{price=null;};
+    }
+  };
   const row={
     dataset:{item:'206',category:'Drug'},closest:()=>null,getClientRects:()=>[{}],
     querySelector(selector){
-      if(selector===':scope > .slink-qol-info')return price;
-      if(selector.startsWith('.qty'))return {dataset:{qty:'2'}};
-      return selector.startsWith('.name')?title:null;
-    },
-    append(label){price=label;label.remove=()=>{price=null;};}
+      if(selector==='.slink-qol-value')return price;
+      if(selector==='.title.left > .name-wrap > .qty')return {dataset:{qty:'2'}};
+      if(selector==='.title.left:has(> .name-wrap)')return header;
+      return null;
+    }
   };
   return {
     isConnected:true,parentElement:wrapper,
     querySelectorAll:selector=>selector===INVENTORY_ROW?[row]:[],
-    price:()=>price?.textContent
+    price:()=>price
   };
 }
 const inventoryDoc={
@@ -66,7 +74,8 @@ function notifyInventoryChange(target){
 await controller.sync();flushInventoryScan();
 assert.ok(observers.some(observer=>observer.targets.get(body)?.subtree),'Wait for inventory to mount');
 inventoryRoot=inventoryContainer();notifyInventoryChange(wrapper);flushInventoryScan();
-assert.match(inventoryRoot.price(),/Market estimate/);
+assert.equal(inventoryRoot.price()?.textContent,'$800,000 | $1,600,000');
+assert.match(inventoryRoot.price()?.title,/Market estimate \$800,000 each/);
 assert.ok(observers.some(observer=>observer.targets.has(wrapper)));
 assert.ok(observers.every(observer=>!observer.targets.get(body)?.subtree),'Release broad discovery once the root exists');
 notifyInventoryChange(wrapper);
@@ -75,7 +84,7 @@ const firstInventory=inventoryRoot;
 firstInventory.isConnected=false;inventoryRoot=null;
 notifyInventoryChange(wrapper);flushInventoryScan();
 inventoryRoot=inventoryContainer();notifyInventoryChange(wrapper);flushInventoryScan();
-assert.match(inventoryRoot.price(),/Market estimate/,'Price the replacement without a focus event');
+assert.equal(inventoryRoot.price()?.textContent,'$800,000 | $1,600,000','Price the replacement without a focus event');
 assert.ok(observers.every(observer=>!observer.targets.has(firstInventory)),'Release the detached container');
 controller.stop();
 assert.ok(observers.every(observer=>observer.targets.size===0),'Disconnect both observers on stop');

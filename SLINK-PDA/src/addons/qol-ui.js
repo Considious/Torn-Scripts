@@ -3,6 +3,9 @@
 (function(global){
   'use strict';
   const Q=global.SLINK_QOL;
+  const inventoryHeader='.title.left:has(> .name-wrap)';
+  const inventoryQuantity='.title.left > .name-wrap > .qty';
+  const decorations='.slink-qol-add,.slink-qol-effect,.slink-qol-info,.slink-qol-value';
   function create(host){
     const doc=host.document||global.document;
     let config=Q.normalize(),loaded=false,allowed=false,stopped=false,observer=null,inventoryRootObserver=null,scope=null,timer=null,busy=false,preparing=false,queue=Promise.resolve(),context=null,seenAt=0;
@@ -33,6 +36,19 @@
       .slink-qol-row,.slink-qol-favorites,.slink-qol-links{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.slink-qol-row{margin:5px 0}.slink-qol-row>span:first-child{flex:1;min-width:110px}.slink-qol-row input[type="text"],.slink-qol-row input[type="url"]{flex:1;min-width:100px;width:100%}
       .slink-qol [role="status"]{display:block;white-space:pre-wrap;margin-top:4px}.slink-qol small{opacity:.82}.slink-qol-add{font-size:11px;padding:2px 4px;cursor:pointer;margin-left:4px}
       .slink-qol-effect{display:inline-block;margin-inline-start:5px;max-width:100%}.slink-qol-info{display:block;font-size:11px;line-height:1.3;white-space:normal}.slink-qol h3{margin:9px 0 4px}.slink-qol label:not(.slink-page-toggle){display:inline-flex;gap:5px;align-items:center;margin:4px 7px 4px 0}
+      li:is([data-item],[data-id])[data-category] .title.left:has(> .name-wrap):has(> :is(.slink-qol-add,.slink-qol-effect,.slink-qol-value)){
+        display:flex;flex-wrap:wrap;align-items:center;gap:2px 6px;box-sizing:border-box;min-inline-size:0;block-size:auto
+      }
+      li:is([data-item],[data-id])[data-category] .title.left:has(> :is(.slink-qol-add,.slink-qol-effect,.slink-qol-value)) > .name-wrap{
+        inline-size:auto;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere
+      }
+      .title.left > .slink-qol-add.slink-page-action{flex:none;margin:0;min-block-size:0;padding:1px 4px;font-size:11px;line-height:1.35}
+      .title.left > .slink-qol-effect.slink-page-note{margin:0;font-size:11px;line-height:1.3;white-space:normal}
+      .slink-qol-value{
+        display:inline-block;max-inline-size:100%;min-inline-size:0;margin-inline-start:6px;
+        font-size:11px;line-height:1.3;font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere
+      }
+      .title.left > .slink-qol-value{margin-inline-start:auto;text-align:end}
       .slink-qol [draggable="true"]{touch-action:pan-y}.slink-qol-links a{padding:4px 6px;}
     `;doc.head.append(style);}
     function moveControl(row,key,kind){
@@ -78,42 +94,77 @@
       if(!allowed)return;notice('Loading item information…');
       try{const result=await host.info(force);metadata=new Map(Q.catalog(result.catalog).map(x=>[x.id,x]));bonus=Q.bonuses(result.perks);catalogAt=Number(result.catalogAt)||Date.now();profileAt=Number(result.profileAt)||Date.now();bonusAt=Number(result.perksAt)||Date.now();context=result.context||null;notice('Item information loaded.');schedule();}catch(e){notice(e.message||String(e));throw e;}
     }
-    function quantity(row){const raw=row.querySelector('.qty,[data-qty],[class*="quantity"]');const text=raw?.dataset.qty||raw?.textContent||row.dataset.qty||row.dataset.quantity;const m=String(text||'').replace(/,/g,'').match(/\d+/);return m?Number(m[0]):null;}
+    function quantity(row,inventory=false){
+      const raw=inventory
+        ?row.querySelector(inventoryQuantity)||row.querySelector('.qty,[data-qty],.quantity')
+        :row.querySelector('.qty,[data-qty],[class*="quantity"]');
+      const text=raw?.dataset.qty||raw?.textContent||row.dataset.qty||row.dataset.quantity;
+      const match=String(text||'').replace(/,/g,'').match(/\d+/);
+      return match?Number(match[0]):null;
+    }
     function readRows(source){
       const out=[];const selectors=source==='inventory'?'li[data-item][data-category],li[data-id][data-category]':'.armoury-tabs .item-list>li,#faction-armoury-tabs ~ .armoury-tabs .item-list>li';
       for(const row of scope?.querySelectorAll(selectors)||[]){
         if(row.closest('.slink-qol')||!row.getClientRects().length)continue;
         const id=String(source==='inventory'?row.dataset.item||row.dataset.id:row.querySelector('[data-itemid]')?.dataset.itemid||row.dataset.itemid||'');if(!/^[1-9]\d*$/.test(id))continue;
-        const meta=metadata.get(id),name=meta?.name||Array.from(row.querySelector('.name .bold,.name-wrap .name,.name,[data-name]')?.childNodes||[]).filter(n=>!n.matches?.('.slink-qol-add,.slink-qol-effect')).map(n=>n.textContent).join('').trim()||'Item '+id;
+        const meta=metadata.get(id),name=meta?.name||Array.from(row.querySelector('.name .bold,.name-wrap .name,.name,[data-name]')?.childNodes||[]).filter(n=>!n.matches?.(decorations)).map(n=>n.textContent).join('').trim()||'Item '+id;
         const category=String(row.dataset.category||meta?.type||'');
         const usable=/medical|drug|candy|alcohol|energy.?drink|booster|supply.?pack/i.test(category)||/Blood Bag|First Aid Kit|Morphine/.test(name);
-        const q=quantity(row),item={...meta,id,name,quantity:q,source,usable,row};item.effect=Q.effect({...meta,name,type:meta?.type||category},bonus);out.push(item);
+        const q=quantity(row,source==='inventory'),item={...meta,id,name,quantity:q,source,usable,row};item.effect=Q.effect({...meta,name,type:meta?.type||category},bonus);out.push(item);
       }
       return out;
     }
     function makeUse(source,id,name){const b=button(name,event=>use(source,id,event),{'data-qol-use':id});b.disabled=busy;return b;}
+    function setPreview(element,text,title){
+      if(element.textContent!==text)element.textContent=text;
+      if(element.title!==title)element.title=title;
+    }
     function decorate(source,rows){
+      const inventory=source==='inventory';
       for(const item of rows){
-        const row=item.row, nameNode=row.querySelector('.name,.name-wrap,[data-name]');
+        const row=item.row, header=inventory?row.querySelector(inventoryHeader):null;
+        const nameWrap=header?.querySelector(':scope > .name-wrap');
+        const nameNode=header||row.querySelector('.name,.name-wrap,[data-name]');
         const favorite=config.favorites.some(f=>f.source===source&&f.id===item.id);
         let action=row.querySelector('.slink-qol-add');
         if(!config.quickItems||!item.usable||!nameNode)action?.remove();
         else {
           if(!action){action=button('',()=>mutate(s=>s.favorites.some(f=>f.source===source&&f.id===item.id)
             ? {...s,favorites:s.favorites.filter(f=>f.source!==source||f.id!==item.id)} : Q.addFavorite(s,{source,id:item.id,name:item.name})),
-            {class:'slink-qol-add slink-page-action'});nameNode.append(action);}
+            {class:'slink-qol-add slink-page-action'});}
+          if(action.parentNode!==nameNode){
+            if(nameWrap)nameWrap.after(action);
+            else nameNode.insertBefore(action,nameNode.querySelector(':scope > .slink-qol-effect,:scope > .slink-qol-value'));
+          }
           const label=(favorite?'Remove ':'Add ')+item.name+(favorite?' from':' to')+' SLINK Quick Use';
           if(action.textContent!==(favorite?'★':'☆'))action.textContent=favorite?'★':'☆';
           if(action.getAttribute('aria-label')!==label){action.setAttribute('aria-label',label);action.title=label;action.setAttribute('aria-pressed',String(favorite));}
         }
         let effect=row.querySelector('.slink-qol-effect');
         const value=config.effects&&item.effect?.kind!=='description'?item.effect?.label:'';
-        if(value&&nameNode){if(!effect){effect=node('small',undefined,{class:'slink-qol-effect slink-page-note'});nameNode.append(effect);}if(effect.textContent!==value)effect.textContent=value;}
+        if(value&&nameNode){
+          effect||=node('small',undefined,{class:'slink-qol-effect slink-page-note'});
+          if(effect.parentNode!==nameNode){
+            if(nameWrap)(action?.parentNode===header?action:nameWrap).after(effect);
+            else nameNode.insertBefore(effect,nameNode.querySelector(':scope > .slink-qol-value'));
+          }
+          const compact=inventory?value.replace('m hospital','m hosp').replace('m cooldown','m CD').replace(' (incl. bonus)',''):value;
+          let title=value.replace('m hospital',' minutes of hospital time').replace('m cooldown',' minutes of cooldown').replace('incl. bonus','includes bonus');
+          if(item.effect.kind==='medical'&&item.effect.verified&&bonus.medical>0)title+=' (includes medical effectiveness bonuses)';
+          setPreview(effect,compact,inventory?title:'');
+        }
         else effect?.remove();
-        let info=row.querySelector(':scope > .slink-qol-info');
-        const price=config.values&&Q.finite(item.price)!==null&&item.quantity!==null?`Market estimate $${Math.round(item.price).toLocaleString()} each · $${Math.round(item.price*item.quantity).toLocaleString()} total`:'';
-        if(price){if(!info){info=node('small',undefined,{class:'slink-qol-info slink-page-note'});row.append(info);}if(info.textContent!==price)info.textContent=price;}
-        else info?.remove();
+        const priceClass=inventory?'slink-qol-value':'slink-qol-info';
+        let info=row.querySelector(inventory?'.slink-qol-value':':scope > .slink-qol-info');
+        const priceParent=inventory&&nameNode?nameNode:row;
+        if(!config.values||Q.finite(item.price)===null||item.quantity===null){info?.remove();continue;}
+        const each='$'+Math.round(item.price).toLocaleString();
+        const total='$'+Math.round(item.price*item.quantity).toLocaleString();
+        const title=`Market estimate ${each} each · ${total} total`;
+        info||=node(inventory?'span':'small',undefined,{class:priceClass+(inventory?' slink-page-positive':' slink-page-note')});
+        if(info.parentNode!==priceParent)priceParent.append(info);
+        const text=inventory?(item.quantity===1?each:each+' | '+total):title;
+        setPreview(info,text,inventory?title:'');
       }
     }
     function tradeValues(){
@@ -148,14 +199,17 @@
       timer=null;observer?.disconnect();inventoryRootObserver?.disconnect();
       if(!permitted()||!config.enabled||!['quickItems','effects','values','customLinks'].some(k=>config[k])){cleanNative();return;}
       if(!active())return;
-      installStyle();const source=route();if(source!==lastRoute){items.clear();seenAt=0;lastRoute=source;}
+      installStyle();const source=route();if(source!==lastRoute){clearDecorations();items.clear();seenAt=0;lastRoute=source;}
       if(config.customLinks&&config.links.length){const target=doc.querySelector('#sidebar')||doc.querySelector('.content-wrapper[role="main"]');if(target){if(!links||links.parentNode!==target){links?.remove();links=node('nav',undefined,{class:'slink-qol slink-qol-links slink-page-ui slink-page-card','aria-label':'SLINK custom links'});target.prepend(links);}const key=JSON.stringify(config.links);if(links.dataset.renderKey!==key){links.dataset.renderKey=key;links.replaceChildren();for(const l of config.links)links.append(node('a',l.name,{href:l.href,...(l.newTab?{target:'_blank',rel:'noopener noreferrer'}:{})}));}}}
       else{links?.remove();links=null;}
-      if(!config.quickItems&&!config.effects&&!config.values){tray?.remove();tray=null;scope?.querySelectorAll('.slink-qol-add,.slink-qol-info,.slink-qol-effect').forEach(n=>n.remove());return;}
+      if(!config.quickItems&&!config.effects&&!config.values){tray?.remove();tray=null;clearDecorations();return;}
       if(!source){tray?.remove();tray=null;tradeValues();return;}
       scope=doc.querySelector(source==='inventory'?inventoryScopeSelector:'.content-wrapper[role="main"],#mainContainer,#mainwrap');
       if(source==='inventory')watchInventoryRoot();
       if(!scope)return;
+      if(!config.quickItems)clearDecorations('.slink-qol-add');
+      if(!config.effects)clearDecorations('.slink-qol-effect');
+      if(!config.values)clearDecorations('.slink-qol-info,.slink-qol-value');
       if(config.effects&&host.info&&(!catalogAt||Date.now()-catalogAt>=86400000||!bonusAt||Date.now()-bonusAt>=15*60000)&&!autoInfo&&Date.now()-autoTriedAt>60_000){autoTriedAt=Date.now();autoInfo=refreshInfo(false).catch(()=>{}).finally(()=>{autoInfo=null;});}
       const rows=readRows(source);items=new Map(rows.map(x=>[x.id,x]));seenAt=Date.now();decorate(source,rows);
       // Learn only a displayed own-player blood-type label, never another player's profile.
@@ -171,8 +225,11 @@
         for(const button of tray.querySelectorAll('[data-qol-use]'))button.disabled=busy||preparing||button.dataset.unavailable==='true';
         const noticeNode=tray.querySelector('[role="status"]');if(noticeNode.textContent!==status)noticeNode.textContent=status;
       }else{tray?.remove();tray=null;}
-      observer ||= new MutationObserver(records=>{if(records.some(r=>!r.target.closest?.('.slink-qol')&&!r.target.closest?.('.slink-qol-info,.slink-qol-effect,.slink-qol-add')&&(r.type==='characterData'||[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType!==1||!n.matches?.('.slink-qol-add,.slink-qol-info,.slink-qol-effect')))))schedule();});
-      observer.observe(scope,{childList:true,subtree:true,characterData:true});
+      // Rendering runs while disconnected, so removals by Torn can safely trigger a rescan.
+      observer ||= new MutationObserver(records=>{
+        if(records.some(({target})=>!(target.nodeType===1?target:target.parentElement)?.closest('.slink-qol,'+decorations)))schedule();
+      });
+      observer.observe(scope,{childList:true,subtree:true,characterData:true,attributeFilter:['data-qty','data-quantity','hidden']});
     }
     function syncBazaarDescription(){
       const url=new URL(global.location.href);
@@ -183,7 +240,8 @@
       if(doc.documentElement.hasAttribute(attribute)!==hide)doc.documentElement.toggleAttribute(attribute,hide);
     }
     function schedule(){syncBazaarDescription();if(!timer&&!stopped)timer=global.setTimeout(scan,120);}
-    function cleanNative(){syncBazaarDescription();observer?.disconnect();inventoryRootObserver?.disconnect();tray?.remove();tray=null;links?.remove();links=null;scope?.querySelectorAll('.slink-qol-add,.slink-qol-info,.slink-qol-effect').forEach(n=>n.remove());}
+    function clearDecorations(selector=decorations){scope?.querySelectorAll(selector).forEach(n=>n.remove());}
+    function cleanNative(){syncBazaarDescription();observer?.disconnect();inventoryRootObserver?.disconnect();tray?.remove();tray=null;links?.remove();links=null;clearDecorations();}
     function readLife(){const el=doc.querySelector('#barLife,[id^="barLife"],[aria-label^="Life:"]');const text=[el?.textContent,el?.getAttribute('title'),el?.getAttribute('aria-label')].join(' ');const m=text.replace(/,/g,'').match(/(\d+)\s*\/\s*(\d+)/);return m&&+m[2]>0?100*(1-+m[1]/+m[2]):null;}
     function currentHospital(){const el=doc.querySelector('#sidebar [title*="Hospital" i] [data-time],#sidebar [data-time][title*="Hospital" i],#sidebar [data-state="hospital"]');const until=Number(el?.dataset.time||el?.dataset.until);if(until>Date.now()/1000)return (until*1000-Date.now())/60000;return null;}
     function medicalSignature(value){return JSON.stringify([value?.life?.current,value?.life?.maximum,value?.status?.state,value?.status?.until]);}
@@ -217,7 +275,19 @@
         const raw=await response.text();let result;try{result=JSON.parse(raw);}catch{throw Error('Torn’s reply could not be read. The action may have completed; check your item list before trying again.');}
         const parsed=new DOMParser().parseFromString(String(result.text||result.message||result.error||''),'text/html').body.textContent;
         if(!response.ok||result.success!==true&&result.success!==1)throw Error(parsed||'Torn did not confirm item use.');
-        if(chosen){chosen.quantity=Math.max(0,chosen.quantity-1);const q=chosen.row?.querySelector('.qty');if(q)q.textContent=String(chosen.quantity);}
+        if(chosen&&quantity(chosen.row,source==='inventory')===chosen.quantity){
+          chosen.quantity=Math.max(0,chosen.quantity-1);
+          const native=chosen.row.querySelectorAll(inventoryQuantity);
+          if(native.length){
+            for(const q of native){
+              if(q.hasAttribute('data-qty'))q.dataset.qty=String(chosen.quantity);
+              const text=q.textContent.replace(/\d[\d,]*/,chosen.quantity.toLocaleString());
+              if(q.textContent!==text)q.textContent=text;
+            }
+          }else{
+            const q=chosen.row.querySelector('.qty');if(q)q.textContent=String(chosen.quantity);
+          }
+        }
         // Native bars may not have changed after a direct request: invalidate medical planning until refreshed.
         if(chosen?.effect?.kind==='medical'){lastMedical=context?medicalSignature(context):null;profileAt=0;}
         notice(parsed||'Torn confirmed the action.');
