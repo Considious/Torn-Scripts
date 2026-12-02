@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Considious Torn Custom Chat Buttons
 // @namespace    Considious [3853023]
-// @version      0.2.5
+// @version      0.2.6
 // @description  User-defined two-click HTML messages for Torn chats and faction newsletters.
 // @author       Considious [3853023]
 // @match        https://www.torn.com/*
@@ -23,7 +23,8 @@
   const CHAT_ROOT_SELECTOR = '[id^="faction-"], [id^="private-"]';
   const COMPOSER_SELECTOR = 'textarea[placeholder="Type your message here..."], textarea[class*="textarea___"], textarea';
   const CHAT_HEADER_SELECTOR = 'button[class*="header___"], [class*="header___"]';
-  const CHAT_HEADER_DISCOVERY_SELECTOR = 'button[data-prevent-flyout-swipe="true"][class*="header___"], button[class*="header___"]';
+  const CHAT_HEADER_DISCOVERY_SELECTOR = 'button[class*="header___"]';
+  const CHAT_SWIPE_HEADER_SELECTOR = 'button[data-prevent-flyout-swipe="true"][class*="header___"]';
   const MINIMIZE_CONTROL_SELECTOR = 'svg[aria-label="Minimize"], svg[class*="minimizeIcon___"]';
   const SCOPE_CONTEXTS = Object.freeze({
     faction: ['faction'],
@@ -147,15 +148,17 @@
   }
 
   function minimizeControl(root) {
-    return root?.querySelector(MINIMIZE_CONTROL_SELECTOR) || null;
+    return root?.matches(MINIMIZE_CONTROL_SELECTOR) ? root : root?.querySelector(MINIMIZE_CONTROL_SELECTOR) || null;
   }
 
   function chatHeader(root) {
+    // Torn also uses header___ and faction- prefixes for announcements.
     const minimize = minimizeControl(root);
-    return root?.querySelector(CHAT_HEADER_SELECTOR)
-      || minimize?.closest('button, [role="button"], [class*="header___"]')
-      || minimize?.parentElement
-      || null;
+    if (!minimize) return root?.closest('#chatRoot') ? root.querySelector(CHAT_SWIPE_HEADER_SELECTOR) : null;
+    const header = minimize.closest(CHAT_HEADER_SELECTOR)
+      || minimize.parentElement?.closest('button, [role="button"]')
+      || minimize.parentElement;
+    return header && header !== root && root.contains(header) ? header : null;
   }
 
   function newsletterSource(root) {
@@ -357,7 +360,8 @@
   function injectMenuTrigger(root, suppliedHeader = null) {
     const header = suppliedHeader || chatHeader(root);
     if (!header) return;
-    const minimize = minimizeControl(header) || minimizeControl(root);
+    const minimize = minimizeControl(header);
+    if (!minimize && !(header.matches(CHAT_SWIPE_HEADER_SELECTOR) && header.closest('#chatRoot'))) return;
     const actionContainer = minimize?.parentElement || header;
     const current = actionContainer.querySelector(':scope > [data-ccb-trigger]');
     if (current) return;
@@ -385,7 +389,7 @@
       toggleMenu(currentRoot());
     });
 
-    actionContainer.insertBefore(trigger, minimize?.parentElement === actionContainer ? minimize : null);
+    actionContainer.insertBefore(trigger, minimize);
   }
 
   function ensureMenu() {
