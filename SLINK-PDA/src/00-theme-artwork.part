@@ -38,7 +38,7 @@ async function network(url,signal,fallback,file){
   if(!fallback||signal.aborted||error?.name!=='TypeError')throw error;
   const options={signal,timeout:12000};
   if(!file)return Response.json(await fallback(url,options));
-  const result=await fallback(url+'?encoding=base64',options);
+  const result=await fallback(url+'?encoding=base64&v=2',options);
   if(result?.type!==file.type||typeof result.image!=='string'||result.image.length!==4*Math.ceil(file.size/3)){
    throw Error('The artwork response has an invalid size or format.');
   }

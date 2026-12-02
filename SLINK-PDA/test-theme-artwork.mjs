@@ -80,9 +80,10 @@ test('a WebView fetch exception uses the approved text transport and still check
  await f.api.load(id,()=>{},async url=>{
   requests.push(url);
   if(url.endsWith('.json'))return manifest;
-  return {type:'image/webp',image:asset.toString('base64')};
+  // The first transport URL could have cached an empty HTTP 200 response.
+  return {type:'image/webp',image:url.endsWith('&v=2')?asset.toString('base64'):''};
  });
- assert.deepEqual(requests,[origin+'/api/assets/theme-packs/'+id+'.json',origin+path+'?encoding=base64']);
+ assert.deepEqual(requests,[origin+'/api/assets/theme-packs/'+id+'.json',origin+path+'?encoding=base64&v=2']);
  assert.equal(f.api.ready(id),true);
 });
 
