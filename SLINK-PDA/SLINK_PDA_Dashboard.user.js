@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.301
+// @version      0.4.302
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -74,7 +74,122 @@
 })();
 (async()=>{'use strict';
 if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once:true}));
-const e='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/',t=e+'source-manifest.json',r=String('###PDA-APIKEY###').trim(),o='slink-pda-runtime-load-error',a='slink-pda-dashboard-host',n='slink-pda-dashboard:data:v1',s='slink-pda-dashboard:data:mirror:v1',i='slink-pda-dashboard:own-battle-stats:v1',l='slink-pda-dashboard:ui:v1',c='slink-pda-dashboard:alert-snoozes:v1',u='slink-pda-dashboard:targets:v1',d=new Set([n,i,l,c,u]),f='slink-pda-dashboard:runtime-cache:v1:main',g='slink-pda-dashboard:runtime-cache-retry:v1';let h=!1,w=null;const residentBridge=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;const m=residentBridge?.protocol===1&&residentBridge.document===document&&typeof residentBridge.channel==='string'?residentBridge.channel:'slink-pda-storage-write:'+(globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random());function showFailure(e){const t=String(e?.message||e||'Unknown startup error');console.error('SLINK PDA runtime failed to load:',e?.diagnostic?.classification||e?.code||'SLINK_RUNTIME_LOAD'),document.getElementById(o)?.remove();const r=document.createElement('button');r.id=o,r.type='button',r.textContent='SLINK could not load. '+t.replace(/([?&](?:key|api_key|token)=)[^&#\\s]+/gi,'$1[redacted]').slice(0,350)+' Torn is unaffected — tap to retry',r.title='Startup files could not finish loading. Check your connection, tap Retry once, then update SLINK if it continues. Saved settings have not been cleared. [SLINK_RUNTIME_LOAD]',r.style.cssText='position:fixed;right:10px;bottom:76px;z-index:2147483647;max-width:calc(100vw - 20px);white-space:normal;overflow-wrap:anywhere;padding:10px 12px;border:2px solid #111;border-radius:8px;background:#b91c1c;color:#fff;font:bold 12px Arial,sans-serif',r.addEventListener('click',()=>{r.remove();return loadRuntime(!0)}),(document.body||document.documentElement).appendChild(r)}function isRecord(value){return Boolean(value&&'object'==typeof value&&!Array.isArray(value))}function hasData(value){return Boolean(isRecord(value)&&Object.keys(value).length)}function savedAt(value){return Math.max(0,Number(isRecord(value)?value._savedAt||value.savedAt:0)||0)}function writeMirror(value){
+const e='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/',t=e+'source-manifest.json',r=String('###PDA-APIKEY###').trim(),o='slink-pda-runtime-load-error',a='slink-pda-dashboard-host',n='slink-pda-dashboard:data:v1',s='slink-pda-dashboard:data:mirror:v1',i='slink-pda-dashboard:own-battle-stats:v1',l='slink-pda-dashboard:ui:v1',c='slink-pda-dashboard:alert-snoozes:v1',u='slink-pda-dashboard:targets:v1',d=new Set([n,i,l,c,u]),f='slink-pda-dashboard:runtime-cache:v1:main',g='slink-pda-dashboard:runtime-cache-retry:v1';let h=!1,w=null;const residentBridge=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;const m=residentBridge?.protocol===1&&residentBridge.document===document&&typeof residentBridge.channel==='string'?residentBridge.channel:'slink-pda-storage-write:'+(globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random());
+function distSanitize(error){
+ // Keep transport wording, never bodies, headers, URLs or opaque tokens.
+ const value=typeof error==='string'?error:error?.message;
+ return String(value||'').slice(0,1000)
+  .replace(/\b(?:authorization|cookie|set-cookie|api[-_ ]?key|token|password|credential|secret)\b[\s"']*[:=]\s*[^\r\n]*/gi,'[redacted credential]')
+  .replace(/(?:https?|wss?):\/\/[^\s<>"']+/gi,'[url]')
+  .replace(/\bBearer\s+\S+/gi,'[redacted credential]')
+  .replace(/\b[A-Za-z0-9+/=_-]{16,}\b/g,word=>/^(?:ERR_[A-Z_]+|SocketException|HandshakeException|ClientException|PlatformException)$/.test(word)?word:'[redacted]')
+  .replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,240);
+}
+function showFailure(error){
+ const raw=error?.diagnostic;
+ const fields=['code','classification','summary','launcherVersion','releaseId','revision','bundle','expectedBytes',
+  'transport','attempt','elapsedMs','httpStatus','verifiedBundles','totalBundles','cachedRuntimeAvailable',
+  'fallbackOrRetryAttempted','startupPhase','bootstrapRecord','nativeBridgeAvailable','storageLockWaitMs',
+  'startupAttemptId','lockAcquisitionStatus','lockOwnerInstance','lockOwnerCategory','lockOperationId',
+  'lockClientId','pendingStorageOperationCount','nativeBridgeMethod','nativeBridgeOperationElapsedMs',
+  'storageBackend','pageVisibility','lastNativeOperationCategory','nativeOperationElapsedMs',
+  'outstandingOperationUnresolved','distributionChannel','runtimeRevision','transportAttempts',
+  'revisionRejectionReason','hostname','pathname','connectCspViolation','transportAvailability',
+  'nativeBridgeReadiness','lifecycle','pdaVersion','platform','cacheCheck','cachedRuntimeRecoveryAttempted',
+  'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery'];
+ const diagnostic={
+  code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
+  launcherVersion:'0.4.302',distributionChannel:'main',
+  ...(typeof distSnapshot==='function'?distSnapshot():{})
+ };
+ for(const field of fields)if(raw?.[field]!==undefined)diagnostic[field]=raw[field];
+ diagnostic.message=distSanitize(error)||'Unknown startup error';
+ const distribution=diagnostic.distributionRecovery||diagnostic;
+ const manifest=distribution.code==='SLINK_DIST_MANIFEST_FAILED';
+ const reason=diagnostic.classification||diagnostic.code;
+ const lines=[];
+ if(distribution.hostname&&distribution.pathname)lines.push('Endpoint '+distribution.hostname+distribution.pathname);
+ for(const item of distribution.transportAttempts||[]){
+  const outcome=item.httpStatus!=null?'HTTP '+item.httpStatus:
+   item.classification==='response-received'?'HTTP status unavailable':'No HTTP response';
+  const detail=distSanitize(item.underlyingError)||item.classification;
+  lines.push(item.transport+' · '+item.elapsedMs+' ms · '+outcome+(detail?' · '+detail:'')+
+   (item.networkHint?' ['+item.networkHint.toUpperCase()+']':''));
+ }
+ if(distribution.connectCspViolation)lines.push('Torn’s page policy blocked browser fetch.');
+ const readiness=distribution.nativeBridgeReadiness,available=distribution.transportAvailability,view=distribution.lifecycle;
+ if(readiness)lines.push('Native bridge '+readiness.promise+' · handler '+(readiness.callHandler?'available':'unavailable')+
+  (readiness.nativeHttpStalled?' · earlier native HTTP call still pending':''));
+ if(available)lines.push('Available: '+(Object.entries(available).filter(([,value])=>value).map(([key])=>
+  ({fetch:'fetch',nativeHttp:'native HTTP',gmHttp:'userscript HTTP',nativeStorage:'native storage'})[key]).join(', ')||'none'));
+ if(view?.visibility||view?.activePdaTab!=null||diagnostic.platform||diagnostic.pdaVersion){
+  lines.push([view?.visibility,view?.activePdaTab==null?null:view.activePdaTab?'active tab':'inactive tab',
+   diagnostic.platform,diagnostic.pdaVersion?'PDA '+diagnostic.pdaVersion:null].filter(Boolean).join(' · '));
+ }
+ if(distribution.cacheCheck){
+  const cacheLabels={'verified':'verified','unavailable':'no verified copy','verification-failed':'verification failed',
+   'native-metadata-unavailable':'native metadata could not be read'};
+  const recoveryLabels={'succeeded':'fallback started','failed':'fallback failed','already-running':'runtime already running',
+   'unavailable':'fallback could not start'};
+  lines.push('Cached runtime: '+(cacheLabels[distribution.cacheCheck]||'unknown')+
+   (recoveryLabels[distribution.cachedRuntimeRecoveryResult]?' · '+recoveryLabels[distribution.cachedRuntimeRecoveryResult]:''));
+ }
+ if(diagnostic.bootstrapRecord)lines.push('Startup record '+diagnostic.bootstrapRecord+
+  (diagnostic.outstandingOperationUnresolved?' · native operation still pending':''));
+ lines.push('Launcher '+diagnostic.launcherVersion+' · '+reason);
+ const title=manifest&&diagnostic===distribution?'SLINK could not reach the distribution manifest.':
+  diagnostic.bundle?'Could not load '+diagnostic.bundle+'. '+diagnostic.message:diagnostic.message;
+ const advice=diagnostic.bootstrapRecord&&diagnostic.outstandingOperationUnresolved?'Return to this Torn tab and let the pending storage call finish before retrying.':
+  manifest?'Check the connection and return to the active Torn tab before retrying.':'Tap Retry to try loading SLINK again.';
+ console.error('SLINK PDA runtime failed to load:',diagnostic);
+ document.getElementById(o)?.remove();
+ const panel=document.createElement('section');
+ panel.id=o;
+ panel.setAttribute('aria-label','SLINK startup error');
+ panel.style.cssText='position:fixed;right:10px;bottom:36px;z-index:2147483647;box-sizing:border-box;width:min(480px,calc(100vw - 20px));max-height:65vh;overflow:auto;padding:12px;border:2px solid #9c3939;border-radius:8px;background:#21191b;color:#fff;font:13px/1.4 system-ui;overflow-wrap:anywhere';
+ const heading=document.createElement('strong');heading.textContent=title;heading.setAttribute('role','alert');
+ const report=document.createElement('div');report.style.cssText='white-space:pre-wrap;margin:8px 0';report.textContent=lines.join('\n');
+ const help=document.createElement('p');help.textContent=advice;help.style.margin='8px 0';
+ const retry=document.createElement('button');retry.type='button';retry.id='slink-pda-runtime-retry';retry.textContent='Retry';
+ retry.addEventListener('click',()=>{panel.remove();return loadRuntime(true);});
+ const copy=document.createElement('button');copy.type='button';copy.id='slink-pda-runtime-diagnostic-copy';copy.textContent='Copy startup diagnostics';
+ copy.style.marginInlineStart='8px';
+ const selectable=document.createElement('textarea');selectable.hidden=true;selectable.readOnly=true;
+ selectable.setAttribute('aria-label','Startup diagnostics');selectable.rows=6;
+ selectable.style.cssText='box-sizing:border-box;width:100%;margin-top:6px';
+ copy.addEventListener('click',async()=>{
+  const text=JSON.stringify(diagnostic,null,2);
+  try{
+   await globalThis.navigator.clipboard.writeText(text);
+   copy.textContent='Diagnostics copied';
+  }catch{
+   selectable.value=text;selectable.hidden=false;selectable.focus();selectable.select();
+   copy.textContent='Select and copy diagnostics';
+  }
+ });
+ for(const element of [heading,report,help,retry,copy])panel.appendChild(element);
+ if(manifest&&available?.nativeHttp&&typeof distCheckGithub==='function'){
+  const control=document.createElement('button');control.type='button';control.id='slink-pda-runtime-github-check';
+  control.textContent='Check GitHub connection';control.style.marginInlineStart='8px';
+  control.addEventListener('click',async()=>{
+   control.disabled=true;retry.disabled=true;control.textContent='Checking GitHub…';
+   try{
+    const result=await distCheckGithub();
+    diagnostic.githubControl=result;
+    report.textContent=lines.concat('GitHub native HTTP · '+(result.elapsedMs??0)+' ms · '+
+     (result.httpStatus==null?'No HTTP response':'HTTP '+result.httpStatus)+' · '+
+     (result.underlyingError||result.classification)).join('\n');
+    if(!selectable.hidden)selectable.value=JSON.stringify(diagnostic,null,2);
+    copy.textContent='Copy startup diagnostics';
+    control.textContent='Check GitHub again';
+   }finally{control.disabled=false;retry.disabled=false;}
+  });
+  panel.appendChild(control);
+ }
+ panel.appendChild(selectable);
+ (document.body||document.documentElement).appendChild(panel);
+}
+function isRecord(value){return Boolean(value&&'object'==typeof value&&!Array.isArray(value))}function hasData(value){return Boolean(isRecord(value)&&Object.keys(value).length)}function savedAt(value){return Math.max(0,Number(isRecord(value)?value._savedAt||value.savedAt:0)||0)}function writeMirror(value){
  if(!hasData(value))return null;
  try{
   const local=globalThis.localStorage;
@@ -851,7 +966,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.295',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.302',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
 let startupPhaseName='idle';
 async function startupPhase(name,run,timeoutMs){
  startupPhaseName=name;const started=Date.now();let timer,unresolved=true;
@@ -1144,7 +1259,7 @@ function loadRuntime(force=false){
  if(w)return w;
  const startupAttemptId=globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random();
  w=(async()=>{
-  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.295',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
+  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.302',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;

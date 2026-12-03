@@ -28,7 +28,8 @@ function assemble({ files, manifest }) {
 
 const original = JSON.parse(await readFile(new URL('source-manifest.json', import.meta.url), 'utf8'));
 const directLauncher = await readFile(new URL(original.output, import.meta.url), 'utf8');
-const compiledLoader = await readFile(new URL('distribution-loader.part', import.meta.url), 'utf8');
+const compiledLoader = directLauncher.slice(directLauncher.indexOf('function distSanitize('), directLauncher.indexOf('function showFailure(')) +
+  await readFile(new URL('distribution-loader.part', import.meta.url), 'utf8');
 const origin = 'https://assets.sharedliveintelligencenetwork.app';
 const launcher = buildCloudflareLauncher(directLauncher, origin);
 
@@ -225,23 +226,39 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     saved.set(key, structuredClone(value));
   };
   const fails=()=>typeof failManifest==='function'?failManifest():failManifest;
-  let host, banner, copyButton, copiedDiagnostics = '';
+  let host,banner,copiedDiagnostics='';
+  const elements=new Map();
+  const attach=element=>{
+    if(element.id)elements.set(element.id,element);
+    for(const child of element.children)attach(child);
+  };
+  const detach=element=>{
+    if(element.id)elements.delete(element.id);
+    for(const child of element.children)detach(child);
+  };
+  const createElement=()=>({
+    style:{},children:[],ownText:'',setAttribute(){},focus(){},select(){this.selected=true;},
+    get textContent(){return this.ownText+this.children.map(child=>child.textContent).join(' ');},
+    set textContent(text){this.ownText=text;},
+    appendChild(child){this.children.push(child);},
+    remove(){detach(this);if(this===banner)banner=undefined;},
+    addEventListener(name,callback){this[name]=callback;}
+  });
   const context = {
     console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout: (fn, ms) => setTimeout(fn, stalledRecord && ms === 8000 ? 100 : stalledRecord && ms === 100 ? 1 : ms), clearTimeout, crypto: webcrypto,
     sessionStorage: domStore(pending), localStorage: domStore(local),
     location: { reload() { assert.fail('A download failure must not trigger a page reload'); } },
     document: {
-      getElementById: id => id === 'slink-pda-dashboard-host' ? host : id === 'slink-pda-runtime-load-error' ? banner : id === 'slink-pda-runtime-diagnostic-copy' ? copyButton : null,
-      addEventListener() {},
-      createElement: () => ({ style: {}, remove(){if(this===banner)banner=undefined;if(this===copyButton)copyButton=undefined;}, addEventListener(name, callback) { this[name] = callback; } }),
-      body: { appendChild: element => { if (element.id === 'slink-pda-runtime-load-error') banner = element;
-        if (element.id === 'slink-pda-runtime-diagnostic-copy') copyButton = element; } },
+      getElementById:id=>id==='slink-pda-dashboard-host'?host:elements.get(id),
+      addEventListener(){},createElement,
+      body:{appendChild(element){attach(element);if(element.id==='slink-pda-runtime-load-error')banner=element;}},
     },
     navigator: { clipboard: { writeText: async value => { copiedDiagnostics = value; } } },
     GM_getValue: get, GM_setValue: set,
     PDA_httpGet: async input => {
       const url = new URL(input);
       requests.push(url.href);
+      if(url.hostname==='raw.githubusercontent.com')return {status:200,responseText:'{}'};
       assert.equal(url.origin, origin);
       if (fails() && url.pathname === '/pda/manifest.json') throw new TypeError('fixture native failure');
       if (url.pathname === '/pda/manifest.json') return { status: 200, data: JSON.stringify(release.manifest) };
@@ -306,7 +323,10 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
-  return {requests,executions,writes,saved,cacheKey,get banner(){return banner;},copyButton,
+  return {requests,executions,writes,saved,cacheKey,get banner(){return banner;},
+    get retryButton(){return elements.get('slink-pda-runtime-retry');},
+    get githubButton(){return elements.get('slink-pda-runtime-github-check');},
+    get copyButton(){return elements.get('slink-pda-runtime-diagnostic-copy');},
     copiedDiagnostics:()=>copiedDiagnostics,distributionDiagnostic:()=>context.__SLINK_PDA_DISTRIBUTION_DIAGNOSTIC__};
 }
 
@@ -437,6 +457,11 @@ test('Cloudflare launcher rejects unexpected bundle paths before downloading the
   assert.equal(result.requests.length, 1);
   assert.equal(result.executions.length, 0);
   assert.match(result.banner.textContent, /invalid bundle entry/);
+  assert.match(result.banner.textContent, /fetch · \d+ ms · HTTP 200/);
+  await result.copyButton.click();
+  const diagnostic=JSON.parse(result.copiedDiagnostics());
+  assert.equal(diagnostic.code,'SLINK_DIST_MANIFEST_INVALID');
+  assert.equal(diagnostic.httpStatus,200);
 });
 
 test('manifest recovery reports verified cache, preserves it and skips replaying stale cache', async () => {
@@ -464,7 +489,11 @@ test('a fresh offline install reports the real path and recovers after the conne
   const result=await startLauncher(release,{failManifest:()=>offline});
   assert.equal(result.executions.length,0);
   assert.equal(result.writes.length,0);
-  assert.match(result.banner.textContent,/tap to retry/i);
+  assert.match(result.banner.textContent,/distribution manifest/i);
+  assert.match(result.banner.textContent,/fixture fetch failure/);
+  assert.match(result.banner.textContent,/PDA_httpGet · \d+ ms · No HTTP response · fixture native failure/);
+  assert.match(result.banner.textContent,/Cached runtime: no verified copy/);
+  assert.match(result.banner.textContent,/assets\.sharedliveintelligencenetwork\.app\/pda\/manifest\.json/);
   await result.copyButton.click();
   const diagnosis=JSON.parse(result.copiedDiagnostics());
   assert.equal(diagnosis.code,'SLINK_DIST_MANIFEST_FAILED');
@@ -475,8 +504,13 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.deepEqual(diagnosis.transportAttempts.map(x=>[x.transport,x.httpStatus,x.underlyingError]),[
     ['fetch',null,'fixture fetch failure'],['PDA_httpGet',null,'fixture native failure'],
   ]);
+  assert.equal(result.requests.some(url=>new URL(url).hostname==='raw.githubusercontent.com'),false);
+  await result.githubButton.click();
+  assert.match(result.banner.textContent,/GitHub native HTTP · \d+ ms · HTTP 200/);
+  await result.copyButton.click();
+  assert.equal(JSON.parse(result.copiedDiagnostics()).githubControl.httpStatus,200);
   offline=false;
-  await result.banner.click();
+  await result.retryButton.click();
   assert.equal(result.executions.length,1);
   assert.equal(result.banner,undefined);
 });
