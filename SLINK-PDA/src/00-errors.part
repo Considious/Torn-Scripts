@@ -40,7 +40,11 @@
   if(/^[a-zA-Z_]+(?:Exception|Error):|^unknown error$|^the request failed\.?$|^error$/i.test(text)||!text)return result('SLINK_UNKNOWN','SLINK could not complete this action. Retry once. If it repeats, report the affected module and this code.');
   return {id:'SLINK_REQUEST_FAILED',message:text,provider:p,status,retryAfterMs};
  }
- function message(error,options){return describe(error,options).message;}
+ function message(error,options){
+  const info=describe(error,options);
+  global.SLINK_ERROR_REPORTS?.record(error,info);
+  return info.message;
+ }
  function httpMessage(body, status, statusText, includeDetail = false) {
   const primary = redact(body?.user_message || body?.error?.message || body?.error || statusText || `HTTP ${status}`);
   const detail = includeDetail && !body?.user_message && typeof body?.detail === 'string' ? redact(body.detail.trim()) : '';

@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-ddba770ba4b7d96c87647070ce44e8535ddcd40e90b203f0203c962ba2c05f26",
+  "revision": "sha256-5732ba29f6e5b3197c65d54886363c946c36ac135e328a7ee9d6ef4099517ebd",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -17,6 +17,7 @@
     "src/00-christmas-theme.part",
     "src/00-candy-theme.part",
     "src/00-errors.part",
+    "src/00-error-reports.part",
     "src/00-mugging-ff.part",
     "src/00-mugging-scores.part",
     "src/00-ff-backup.part",
@@ -186,5 +187,5 @@
     }
   ],
   "channel": "main",
-  "clientVersion": "0.4.300"
+  "clientVersion": "0.4.303"
 }

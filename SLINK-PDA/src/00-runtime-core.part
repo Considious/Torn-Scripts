@@ -1766,16 +1766,21 @@ throw error;
 }
 }
 async function requestJsonRaw(url, options = {}) {
-let provider='SLINK';
+let provider='SLINK',hostname=null;
+const started=Date.now();
 try {
- const host=new URL(url).hostname;
+ const host=new URL(url).hostname;hostname=host;
  provider=host==='api.torn.com'?'tornApi':host==='ffscouter.com'?'ffscouter':host==='weav3r.dev'?'weaver':host;
  const result=await global.SLINK_CORE.request.withDeadline(
    signal=>requestJsonTransport(url,{...options,signal}),
    {signal:options.signal,timeout:options.timeout,message:options.timeoutMessage}
  );
  return global.SLINK_ERRORS?.annotateBody(result,{provider}) ?? result;
-} catch(error){if(error&&typeof error==='object')error.provider=provider;throw error;}
+} catch(error){
+ if(error&&typeof error==='object')Object.assign(error,{provider,hostname,elapsedMs:Date.now()-started});
+ if(!options.signal?.aborted&&error?.name!=='AbortError')global.SLINK_ERROR_REPORTS?.record(error,global.SLINK_ERRORS?.describe(error,{provider}));
+ throw error;
+}
 }
 async function requestJsonTransport(url, options = {}) {
 const method = String(options.method || 'GET').toUpperCase();

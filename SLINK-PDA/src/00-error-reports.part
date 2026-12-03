@@ -1,0 +1,167 @@
+(function installErrorReports(global) {
+  'use strict';
+
+  const signals = [];
+  const roots = new WeakSet();
+  const limit = 16;
+  const selectors = '[data-slink-reportable],[data-tone="error"],[data-pda-save-error],[data-storage-status],'+
+    '.error,.error-message,.status-line,[id="error"],[id$="-error"],[id$="-message"],[role="alert"],[role="status"]';
+  const expected = new Set(['SLINK_API_MINUTE_LIMIT','SLINK_API_LIMIT','SLINK_API_DAILY_LIMIT','SLINK_CHECK_DEFERRED',
+    'SLINK_TERMS_NOT_VERIFIED','SLINK_SESSION_EXPIRED','SLINK_KEY_NOT_VERIFIED','SLINK_KEY_REJECTED',
+    'SLINK_BROWSER_PERMISSION','SLINK_SOUND_BLOCKED']);
+  const ordinary = /(?:per.minute|minute (?:api |request |rate )?limit|daily request (?:allowance|limit)|too many requests|rate limit|http\s*429|capacity is reserved)/i;
+  const unexpected = /\b(?:unexpected|unavailable|failed|failure|invalid response|could(?:n't| not)|timed out|not responding|not (?:been )?saved|service error)\b/i;
+
+  function clean(value) {
+    return global.SLINK_ERRORS.redact(String(value??'').slice(0,1800))
+      .replace(/\b(?:cookie|set-cookie|authorization|credentials?|api[-_ ]?key|session[-_ ]?token|password|secret)\b\s*["']?\s*[:=][^\r\n]*/gi,'[redacted credential]')
+      .replace(/\b(?:response body|request body|payload|headers)\s*[:=][^\r\n]*/gi,'[omitted request data]')
+      .replace(/(?:https?|wss?):\/\/[^\s<>"']+/gi,'[url]')
+      .replace(/\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b/gi,'[email]')
+      .replace(/(?:^|\s)(?:\{|\[(?=[\[{"0-9])|<)[^\r\n]*$/g,' [omitted data]')
+      .replace(/\b[A-Za-z0-9+/=_-]{16,}\b/g,word=>/^(?:SLINK_[A-Z0-9_]+|ERR_[A-Z_]+)$/.test(word)?word:'[redacted]')
+      .replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,360);
+  }
+
+  const label = value => typeof value==='string'&&/^[a-zA-Z][a-zA-Z0-9._-]{0,79}$/.test(value)?value:null;
+  const duration = value => Number.isFinite(value)&&value>=0?Math.round(value):null;
+  const http = value => Number.isInteger(value)&&value>=100&&value<=599?value:null;
+  const guidance = {
+    SLINK_STORAGE_FULL:'Check local storage capacity. Keep unsaved changes open and preserve saved data.',
+    SLINK_COMPONENT_MISMATCH:'Check the installed client version and whether the failure repeats after one reload.',
+    SLINK_SERVER_SETUP:'Check the responding service and database deployment.',
+    SLINK_INVALID_RESPONSE:'Compare the affected route and status with the provider response format.',
+    SLINK_BROWSER_BLOCKED:'Compare the browser and native transport results where available.'
+  };
+
+  function record(error, info, context={}) {
+    if(!error||!info||expected.has(info.id)||info.status===429)return;
+    const msg=clean(info.message);
+    if(!msg||ordinary.test(msg))return;
+    const latest=signals.at(-1);
+    const operation=label(context.operation||error.operation);
+    if(latest?.message===msg&&!operation&&latest.operation)return;
+    const entry={
+      at:new Date().toISOString(),code:label(info.id),originalCode:label(error.code),
+      message:msg,detail:clean(global.SLINK_ERRORS.raw(error.cause)||global.SLINK_ERRORS.raw(error)),
+      provider:clean(info.provider)||null,httpStatus:http(info.status),retryAfterMs:duration(info.retryAfterMs)||null,
+      operation,requestId:Number.isSafeInteger(context.requestId??error.requestId)?context.requestId??error.requestId:null,
+      transport:clean(error.transport)||null,hostname:label(error.hostname),elapsedMs:duration(context.elapsedMs??error.elapsedMs)
+    };
+    if(latest?.message===msg&&latest.operation===operation)signals.pop();
+    signals.push(entry);
+    if(signals.length>limit)signals.shift();
+  }
+
+  function failure(node,text) {
+    if(!text||ordinary.test(text))return null;
+    const logged=[...signals].reverse().find(item=>text===item.message||text.startsWith(item.message+' '));
+    if(logged)return logged;
+    const info=global.SLINK_ERRORS.describe(text);
+    if(expected.has(info.id)||info.status===429)return null;
+    const explicit=node.matches('[data-slink-reportable],[data-tone="error"],[data-pda-save-error],.error,.error-message,[id="error"],[id$="-error"]');
+    if(!explicit&&!unexpected.test(text))return null;
+    if(!explicit&&info.id==='SLINK_REQUEST_FAILED'&&text.length>300)return null;
+    return {at:new Date().toISOString(),code:info.id,message:text,provider:clean(info.provider)||null,httpStatus:http(info.status)};
+  }
+
+  function install(root,options={}) {
+    if(!root||roots.has(root)||typeof global.MutationObserver!=='function')return;
+    roots.add(root);
+    const doc=root.ownerDocument||root;
+    const buttons=new WeakMap();
+    const pending=new Set();
+    let queued=false;
+    function discover(node,descendants) {
+      const element=node.nodeType===1?node:node.parentElement;
+      if(!element||element.closest('[data-slink-copy-report]'))return;
+      const candidate=element.closest(selectors);
+      if(candidate&&root.contains(candidate))pending.add(candidate);
+      if(descendants)for(const child of element.querySelectorAll(selectors))pending.add(child);
+    }
+    function setControl(node) {
+      let control=buttons.get(node);
+      const text=clean(node.textContent);
+      const problem=root.contains(node)&&!node.hidden?failure(node,text):null;
+      if(!problem||node.closest('button,a,input,label,summary,textarea,select')){
+        if(control?.nextElementSibling?.matches('[data-slink-report-text]'))control.nextElementSibling.remove();
+        control?.remove();return;
+      }
+      if(control?.previousElementSibling===node){
+        if(control.dataset.reportMessage!==text){
+          control.dataset.reportMessage=text;control.textContent='Copy report';
+          if(control.nextElementSibling?.matches('[data-slink-report-text]'))control.nextElementSibling.remove();
+        }
+        return;
+      }
+      if(!control){
+        control=doc.createElement('button');control.type='button';
+        control.dataset.slinkCopyReport='';control.textContent='Copy report';
+        control.style.marginBlock='3px 6px';
+        buttons.set(node,control);
+        control.addEventListener('click',async()=>{
+          const current=failure(node,clean(node.textContent));
+          if(!current)return;
+          const ua=global.navigator?.userAgent||'';
+          const tab=global.__tornpda?.tab?.state;
+          const owner=node.closest('[data-host-module],[data-page-panel],[data-module]');
+          const module=owner?.dataset.hostModule||owner?.dataset.pagePanel||owner?.dataset.module;
+          const path=global.location?.pathname||'';
+          const report=JSON.stringify({
+            schema:1,reportedAt:new Date().toISOString(),client:options.client,version:options.version?.()||null,
+            surface:options.surface,page:/^\/[a-z0-9-]+\.php$/i.test(path)?path:null,
+            module:label(module)||label(node.id),failure:current,recentFailures:[...signals],
+            nextStep:guidance[current.code]||'If the failure repeats, note the last action and whether it works after one retry.',
+            environment:{
+              platform:/Android/i.test(ua)?'Android':/iPhone|iPad|iPod/i.test(ua)?'iOS':null,
+              pdaVersion:ua.match(/Torn[ -]?PDA[ /]v?([0-9.]+)/i)?.[1]||null,
+              visibility:doc.visibilityState,online:global.navigator?.onLine??null,
+              activePdaTab:typeof tab?.isActiveTab==='boolean'?tab.isActiveTab:null,
+              nativeHttp:typeof global.PDA_httpGet==='function',nativeBridge:typeof global.flutter_inappwebview?.callHandler==='function'
+            },context:options.context?.()||null
+          },null,2);
+          try{
+            await global.navigator.clipboard.writeText(report);
+            control.textContent='Report copied';
+          }catch{
+            let field=control.nextElementSibling;
+            if(!field?.matches('[data-slink-report-text]')){
+              field=doc.createElement('textarea');field.readOnly=true;field.rows=6;
+              field.dataset.slinkCopyReport='';field.dataset.slinkReportText='';
+              field.setAttribute('aria-label','Error report');control.after(field);
+            }
+            field.value=report;field.focus();field.select();
+            control.textContent='Select and copy report';
+          }
+        });
+      }
+      control.dataset.reportMessage=text;
+      node.after(control);
+    }
+    const flush=()=>{
+      queued=false;
+      for(const node of pending)setControl(node);
+      pending.clear();
+    };
+    const observer=new global.MutationObserver(records=>{
+      for(const record of records){
+        discover(record.target,false);
+        for(const node of record.addedNodes)discover(node,true);
+        for(const node of record.removedNodes){
+          if(node.nodeType!==1||root.contains(node))continue;
+          for(const candidate of [node,...node.querySelectorAll(selectors)]){
+            const control=buttons.get(candidate);
+            if(control?.nextElementSibling?.matches('[data-slink-report-text]'))control.nextElementSibling.remove();
+            control?.remove();
+          }
+        }
+      }
+      if(pending.size&&!queued){queued=true;global.queueMicrotask(flush);}
+    });
+    for(const node of root.querySelectorAll(selectors))pending.add(node);
+    flush();
+    observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','data-tone','class']});
+  }
+
+  global.SLINK_ERROR_REPORTS=Object.freeze({install,record});
+})(globalThis);

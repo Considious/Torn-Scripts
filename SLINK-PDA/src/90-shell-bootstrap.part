@@ -583,6 +583,11 @@ overlay.innerHTML = `<div class="gothic-nav-structure" aria-hidden="true"><i></i
 </main></div></div>`;
 shadow.append(style, overlay, launcher);
 document.documentElement.appendChild(host);
+global.SLINK_ERROR_REPORTS?.install(shadow,{client:'PDA',surface:'dashboard',version:()=>PDA_BOOTSTRAP.clientVersion||CLIENT_VERSION,context:()=>({
+ runtimeRevision:BUILD,
+ storage:{backend:storageBackendName,pendingWrites:pendingStorageWrites.size,failedWrites:failedStorageWrites.size},
+ runtimeReady:host.dataset.slinkReady==='true',addonsReady:host.dataset.slinkAddonsReady==='true'
+})});
 document.getElementById('slink_pda_chat_button')?.remove();
 const companionPerch=overlay.querySelector('[data-companion-perch]');
 var pdaCompanion;

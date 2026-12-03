@@ -186,7 +186,7 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.match(launcher, /@downloadURL\s+https:\/\/assets\.sharedliveintelligencenetwork\.app\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+assets\.sharedliveintelligencenetwork\.app/);
   assert.match(launcher, /@run-at\s+document-start/);
-  assert.match(launcher, /Copy startup diagnostics/);
+  assert.match(launcher, /Copy report/);
   assert.match(launcher, /verifiedBundles/);
   assert.doesNotMatch(launcher, /DISTRIBUTION_LAUNCHER_VERSION/);
   const tail = 'async function waitUntilReady()';
@@ -325,7 +325,6 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
   return {requests,executions,writes,saved,cacheKey,get banner(){return banner;},
     get retryButton(){return elements.get('slink-pda-runtime-retry');},
-    get githubButton(){return elements.get('slink-pda-runtime-github-check');},
     get copyButton(){return elements.get('slink-pda-runtime-diagnostic-copy');},
     copiedDiagnostics:()=>copiedDiagnostics,distributionDiagnostic:()=>context.__SLINK_PDA_DISTRIBUTION_DIAGNOSTIC__};
 }
@@ -494,6 +493,7 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.match(result.banner.textContent,/PDA_httpGet · \d+ ms · No HTTP response · fixture native failure/);
   assert.match(result.banner.textContent,/Cached runtime: no verified copy/);
   assert.match(result.banner.textContent,/assets\.sharedliveintelligencenetwork\.app\/pda\/manifest\.json/);
+  assert.equal(result.requests.some(url=>new URL(url).hostname==='raw.githubusercontent.com'),false);
   await result.copyButton.click();
   const diagnosis=JSON.parse(result.copiedDiagnostics());
   assert.equal(diagnosis.code,'SLINK_DIST_MANIFEST_FAILED');
@@ -504,11 +504,10 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.deepEqual(diagnosis.transportAttempts.map(x=>[x.transport,x.httpStatus,x.underlyingError]),[
     ['fetch',null,'fixture fetch failure'],['PDA_httpGet',null,'fixture native failure'],
   ]);
-  assert.equal(result.requests.some(url=>new URL(url).hostname==='raw.githubusercontent.com'),false);
-  await result.githubButton.click();
   assert.match(result.banner.textContent,/GitHub native HTTP · \d+ ms · HTTP 200/);
+  assert.equal(diagnosis.githubControl.httpStatus,200);
   await result.copyButton.click();
-  assert.equal(JSON.parse(result.copiedDiagnostics()).githubControl.httpStatus,200);
+  assert.equal(result.requests.filter(url=>new URL(url).hostname==='raw.githubusercontent.com').length,1);
   offline=false;
   await result.retryButton.click();
   assert.equal(result.executions.length,1);

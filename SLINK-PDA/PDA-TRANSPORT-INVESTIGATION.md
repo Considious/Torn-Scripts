@@ -26,7 +26,7 @@ The launcher previously created the transport error before recovery and hardcode
 
 Transport records include sanitized underlying messages, response status when present, request timing, URL host and path, bridge readiness, document and tab state, and platform metadata when exposed. The report includes neither response bodies nor headers. There are no added download retries or longer deadlines.
 
-The startup error shows the endpoint, transport results, bridge and tab state, and cache outcome inline. **Copy startup diagnostics** includes the full record. **Check GitHub connection** adds one optional native HTTP control to the same report when manifest retrieval fails. The standalone probe can still test independently of SLINK startup and its storage namespace.
+The startup error shows the endpoint, transport results, bridge and tab state, and cache outcome inline. **Copy report** includes the full record and runs one native HTTP check against GitHub on Cloudflare launcher failures. The GitHub check runs on demand and is reused if the same report is copied again. The standalone probe can still test independently of SLINK startup and its storage namespace.
 
 ## Independent probe
 
