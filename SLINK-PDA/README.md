@@ -23,6 +23,23 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+## 0.4.299 — Accessible Christmas Town map
+
+Enable **Accessible map summary** in Christmas Town settings for a touch- and keyboard-accessible summary of visible objects. The status region supports screen-reader announcements. VoiceOver and TalkBack playback still need testing in Torn PDA.
+
+## 0.4.298 — Christmas Town collection and Garland
+
+Christmas Town adds the local Garland assistant, collection, map favorites, Christmas Bucks planner, and seasonal companion hooks. Current board, vendor and collection markup still require live verification.
+
+## 0.4.297 — Christmas Town helper suite
+
+Christmas Town now includes map cues, local chest and word-game assistance, visual mini-game cues, a daily checklist, and Town earnings. Current event markup and native-device behavior still require live verification.
+
+## 0.4.296 — Christmas seasonal foundation
+
+Quality of Life → Events now includes Christmas guides, settings, and Duke’s Dump history.
+Live tracking requires a published or manually configured giveaway window and an actively viewed Dump page. The 2026 native result view still requires live verification.
+
 ## 0.4.72 — direct startup source loading
 
 The installed userscript is now a small startup launcher. On each page start it

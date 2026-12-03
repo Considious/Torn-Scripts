@@ -1490,6 +1490,10 @@ const rows = warRetalAlertRows();
 const previous = dataState.caches.warRetalSoundIds;
 dataState.caches.warRetalSoundIds = rows.map(row => row.id);
 if (!Array.isArray(previous) || dataState.settings.war.retalSound !== true || !rows.some(row => !previous.includes(row.id)) || !pdaDomActive()) return;
+playPdaAlertTone();
+}
+function playPdaAlertTone(){
+if(!pdaDomActive())return;
 // Local sound only; never invent unsupported native-notification mute arguments.
 try {
 const Audio = global.AudioContext || global.webkitAudioContext;

@@ -415,10 +415,10 @@
       }
       return true;
     }
-    function play(event,category,id){
+    function play(event,category,id,rules=reactionRules[event]){
       const variants=entry?.reactions?.[event];
       const spec=Array.isArray(variants)?variants[Math.floor(Math.random()*variants.length)]:variants;
-      const now=Date.now(),rules=reactionRules[event];
+      const now=Date.now();
       if(!spec||!rules||!canReact()||reaction?.priority>=rules.priority||(reactionTimes.get(event)||0)+rules.cooldown>now)return false;
       const victoryKey=id?'slink.companion.victory':null;
       const sprite=entry.sprites?.[spec.sprite],effect=entry.sprites?.[spec.effect];
@@ -645,6 +645,20 @@
       if(queuedVictory?.id!==id)queuedVictory={id,until:Date.now()+120_000};
       return false;
     }
+    const christmasEvidence=new Set();
+    let christmasAt=0;
+    function reactChristmas(signal){
+      const fallback=global.SLINK_CHRISTMAS?.reactionFallback(signal?.event);
+      if(entry?.id!=='derpy-slick'||!fallback||!signal.id||settings.alerts==='silent'||settings.alerts==='minimal')return false;
+      const id=signal.event+':'+signal.id,now=Date.now(),rules=reactionRules[fallback];
+      if(christmasEvidence.has(id)||(christmasAt&&now-christmasAt<rules.cooldown))return false;
+      const custom=entry.reactions?.[signal.event]?signal.event:fallback;
+      if(!play(custom,null,null,rules))return false;
+      christmasAt=now;
+      christmasEvidence.add(id);
+      if(christmasEvidence.size>128)christmasEvidence.delete(christmasEvidence.values().next().value);
+      return true;
+    }
     function acknowledge(){pending=null;outstanding.clear();clearSpeech();}
     panel.addEventListener('change',event=>{
       const name=event.target.dataset.pref;if(!name)return;
@@ -723,7 +737,7 @@
     doc.addEventListener('visibilitychange',onVisibility,{signal});
     motion.addEventListener('change',()=>{sync();stop();paint();idle();},{signal});
     sync();
-    return Object.freeze({sync,observe,react,updateContext,onVisibility,destroy(){controller.abort();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
+    return Object.freeze({sync,observe,react,reactChristmas,updateContext,onVisibility,destroy(){controller.abort();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
   }
   function efficiencyRows(rows, stackMode = false) {
     const categories={energyFull:'energy_full',nerveFull:'nerve_high',energyRefill:'energy_high',nerveRefill:'nerve_high',drugCooldown:'cooldown_ready',medicalCooldown:'cooldown_ready',boosterCooldown:'cooldown_ready'};
