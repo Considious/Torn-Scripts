@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-43831b1efd1a8f8bf8b83527ec2f181a8d6571d44b53027d88cd5ef114334329",
+  "revision": "sha256-1a756e652e9daecc024498539a7af9791784ce797101766a339c600f93beac65",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -70,7 +70,16 @@
       "source": "src/addons/christmas-town.js"
     },
     {
+      "source": "src/addons/christmas-garland.js"
+    },
+    {
+      "source": "src/addons/christmas-collection.js"
+    },
+    {
       "source": "src/addons/christmas.js"
+    },
+    {
+      "source": "src/addons/christmas-garland-ui.js"
     },
     {
       "source": "src/addons/christmas-town-ui.js"

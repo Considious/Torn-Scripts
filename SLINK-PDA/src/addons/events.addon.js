@@ -80,7 +80,7 @@ function christmasChange(input){
     String(qol.owner)===owner?qol.catalog?.items:null;
   const result=global.SLINK_CHRISTMAS.apply(current,input,cache().calendar,catalog);
   if(result.duplicate)return result;
-  if(input.type==='settings'){
+  if(['settings','collection-edit','collection-observe'].includes(input.type)){
    const config=api.settings('christmas',{});
    const previous=config.accounts;
    config.accounts={...previous,[owner]:result.state.settings};

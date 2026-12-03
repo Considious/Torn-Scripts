@@ -10,6 +10,16 @@
   const GUIDE = 'https://wiki.torn.com/wiki/Christmas_Town';
   const DUMP_GUIDE = 'https://wiki.torn.com/wiki/Duke%27s_Dump_Giveaway';
   const DUMP_ENERGY = 5;
+  const REACTION_FALLBACKS=Object.freeze({
+    'town-present':'opportunity','town-bronze':'opportunity','town-silver':'opportunity','town-gold':'opportunity',
+    'town-combination':'opportunity','town-key':'opportunity','town-santa':'opportunity','town-grinch':'mishap',
+    'town-collectible':'opportunity','combination-opened':'celebration','combination-failed':'mishap',
+    'ornament-acquired':'celebration','snow-globe-acquired':'celebration','coupon-limit':'celebration',
+    'valuable-dump-find':'celebration','low-value-dump-streak':'mishap','earnings-milestone':'celebration'
+  });
+  const reactionFallback=event=>Object.hasOwn(REACTION_FALLBACKS,event)?REACTION_FALLBACKS[event]:null;
+  const signal=(event,id)=>({event,id,fallback:reactionFallback(event)});
+  const MILESTONES=[1_000_000,10_000_000,100_000_000,1_000_000_000];
   const DAY = 86400000;
   const day = time => new Date(time).toISOString().slice(0,10);
   const year = time => new Date(time).getUTCFullYear();
@@ -25,6 +35,7 @@
     }
     if (Number.isSafeInteger(value.valuable)&&value.valuable>=0) result.valuable=value.valuable;
     if (global.SLINK_CHRISTMAS_TOWN) result.town=global.SLINK_CHRISTMAS_TOWN.preferences(value.town);
+    if (global.SLINK_CHRISTMAS_COLLECTION) result.collection=global.SLINK_CHRISTMAS_COLLECTION.normalize(value.collection);
     const manual=value.manualDump;
     if (windowValid(manual)) {
       result.manualDump={startAt:manual.startAt,endAt:manual.endAt,item:String(manual.item||'').trim().slice(0,120)};
@@ -63,6 +74,36 @@
   function history(value={}) {
     return {settings:settings(value.settings),records:Array.isArray(value.records)?value.records:[],
       sessions:value.sessions&&typeof value.sessions==='object'?value.sessions:{},daily:value.daily||{}};
+  }
+
+  function collectionChange(current,command,calendar,now) {
+    const collection=global.SLINK_CHRISTMAS_COLLECTION;
+    if (!collection) throw Error('Christmas collection data is unavailable.');
+    const reading=command.type==='collection-observe';
+    const at=reading?Number(command.at):now;
+    const window=activeWindow(calendar,'town',at);
+    if (reading&&(!window||!current.settings.enabled||!current.settings.town?.enabled||!current.settings.town.collection||
+        !Number.isSafeInteger(at)||at>now+1000||at<now-5*60_000)) {
+      throw Error('The Christmas Town collection observation is outside the current event.');
+    }
+    const eventYear=year(window?.startAt??now);
+    const result=reading?collection.observe(current.settings.collection,command.reading,eventYear):
+      collection.edit(current.settings.collection,command,eventYear);
+    if (!result.changed) return {state:current,duplicate:true};
+    const acquired=new Set(Array.isArray(command.reading?.acquired)?command.reading.acquired:[]);
+    const signals=current.settings.companions&&reading?result.acquired.filter(id=>acquired.has(id)).flatMap(id=>{
+      const item=collection.itemFor(id);
+      if (item.kind==='gift') return [];
+      return [signal(item.kind==='globe'?'snow-globe-acquired':'ornament-acquired',eventYear+':'+id)];
+    }):[];
+    return {state:{...current,settings:{...current.settings,collection:result.state}},signals};
+  }
+
+  function milestone(current,additions,eventYear) {
+    const before=current.records.reduce((sum,row)=>sum+(row.year===eventYear&&isPrice(row.value)?row.value:0),0);
+    const after=before+additions.reduce((sum,row)=>sum+(isPrice(row.value)?row.value:0),0);
+    const amount=MILESTONES.filter(value=>before<value&&after>=value).at(-1);
+    return amount?signal('earnings-milestone',eventYear+':'+amount):null;
   }
 
   function townObservation(state, command, calendar, catalog, now) {
@@ -108,7 +149,18 @@
     const base={batch,year:eventYear,source:'town',origin,at,mapId};
     const records=state.settings.town.earnings?normalized.map((item,index)=>({...base,id:batch+':'+index,...item})):[];
     records.push({...base,id:batch,quantity:0,value:null,...summary});
-    return {state:{...state,records:[...state.records,...records]}};
+    const signals=[];
+    if (state.settings.companions) {
+      if (origin==='combination'&&summary.opened) signals.push(signal('combination-opened',batch));
+      if (origin==='combination'&&summary.failed) signals.push(signal('combination-failed',batch));
+      if (summary.coupons) {
+        const before=state.records.reduce((sum,row)=>sum+(row.source==='town'&&row.year===eventYear&&day(row.at)===day(at)?row.coupons||0:0),0);
+        if (before<T.COUPON_LIMIT&&before+summary.coupons>=T.COUPON_LIMIT) signals.push(signal('coupon-limit',key));
+      }
+      const reached=milestone(state,records,eventYear);
+      if (reached) signals.push(reached);
+    }
+    return {state:{...state,records:[...state.records,...records]},signals};
   }
 
   function apply(value, command={}, calendar, catalog, now=Date.now()) {
@@ -118,6 +170,7 @@
         town:{...current.settings.town,...command.patch?.town}})}};
     }
     if (command.type==='town-rewards'||command.type==='town-daily') return townObservation(current,command,calendar,catalog,now);
+    if (command.type==='collection-edit'||command.type==='collection-observe') return collectionChange(current,command,calendar,now);
     if (command.type==='reset') return {state:{...current,sessions:{...current.sessions,dump:now}}};
     if (command.type!=='record'||command.source!=='dump'||!current.settings.enabled||!current.settings.dump) {
       throw Error('Dump tracking is disabled.');
@@ -136,7 +189,21 @@
     const record={id,year:year(season.startAt),at:time,source:'dump',searches:1,energy:DUMP_ENERGY,
       itemId:item.itemId,itemName:found?(item.itemName||('Item '+itemId)):'',quantity:found?1:0,
       unitPrice:item.unitPrice,value:item.unitPrice,mapId:''};
-    return {state:{...current,records:[...current.records,record]},record};
+    const signals=[];
+    if (current.settings.companions) {
+      const valuable=reaction(record,current.settings);
+      if (valuable) signals.push(valuable);
+      const small=row=>isPrice(row.value)&&row.value<current.settings.valuable;
+      if (small(record)) {
+        const recent=current.records.filter(row=>row.source==='dump'&&row.year===record.year&&row.at>(current.sessions.dump||0)).slice(-3);
+        if (recent.slice(-2).length===2&&recent.slice(-2).every(small)&&(recent.length===2||!small(recent[0]))) {
+          signals.push(signal('low-value-dump-streak',record.id));
+        }
+      }
+      const reached=milestone(current,[record],record.year);
+      if (reached) signals.push(reached);
+    }
+    return {state:{...current,records:[...current.records,record]},record,signals};
   }
 
   function summarize(rows, threshold) {
@@ -179,9 +246,9 @@
 
   function reaction(record, preferences) {
     return preferences.companions&&record?.source==='dump'&&isPrice(record.value)&&record.value>=preferences.valuable
-      ? {event:'valuable-dump-find',id:record.id,fallback:'celebration'} : null;
+      ? signal('valuable-dump-find',record.id) : null;
   }
 
   global.SLINK_CHRISTMAS=Object.freeze({SOURCES,GUIDE,DUMP_GUIDE,DUMP_ENERGY,settings,history,windowFor,activeWindow,
-    itemEstimate,apply,summarize,summarizeDump,summarizeTown,reaction,money,year});
+    itemEstimate,apply,summarize,summarizeDump,summarizeTown,reaction,reactionFallback,signal,money,year});
 })(globalThis);

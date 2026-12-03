@@ -2,7 +2,8 @@
   'use strict';
   const C=global.SLINK_CHRISTMAS;
   const T=global.SLINK_CHRISTMAS_TOWN;
-  const SECTIONS=T?['Overview','Christmas Town','Mini-Games','Earnings','Duke’s Dump','Settings']:
+  const L=global.SLINK_CHRISTMAS_COLLECTION;
+  const SECTIONS=T?['Overview','Christmas Town','Mini-Games',...(L?['Collection','Map Guides','Bucks Planner']:[]),'Earnings','Duke’s Dump','Settings']:
     ['Overview','Earnings','Duke’s Dump','Settings'];
   const searchControl='a[href*="step=search"],button[data-action="search"]';
   const pickupControl='a[href*="step=pickUp"],button[data-action="pickUp"]';
@@ -36,6 +37,7 @@
     let state=null, panel=null, tab='Overview', selectedYear=null, pending=null, observer=null;
     let listener=null, expiry=null, boundary=null, status='', dead=false, busy=false, readSequence=0;
     let townBalances={},writeQueue=Promise.resolve();
+    let collectionFilter='all',mapFilter='all',collectionKind='all',collectionMap='all';
     const node=(tag,text,attrs={})=>{
       const element=doc.createElement(tag);
       if (text!==undefined) element.textContent=text;
@@ -54,8 +56,9 @@
     const town=options.collect&&isTown()?global.SLINK_CHRISTMAS_TOWN_UI?.create({
       document:doc,active:eligible,calendar,sound:options.sound,react:options.react,
       companions:()=>state?.settings.companions,
-      balances:value=>{townBalances=value; if (tab==='Overview') render();},
-      reward:entry=>command({type:'town-rewards',...entry})
+      balances:value=>{townBalances=value; if (tab==='Overview'||tab==='Bucks Planner') render();},
+      reward:entry=>command({type:'town-rewards',...entry}),
+      collection:reading=>command({type:'collection-observe',reading,at:Date.now()})
     }):null;
 
     function cancelSearch() {
@@ -84,13 +87,17 @@
           readSequence++;
           const result=await options.change(input);
           if (dead) return;
+          if (result.duplicate&&input.type==='collection-observe') return;
           state=C.history(result.state);
-          const signal=C.reaction(result.record,state.settings);
-          if (signal&&eligible()) options.react?.(signal);
-          showStatus(result.duplicate?'Already recorded.':input.type==='record'?'Dump search recorded.':
-            input.type==='town-rewards'?'Christmas Town results recorded.':'Saved.');
+          if (eligible()&&town?.allowReactions()!==false) {
+            const fallback=C.reaction(result.record,state.settings);
+            const signals=result.signals||(fallback?[fallback]:[]);
+            for (const signal of signals) if (options.react?.(signal)) break;
+          }
+          if (input.type!=='collection-observe') showStatus(result.duplicate?'Already recorded.':input.type==='record'?
+            'Dump search recorded.':input.type==='town-rewards'?'Christmas Town results recorded.':'Saved.');
           if (input.type==='settings') sync();
-          render();
+          if (input.type!=='collection-observe'||['Collection','Map Guides','Bucks Planner'].includes(tab)) render();
         } catch (error) { if (!dead) showStatus(error.message||String(error)); }
         finally { busy=false; }
       };
@@ -208,7 +215,7 @@
         switchField(container,key,label);
       }
       if (T) for (const [key,label] of [['enabled','Enable Christmas Town helpers'],['daily','Track daily Town activities'],
-        ['earnings','Track Christmas Town earnings']]) townSwitch(container,key,label);
+        ['earnings','Track Christmas Town earnings'],['collection','Read visible collection and shop information']]) townSwitch(container,key,label);
       const manual=state.settings.manualDump;
       const save=form(()=>{
         if (Boolean(start.value)!==Boolean(end.value)) {showStatus('Enter both giveaway dates in Torn City Time.');return;}
@@ -323,6 +330,114 @@
         node('p','Today’s priced Town loot: '+C.money(stats.today.value)+(stats.today.unpriced?' + '+stats.today.unpriced+' unpriced':'')));
     }
 
+    function panelSelect(section,label,choices,current,set) {
+      const picker=field(section,label,node('select'));
+      picker.dataset.christmasFilter=label;
+      for (const [value,title] of choices) picker.append(node('option',title,{value}));
+      picker.value=current;
+      picker.addEventListener('change',()=>{
+        set(picker.value);render();
+        [...panel.querySelectorAll('[data-christmas-filter]')].find(next=>next.dataset.christmasFilter===label)?.focus();
+      });
+      return picker;
+    }
+
+    const collectionEdit=(kind,id,value)=>void command({type:'collection-edit',action:kind,id,value});
+    const currentSeen=(entry,eventYear,running)=>entry===eventYear&&Boolean(running);
+    function availability(seen,year,running) {
+      return currentSeen(seen,year,running)?'Seen this season':seen?'Last seen in '+seen:'Current availability unverified';
+    }
+    function collectionPanel(section,year,running) {
+      const book=state.settings.collection,summary=L.completion(book);
+      section.append(node('p',summary.owned+' / '+summary.total+' documented collectibles owned'),
+        node('p','Documented bonuses from recorded ownership · +'+summary.spawn+'% item spawn · +'+summary.speed+'% walking speed'),
+        node('a','Collection reference',{href:L.WIKI+'#Ornaments'}));
+      panelSelect(section,'Ownership filter',[['all','All'],['owned','Owned'],['missing','Marked missing'],
+        ['unknown','Unverified ownership'],['available','Seen this season'],['shop','Purchasable']],collectionFilter,value=>{collectionFilter=value;});
+      panelSelect(section,'Collectible type',[['all','All types'],['globe','Map and snow globe rewards'],['ornament','Spawn ornaments'],
+        ['speed','Speed ornaments'],['gift','Gift shop']],collectionKind,value=>{collectionKind=value;});
+      panelSelect(section,'Collectible map',[['all','All maps'],...L.MAPS.filter(map=>map.globeId).map(map=>[map.id,map.name])],
+        collectionMap,value=>{collectionMap=value;});
+      const matches=L.CATALOG.filter(item=>{
+        if (collectionKind!=='all'&&item.kind!==collectionKind) return false;
+        if (collectionMap!=='all'&&item.map!==collectionMap) return false;
+        const saved=book.owned[item.id]?.status||'unknown';
+        const seen=book.available[item.id];
+        return collectionFilter==='all'||collectionFilter==='shop'&&Number.isInteger(item.cost)||
+          collectionFilter==='available'&&currentSeen(seen,year,running)||collectionFilter===saved;
+      });
+      if (!matches.length) {section.append(node('p','No matching collectibles.'));return;}
+      const listing=node('ul');
+      for (const item of matches) {
+        const saved=book.owned[item.id],seen=book.available[item.id];
+        const row=node('li'),map=L.MAPS.find(entry=>entry.id===item.map);
+        row.append(node('strong',item.name),
+          node('p',[item.spawn?('+'+item.spawn+'% item spawn'):null,item.speed?('+'+item.speed+'% walking speed'):null,
+            item.method,map?.name,availability(seen,year,running),saved?.first?'First recorded owned in '+saved.first:null].filter(Boolean).join(' · ')));
+        if (map) row.append(node('a','Walkthrough for '+map.name,{href:map.guide}));
+        const select=field(row,'Ownership for '+item.name,node('select'));
+        for (const [value,title] of [['unknown','Unverified'],['owned','Owned'],['missing','Missing']]) {
+          select.append(node('option',title,{value}));
+        }
+        select.value=saved?.status||'unknown';
+        select.addEventListener('change',()=>collectionEdit('ownership',item.id,select.value));
+        listing.append(row);
+      }
+      section.append(listing);
+    }
+
+    function guidePanel(section,year,running) {
+      const book=state.settings.collection;
+      section.append(node('a','Browse Torn’s current map list',{href:L.MAPS_URL}),
+        node('a','Community walkthrough index',{href:L.WALKTHROUGHS}));
+      panelSelect(section,'Map filter',[['all','All maps'],['favorites','Favorites'],['globes','Snow globe maps'],
+        ['loot','Loot routes'],['minigames','Mini-game maps'],['adventure','Puzzle and adventure'],['beginner','Beginner-friendly'],
+        ['available','Seen this season']],mapFilter,value=>{mapFilter=value;});
+      const maps=L.MAPS.filter(map=>mapFilter==='all'||mapFilter==='favorites'&&book.favorites.includes(map.id)||
+        mapFilter==='available'&&currentSeen(book.maps[map.id],year,running)||map.categories.includes(mapFilter));
+      if (!maps.length) {section.append(node('p','No matching maps.'));return;}
+      const list=node('ul');
+      for (const map of maps) {
+        const selected=book.favorites.includes(map.id),row=node('li');
+        row.append(node('strong',map.name),node('p',[map.creator,map.globe?map.globe+' Snow Globe':null,map.difficulty,
+          ...map.npcs,...map.activities,map.retired&&!book.maps[map.id]?'Historically unavailable':availability(book.maps[map.id],year,running),
+          'Reference checked '+map.evidenceDate].filter(Boolean).join(' · ')));
+        if (map.link) row.append(node('a','Open '+map.name,{href:map.link}));
+        row.append(node('a','Open walkthrough',{href:map.guide}),action((selected?'Remove favorite: ':'Favorite: ')+map.name,
+          ()=>collectionEdit('favorite',map.id,!selected)));
+        list.append(row);
+      }
+      section.append(list);
+    }
+
+    function plannerPanel(section,year) {
+      const book=state.settings.collection,plan=L.plan(book,year,townBalances.bucks);
+      const formNode=form(()=>collectionEdit('balance',null,balance.value===''?null:Number(balance.value)));
+      const balance=field(formNode,'Manual Christmas Bucks balance',node('input',undefined,{type:'number',min:0,max:1000000}));
+      balance.value=book.balance??'';
+      formNode.append(node('button','Save balance',{type:'submit'}));
+      section.append(node('p','Available Bucks · '+(plan.balance===null?'Unknown':plan.balance.toLocaleString())+
+        (townBalances.bucks===undefined?'':' (visible in Torn)')),formNode,
+        node('p','Selected goal cost · '+plan.cost.toLocaleString()+(plan.estimated?' (includes historical prices)':'')),
+        node('p','After purchase · '+(plan.remaining===null?'Unknown':plan.remaining.toLocaleString())+
+          ' · Bucks still needed · '+(plan.needed===null?'Unknown':plan.needed.toLocaleString())),
+        node('p','Documented walking speed gain · +'+plan.speed+'% · Projected total +'+(plan.speed+L.completion(book).speed)+'%'),
+        node('a','Historical shop prices',{href:L.WIKI+'#Shops'}));
+      const list=node('ul');
+      for (const item of L.CATALOG.filter(item=>Number.isInteger(item.cost))) {
+        const quote=L.price(item,book,year),row=node('li'),input=node('input',undefined,{type:'checkbox'});
+        const owned=book.owned[item.id]?.status==='owned';
+        input.disabled=owned;
+        input.checked=!owned&&book.goals.includes(item.id);
+        field(row,item.name,input);
+        input.addEventListener('change',()=>collectionEdit('goal',item.id,input.checked));
+        row.append(node('p',quote.cost+' Bucks · '+(quote.current?'Observed this season':'Historical price')+
+          (item.speed?' · +'+item.speed+'% walking speed':'')+(owned?' · Owned':' · '+(book.owned[item.id]?.status==='missing'?'Missing':'Ownership unverified'))));
+        list.append(row);
+      }
+      section.append(list);
+    }
+
     function render() {
       if (!panel||dead) return;
       const focused=panel.contains(doc.activeElement)?doc.activeElement?.dataset?.christmasTab:null;
@@ -348,6 +463,9 @@
       const townStats=T?C.summarizeTown(state,tab==='Overview'?townYear:eventYear,now):null;
       const section=node('section',undefined,{'aria-label':tab});panel.append(section);
       if (tab==='Settings') {renderSettings(section);return;}
+      if (tab==='Collection') {collectionPanel(section,townYear,runningTown);return;}
+      if (tab==='Map Guides') {guidePanel(section,townYear,runningTown);return;}
+      if (tab==='Bucks Planner') {plannerPanel(section,townYear);return;}
       if (tab==='Christmas Town') {townPanel(section,townEvent);return;}
       if (tab==='Mini-Games') {
         for (const [key,label] of Object.entries(T.GAMES)) switchField(section,key,label,'games');

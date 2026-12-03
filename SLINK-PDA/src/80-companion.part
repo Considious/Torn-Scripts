@@ -415,10 +415,10 @@
       }
       return true;
     }
-    function play(event,category,id){
+    function play(event,category,id,rules=reactionRules[event]){
       const variants=entry?.reactions?.[event];
       const spec=Array.isArray(variants)?variants[Math.floor(Math.random()*variants.length)]:variants;
-      const now=Date.now(),rules=reactionRules[event];
+      const now=Date.now();
       if(!spec||!rules||!canReact()||reaction?.priority>=rules.priority||(reactionTimes.get(event)||0)+rules.cooldown>now)return false;
       const victoryKey=id?'slink.companion.victory':null;
       const sprite=entry.sprites?.[spec.sprite],effect=entry.sprites?.[spec.effect];
@@ -645,9 +645,19 @@
       if(queuedVictory?.id!==id)queuedVictory={id,until:Date.now()+120_000};
       return false;
     }
+    const christmasEvidence=new Set();
+    let christmasAt=0;
     function reactChristmas(signal){
-      if(entry?.id!=='derpy-slick'||!signal)return false;
-      return react(entry.reactions?.[signal.event]?signal.event:signal.fallback,signal.id);
+      const fallback=global.SLINK_CHRISTMAS?.reactionFallback(signal?.event);
+      if(entry?.id!=='derpy-slick'||!fallback||!signal.id||settings.alerts==='silent'||settings.alerts==='minimal')return false;
+      const id=signal.event+':'+signal.id,now=Date.now(),rules=reactionRules[fallback];
+      if(christmasEvidence.has(id)||(christmasAt&&now-christmasAt<rules.cooldown))return false;
+      const custom=entry.reactions?.[signal.event]?signal.event:fallback;
+      if(!play(custom,null,null,rules))return false;
+      christmasAt=now;
+      christmasEvidence.add(id);
+      if(christmasEvidence.size>128)christmasEvidence.delete(christmasEvidence.values().next().value);
+      return true;
     }
     function acknowledge(){pending=null;outstanding.clear();clearSpeech();}
     panel.addEventListener('change',event=>{

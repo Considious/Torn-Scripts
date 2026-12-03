@@ -1,6 +1,7 @@
 (function installChristmasTownUi(global) {
   'use strict';
   const C=global.SLINK_CHRISTMAS,T=global.SLINK_CHRISTMAS_TOWN;
+  const L=global.SLINK_CHRISTMAS_COLLECTION;
   const rootSelector='.ct-wrap,[data-testid="christmas-town"]';
   const mapSelector='#map,[data-testid="ct-map"]';
   const objectSelector='.items-layer .ct-item,.ct-user.npc,[data-ct-object],.hazards-layer [title]';
@@ -8,13 +9,15 @@
   const rewardSelector='[data-ct-reward],[data-testid="ct-reward"],[class^="santaMessageWrapper"],[class^="rewardsWrapper"],[class^="rewardModal"],[class^="prizeResults"]';
   const sourceKeys=Object.keys(T.SEARCHABLE_SOURCES);
   const gameNames={chest:/^(?:combination chest|chest combination)$/i,word:/^word fixer$/i,hangman:/^hangman$/i,
-    snowball:/^snowball shooter$/i,animals:/^santa claw[sz]$/i,wreath:/^christmas wreath$/i};
+    snowball:/^snowball shooter$/i,animals:/^santa claw[sz]$/i,wreath:/^christmas wreath$/i,garland:/^garland assemble$/i};
   const palettes={present:'#ffd54f',bronze:'#e79d66',silver:'#e0edff',gold:'#ffbe29',combination:'#d595ff',
     key:'#5ce9fa',santa:'#64e683',grinch:'#ff686b',npc:'#ff9f3c',hazard:'#ff464f',collectible:'#ff99d5'};
   const STYLE=`
     [data-slink-town-kind]{outline:var(--slink-town-outline,2px) solid var(--slink-town-color);outline-offset:1px;
       filter:drop-shadow(0 0 1px #151515)}
     [data-slink-town-target]{outline:3px solid #77f292;outline-offset:-2px}
+    [data-slink-garland-turns]{outline:3px solid #ffbf37;outline-offset:-3px}
+    [data-slink-garland-turns="0"]{outline-color:#77f292}
     [data-slink-town-map="expanded"]{min-height:min(70vh,760px)}
     @supports (zoom:1){[data-slink-town-map]{zoom:var(--slink-town-zoom,1);max-width:var(--slink-town-width,100%)}}
     [data-slink-town-map][data-slink-town-contrast]{outline:2px solid currentColor;outline-offset:-2px}
@@ -31,6 +34,9 @@
   const text=node=>String(node?.textContent||'').trim().replace(/\s+/g,' ');
   const tagName=node=>node?.nodeType===1;
   const count=value=>/^\d[\d,]*$/.test(String(value||''))?Number(String(value).replace(/,/g,'')):0;
+  const collectionSections='[data-ct-collection],[data-testid="ct-collection"],[class^="ownedOrnaments"]';
+  const vendorSections='[data-ct-vendor],[data-testid="ct-vendor"],[class^="ornamentShop"]';
+  const mapLists='[data-ct-map-list],[data-testid="ct-map-list"],[class^="mapsList"]';
   function coordinates(element) {
     const x=element?.dataset.x??element?.dataset.positionX,y=element?.dataset.y??element?.dataset.positionY;
     return /^-?\d+$/.test(x)&&/^-?\d+$/.test(y)?{x:Number(x),y:Number(y)}:null;
@@ -134,10 +140,67 @@
     return balances;
   }
 
+  function readCollection(root,visible) {
+    if (!L) return null;
+    const owned=new Set(),available=new Set(),maps=new Set(),prices=new Map();
+    const identify=node=>{
+      const image=node.matches('img')?node:node.querySelector('img');
+      const id=node.dataset.ornamentId||node.dataset.collectibleId||
+        image?.getAttribute('src')?.match(/\bornaments-(\d+)(?:-stall)?\.(?:png|webp)(?:[?#]|$)/i)?.[1];
+      const name=node.dataset.collectibleName||image?.alt||text(node.querySelector('[data-item-name]'));
+      return L.itemFor(id,name);
+    };
+    for (const inventory of root.querySelectorAll(collectionSections)) {
+      if (!visible(inventory)) continue;
+      const explicit=inventory.matches('[class^="ownedOrnaments"],[data-ct-collection="owned"]');
+      const selector=explicit?'[data-ornament-id],[data-collectible-id],img[src*="ornaments-"]':
+        '[data-ct-owned="true"],[data-owned="true"]';
+      for (const row of inventory.querySelectorAll(selector)) {
+        const item=visible(row)&&identify(row);
+        if (item) owned.add(item.id);
+      }
+    }
+    for (const shop of root.querySelectorAll(vendorSections)) {
+      if (!visible(shop)) continue;
+      for (const row of shop.querySelectorAll('[data-ct-offer],[data-testid="ct-shop-item"],[class^="shopItem"]')) {
+        const item=visible(row)&&identify(row);
+        if (!item) continue;
+        if (row.matches('[data-ct-owned="true"],[data-owned="true"]')) owned.add(item.id);
+        if (row.matches('[data-available="false"],[data-ct-owned="true"],[data-owned="true"]')) continue;
+        const quote=row.dataset.price??text(row.querySelector('[data-ct-price]')).match(/^(\d[\d,]*)\s*(?:Christmas Bucks|bucks)?$/i)?.[1];
+        if (!/^\d[\d,]*$/.test(quote)) continue;
+        available.add(item.id);prices.set(item.id,count(quote));
+      }
+    }
+    for (const list of root.querySelectorAll(mapLists)) {
+      if (!visible(list)) continue;
+      for (const row of list.querySelectorAll('[data-map-id],a[href*="mapID="]')) {
+        if (!visible(row)||row.matches('[aria-disabled="true"],[data-available="false"]')) continue;
+        const id=row.dataset.mapId||row.getAttribute('href')?.match(/[?&]mapID=([a-f0-9]{24})(?:&|$)/i)?.[1];
+        const map=L.mapFor(id,row.dataset.mapName||text(row));
+        if (!map) continue;
+        maps.add(map.id);
+        const reward=row.querySelector('[data-ct-map-reward]');
+        const globe=visible(reward)&&L.itemFor(reward.dataset.collectibleId,text(reward));
+        if (globe&&globe.id===map.globeId) available.add(globe.id);
+      }
+    }
+    return {owned:[...owned].sort(),available:[...available].sort(),maps:[...maps].sort(),
+      prices:[...prices].sort(([a],[b])=>a.localeCompare(b)).map(([id,cost])=>({id,cost}))};
+  }
+
+  function collectibleRewards(node,visible) {
+    if (!L||!visible(node)) return [];
+    return [...node.querySelectorAll('[data-ct-collectible-reward]')].flatMap(row=>{
+      const item=visible(row)&&L.itemFor(row.dataset.collectibleId,row.dataset.collectibleName||text(row));
+      return item?[item.id]:[];
+    });
+  }
+
   function create(options) {
     const doc=options.document||global.document;
     const nodes=new Map(),seen=new Map(),targets=new Set(),changes=new Set(),rewardSeen=new WeakMap();
-    let root,map,style,nearby,helper,gameNode,gameKind,manual=[],lastPuzzle='',lastNearby='',lastMap='',lastBalances='';
+    let root,map,style,nearby,helper,gameNode,gameKind,garland,manual=[],lastPuzzle='',lastNearby='',lastMap='',lastBalances='',lastCollection='';
     let observer,frame=0,idle=0,interaction=null,lastAlert=0,fullScan=false,mapDirty=false,gameDirty=false,settings=null,started=false;
     const listen=new AbortController();
     const element=(tag,value,attrs={})=>{
@@ -158,6 +221,7 @@
       for (const node of targets) node.removeAttribute('data-slink-town-target');
       targets.clear();
       gameNode?.removeAttribute('data-slink-town-wreath');
+      garland?.stop();garland=null;
     }
     function removeObject(node) {
       node.removeAttribute('data-slink-town-kind');
@@ -178,6 +242,7 @@
       cleanTargets();restoreMap();helper?.remove();nearby?.remove();style?.remove();
       root=map=gameNode=helper=nearby=style=null;
       gameKind=null;manual=[];lastPuzzle=lastNearby=lastMap=lastBalances='';
+      lastCollection='';
       alertText='';
       fullScan=mapDirty=gameDirty=false;
       options.balances?.({});
@@ -213,6 +278,7 @@
     function scopedChanges(record) {
       const target=tagName(record.target)?record.target:record.target.parentElement;
       if (!target||target.closest('.slink-town-panel')) return false;
+      if (record.attributeName==='style'&&(gameKind!=='garland'||!gameNode?.contains(target))) return false;
       const nativeNodes=[...record.addedNodes,...record.removedNodes].filter(tagName);
       if (nativeNodes.length&&nativeNodes.every(node=>node.matches('.slink-town-panel'))) return false;
       const mapChange=map?.contains(target)||!map?.isConnected||nativeNodes.some(node=>node.matches(mapSelector)||node.querySelector(mapSelector));
@@ -282,6 +348,7 @@
     function discover(objects,mapId) {
       const fresh=[];
       const now=Date.now();
+      const companions=options.companions?.();
       for (const info of objects) {
         const point=info.position;
         if (!mapId||(!info.id&&!point)) continue;
@@ -289,15 +356,22 @@
         if (seen.has(id)) continue;
         seen.set(id,now);
         const uncommon=!['present','npc','bronze'].includes(info.kind);
-        if (uncommon?settings.rare:settings.common) fresh.push({id,info});
+        const notify=uncommon?settings.rare:settings.common;
+        if (notify||companions) fresh.push({id,info,notify});
       }
       while (seen.size>500) seen.delete(seen.keys().next().value);
-      if (!fresh.length||now-lastAlert<5000||gameNode) return;
+      if (!fresh.length||now-lastAlert<5000||gameNode||activeMiniGame()) return;
       lastAlert=now;
-      alertText='Discovered: '+fresh.map(row=>row.info.label).join(', ');
-      if (settings.sound) options.sound?.();
-      if (settings.vibration) global.navigator?.vibrate?.(90);
-      if (options.companions?.()) options.react?.({event:'town-'+fresh[0].info.kind,id:fresh[0].id,fallback:'opportunity'});
+      const alerts=fresh.filter(row=>row.notify);
+      if (alerts.length) {
+        alertText='Discovered: '+alerts.map(row=>row.info.label).join(', ');
+        if (settings.sound) options.sound?.();
+        if (settings.vibration) global.navigator?.vibrate?.(90);
+      }
+      if (companions) {
+        const available=fresh.find(row=>C.reactionFallback('town-'+row.info.kind));
+        if (available) options.react?.(C.signal('town-'+available.info.kind,available.id));
+      }
     }
 
     function field(form,label,input) {
@@ -424,16 +498,26 @@
         };
         showPuzzle(game,{pattern:sample('[data-ct-pattern],[data-testid="hangman-pattern"]'),
           wrong:sample('[data-ct-wrong],[data-testid="wrong-letters"]'),attempted:sample('[data-ct-tried],[data-testid="guessed-letters"]')});
+      } else if (game.kind==='garland') {
+        garland||=global.SLINK_CHRISTMAS_GARLAND_UI?.create(game.node,{visible,element});
+        garland?.update();
       } else markTargets(game);
     }
 
+    function activeMiniGame() {
+      if (!root) return false;
+      if (gameFor(root,visible)) return true;
+      return [...root.querySelectorAll('[class^="ctMiniGameWrapper"],[data-ct-game]')].some(visible);
+    }
+
     function scanRewards() {
-      if (!interaction||(!settings.earnings&&!settings.daily)) return;
+      if (!interaction) return;
       const current=new Set();
       for (const node of root.querySelectorAll(rewardSelector)) {
+        const collectibles=settings.collection?collectibleRewards(node,visible):[];
         const data=visible(node)?readReward(node,visible):null;
-        if (!data) {rewardSeen.delete(node);continue;}
-        const identity=JSON.stringify([node.dataset.rewardId||'',data]);
+        if (!data&&!collectibles.length) {rewardSeen.delete(node);continue;}
+        const identity=JSON.stringify([node.dataset.rewardId||'',data,collectibles]);
         current.add(identity);
         if (rewardSeen.get(node)===identity||interaction.before.has(identity)||interaction.recorded.has(identity)) continue;
         interaction.recorded.add(identity);
@@ -441,7 +525,8 @@
         const nativeId=node.dataset.rewardId;
         const stableId=/^[a-z0-9:_-]{1,110}$/i.test(nativeId||'')?'native:'+nativeId:
           interaction.id+':'+interaction.recorded.size;
-        options.reward({...data,id:stableId,at:Date.now(),mapId:map?.dataset.mapId||root.dataset.mapId||''});
+        if (collectibles.length) options.collection?.({owned:collectibles,acquired:collectibles});
+        if (data&&(settings.earnings||settings.daily)) options.reward({...data,id:stableId,at:Date.now(),mapId:map?.dataset.mapId||root.dataset.mapId||''});
       }
       // A result that visibly clears before being shown again may represent a new action.
       for (const identity of interaction.before) if (!current.has(identity)) interaction.before.delete(identity);
@@ -454,6 +539,11 @@
         scanGames();scanRewards();
         const balances=balance(root,visible),signature=JSON.stringify(balances);
         if (signature!==lastBalances) {lastBalances=signature;options.balances?.(balances);}
+        const collection=settings.collection?readCollection(root,visible):null;
+        if (collection&&Object.values(collection).some(rows=>rows.length)) {
+          const evidence=JSON.stringify(collection);
+          if (evidence!==lastCollection) {lastCollection=evidence;options.collection?.(collection);}
+        }
         gameDirty=false;
       }
       if (mapDirty) {mapDirty=false;scanMap();}
@@ -480,16 +570,19 @@
           if (changed) schedule();
         });
         observer.observe(root,{subtree:true,childList:true,characterData:true,attributes:true,
-          attributeFilter:['class','src','alt','title','aria-label','aria-hidden','hidden','data-x','data-y','data-map-id',
+          attributeFilter:['class','style','src','alt','title','aria-label','aria-hidden','hidden','data-x','data-y','data-map-id',
             'data-ct-object','data-object-id','data-feedback','data-reward-id','data-source','data-quantity','data-activity',
-            'data-coupons','data-bucks','data-ct-target','data-ct-animal','data-ct-game','data-position-x','data-position-y']});
+            'data-coupons','data-bucks','data-ct-target','data-ct-animal','data-ct-game','data-position-x','data-position-y',
+            'data-rotation','data-garland-rotation','data-garland-end','data-garland-tile','data-owned','data-ct-owned',
+            'data-ornament-id','data-collectible-id','data-price','data-available']});
         fullScan=true;gameDirty=true;mapDirty=true;
       }
       const before=new Set();
-      if (settings.earnings||settings.daily) for (const node of root.querySelectorAll(rewardSelector)) {
+      for (const node of root.querySelectorAll(rewardSelector)) {
         if (!visible(node)) continue;
         const reward=readReward(node,visible);
-        if (reward) before.add(JSON.stringify([node.dataset.rewardId||'',reward]));
+        const collectibles=settings.collection?collectibleRewards(node,visible):[];
+        if (reward||collectibles.length) before.add(JSON.stringify([node.dataset.rewardId||'',reward,collectibles]));
       }
       interaction={id:global.crypto.randomUUID(),before,recorded:new Set()};
       mapDirty=true;
@@ -506,10 +599,11 @@
         if (!ready()) {if (root) clear();return;}
         if (root) {fullScan=true;gameDirty=true;mapDirty=true;schedule();}
       },
+      allowReactions:()=>!activeMiniGame(),
       suspend:clear,
       stop(){started=false;listen.abort();clear();}
     });
   }
 
-  global.SLINK_CHRISTMAS_TOWN_UI=Object.freeze({create,objectInfo,chestHistory,gameFor,readReward});
+  global.SLINK_CHRISTMAS_TOWN_UI=Object.freeze({create,objectInfo,chestHistory,gameFor,readReward,readCollection});
 })(globalThis);

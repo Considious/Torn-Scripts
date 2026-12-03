@@ -8,7 +8,7 @@
   });
   const GAMES=Object.freeze({
     chest:'Combination chest',word:'Word Fixer',hangman:'Hangman',snowball:'Snowball Shooter',
-    animals:'Santa Claws',wreath:'Christmas Wreath'
+    animals:'Santa Claws',wreath:'Christmas Wreath',garland:'Garland Assemble'
   });
   const SEARCHABLE_SOURCES=Object.freeze({
     present:'Map present',chest:'Keyed chest',combination:'Combination chest',
@@ -22,7 +22,7 @@
   const CHEST_ATTEMPTS=4;
   const defaults=Object.freeze({
     enabled:true,nearby:true,coordinates:false,expand:false,contrast:false,compact:false,zoom:100,outline:2,
-    earnings:true,daily:true,common:false,rare:false,sound:false,vibration:false,alert:false,
+    earnings:true,daily:true,collection:true,common:false,rare:false,sound:false,vibration:false,alert:false,
     objects:Object.freeze(Object.fromEntries(Object.keys(OBJECTS).map(id=>[id,true]))),
     games:Object.freeze(Object.fromEntries(Object.keys(GAMES).map(id=>[id,true])))
   });
