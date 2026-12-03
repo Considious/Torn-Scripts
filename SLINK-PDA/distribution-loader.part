@@ -9,6 +9,71 @@ const distStalledNative=new Set();
 const DIST_LAUNCHER_VERSION='DISTRIBUTION_LAUNCHER_VERSION';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
+let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
+function distStart(){
+ const key='__SLINK_PDA_DISTRIBUTION_DOCUMENT__';
+ if(globalThis[key]===globalThis.document)return false;
+ globalThis[key]=globalThis.document;
+ globalThis.addEventListener?.('pageshow',event=>{if(event.persisted)distResumed=true;});
+ globalThis.document?.addEventListener?.('securitypolicyviolation',event=>{
+  if(distPolicyMatch(event,compiledManifestUrl))distLastPolicyViolation=Date.now();
+ });
+ distSnapshot();
+ return true;
+}
+function distSanitize(error){
+ // Keep transport wording, never bodies, headers, URLs or opaque tokens.
+ const value=typeof error==='string'?error:error?.message;
+ return String(value||'').slice(0,1000)
+  .replace(/\b(?:authorization|cookie|set-cookie|api[-_ ]?key|token|password|credential|secret)\b[\s"']*[:=]\s*[^\r\n]*/gi,'[redacted credential]')
+  .replace(/(?:https?|wss?):\/\/[^\s<>"']+/gi,'[url]')
+  .replace(/\bBearer\s+\S+/gi,'[redacted credential]')
+  .replace(/\b[A-Za-z0-9+/=_-]{16,}\b/g,word=>/^(?:ERR_[A-Z_]+|SocketException|HandshakeException|ClientException|PlatformException)$/.test(word)?word:'[redacted]')
+  .replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,240);
+}
+function distSnapshot(){
+ const ready=typeof __PDA_platformReadyPromise==='undefined'?globalThis.__PDA_platformReadyPromise:__PDA_platformReadyPromise;
+ if(ready!==distReadyPromise){
+  distReadyPromise=ready;
+  distReadyState=ready&&typeof ready.then==='function'?'pending':'unavailable';
+  if(distReadyState==='pending')Promise.resolve(ready).then(
+   ()=>{if(distReadyPromise===ready)distReadyState='resolved';},
+   ()=>{if(distReadyPromise===ready)distReadyState='rejected';}
+  );
+ }
+ const bridge=globalThis.flutter_inappwebview,doc=globalThis.document;
+ const storage=typeof PDA_storage==='undefined'?globalThis.PDA_storage:PDA_storage;
+ const tab=globalThis.__tornpda?.tab?.state,ua=String(globalThis.navigator?.userAgent||'');
+ const pdaVersion=String(globalThis.__tornpda?.version||ua.match(/Torn[ -]?PDA[ /]v?([0-9.]+)/i)?.[1]||'');
+ return {transportAvailability:{fetch:typeof globalThis.fetch==='function',nativeHttp:typeof globalThis.PDA_httpGet==='function',
+  gmHttp:typeof globalThis.GM_xmlhttpRequest==='function',nativeStorage:typeof storage?.get==='function'},
+  nativeBridgeReadiness:{promise:distReadyState,callHandler:typeof bridge?.callHandler==='function',
+   platformReady:typeof bridge?._platformReady==='boolean'?bridge._platformReady:null,nativeHttpStalled:distStalledNative.size>0},
+  lifecycle:{readyState:doc?.readyState??null,visibility:doc?.visibilityState??null,focused:doc?.hasFocus?.()??null,
+   online:globalThis.navigator?.onLine??null,bfcacheResumed:distResumed,activePdaTab:typeof tab?.isActiveTab==='boolean'?tab.isActiveTab:null,
+   pdaWebViewVisible:typeof tab?.isWebViewVisible==='boolean'?tab.isWebViewVisible:null,
+   pdaOnScreen:typeof tab?.isOnScreen==='boolean'?tab.isOnScreen:null},
+  pdaVersion:/^\d+(?:\.\d+){1,3}$/.test(pdaVersion)?pdaVersion:null,
+  platform:/Android/i.test(ua)?'Android':/iPhone|iPad|iPod/i.test(ua)?'iOS':null};
+}
+function distStatus(value){
+ const status=Number(value);
+ return Number.isInteger(status)&&status>=100&&status<=599?status:null;
+}
+function distNetworkHint(message,csp){
+ if(csp||/content security policy|connect-src/i.test(message))return 'csp';
+ if(/\bcors\b|access-control-allow-origin/i.test(message))return 'cors';
+ if(/certificate|\btls\b|\bssl\b|handshake/i.test(message))return 'tls';
+ if(/name_not_resolved|host lookup|\bdns\b|enotfound|resolve host/i.test(message))return 'dns';
+ return null;
+}
+function distPolicyMatch(event,url){
+ if(event.disposition==='report'||event.effectiveDirective!=='connect-src')return false;
+ try{
+  const blocked=new URL(event.blockedURI),target=new URL(url);
+  return blocked.origin===target.origin&&(blocked.pathname===target.pathname||blocked.pathname==='/');
+ }catch{return false;}
+}
 function distError(code,message,details={}){const error=new Error(message);error.code=code;Object.assign(error,details);return error;}
 function distTransports(url){
  const publicDistribution=(()=>{try{return new URL(url).origin===new URL(compiledManifestUrl).origin;}catch{return false;}})();
@@ -24,42 +89,56 @@ function distTransports(url){
 }
 async function distRequest(url,name,transport,timeoutMs=DIST_DOWNLOAD_TIMEOUT_MS){
  const started=Date.now();let timer,settled=false,nativePending=false,cancel=()=>{};
+ let observedStatus=null,csp=false;
+ const doc=globalThis.document;
+ const policyViolation=event=>{if(distPolicyMatch(event,url))csp=true;};
  const nativeRequest={};
  if(name==='PDA_httpGet'&&distStalledNative.size)throw distError('SLINK_DIST_NATIVE_BUSY','PDA HTTP is still responding to an earlier request.',{transport:name});
  const timeout=new Promise((_,reject)=>{timer=globalThis.setTimeout(()=>{if(settled)return;settled=true;if(nativePending)distStalledNative.add(nativeRequest);try{cancel();}catch{}reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name,elapsed:Date.now()-started}));},timeoutMs);});
  const operation=(async()=>{
-  let text,status=200;
+  let text;
   if(name==='PDA_httpGet'){
    nativePending=true;
    let response;
-   try{response=await transport(url);}finally{nativePending=false;distStalledNative.delete(nativeRequest);}
-   status=Number(response?.status||response?.statusCode||200);
+   try{response=await transport(url,{});}finally{nativePending=false;distStalledNative.delete(nativeRequest);}
+   observedStatus=distStatus(response?.status??response?.statusCode);
    text=String(response?.data??response?.responseText??'');
-   if(response?.error)throw distError('SLINK_DIST_TRANSPORT_FAILED','PDA_httpGet failed.',{transport:name});
+   if(response?.error||!observedStatus&&response?.statusText&&!text){
+    throw distError('SLINK_DIST_TRANSPORT_FAILED','PDA_httpGet failed.',{transport:name,status:observedStatus,
+     underlyingError:distSanitize(response.error)||distSanitize(response.statusText)||null});
+   }
   }else if(name==='GM_xmlhttpRequest'){
    text=await new Promise((resolve,reject)=>{let handle;try{handle=transport({method:'GET',url,timeout:timeoutMs,anonymous:true,withCredentials:false,onload:r=>r.status>=200&&r.status<300?resolve(String(r.responseText||'')):reject(distError('SLINK_DIST_HTTP_ERROR','HTTP '+r.status,{transport:name,status:r.status,retryAfter:r.responseHeaders||''})),onerror:()=>reject(distError('SLINK_DIST_TRANSPORT_FAILED','Network request failed.',{transport:name})),ontimeout:()=>reject(distError('SLINK_DIST_TIMEOUT','Download timed out after '+Math.round(timeoutMs/1000)+' seconds.',{transport:name})),onabort:()=>reject(distError('SLINK_DIST_TIMEOUT','Download was cancelled.',{transport:name}))});}catch(error){reject(error);}cancel=()=>handle?.abort?.();});
   }else{
    const controller=typeof AbortController==='function'?new AbortController():null;cancel=()=>controller?.abort();
-   const response=await transport(url,{credentials:'omit',cache:'no-store',signal:controller?.signal});status=response.status;
-   if(!response.ok)throw distError('SLINK_DIST_HTTP_ERROR','HTTP '+status,{transport:name,status,retryAfter:response.headers?.get?.('Retry-After')});
+   doc?.addEventListener?.('securitypolicyviolation',policyViolation);
+   const response=await transport(url,{credentials:'omit',cache:'no-store',signal:controller?.signal});observedStatus=distStatus(response.status);
+   if(!response.ok)throw distError('SLINK_DIST_HTTP_ERROR','HTTP '+observedStatus,{transport:name,status:observedStatus,retryAfter:response.headers?.get?.('Retry-After')});
    text=await response.text();
   }
-  if(status<200||status>=300)throw distError('SLINK_DIST_HTTP_ERROR','HTTP '+status,{transport:name,status});
+  if(observedStatus!==null&&(observedStatus<200||observedStatus>=300))throw distError('SLINK_DIST_HTTP_ERROR','HTTP '+observedStatus,{transport:name,status:observedStatus});
   if(settled)throw distError('SLINK_DIST_TIMEOUT','Late response ignored after timeout.',{transport:name,elapsed:Date.now()-started});
   if(!String(text).trim())throw distError('SLINK_DIST_NETWORK_ERROR','The server returned an empty bundle.',{transport:name});
   settled=true;return String(text);
  })();
  try{return await Promise.race([operation,timeout]);}
  catch(error){
-  if(error?.transport===name)throw error;
+  if(error?.transport===name){
+   error.status??=observedStatus;
+   error.networkHint=distNetworkHint(error.underlyingError||'',csp);
+   throw error;
+  }
+  const underlyingError=distSanitize(error);
   throw distError('SLINK_DIST_TRANSPORT_FAILED','The download transport failed before returning a usable response.',{
-   transport:name,elapsed:Date.now()-started,networkFailureClass:error?.name==='TypeError'?'TypeError':error?.name==='AbortError'?'AbortError':'Error'
+   transport:name,status:observedStatus,elapsed:Date.now()-started,underlyingError:underlyingError||null,
+   networkHint:distNetworkHint(underlyingError,csp),networkFailureClass:error?.name==='TypeError'?'TypeError':error?.name==='AbortError'?'AbortError':'Error'
   });
- }finally{globalThis.clearTimeout(timer);}
+ }finally{globalThis.clearTimeout(timer);if(name==='fetch')doc?.removeEventListener?.('securitypolicyviolation',policyViolation);}
 }
 function distTransient(error){return !error?.status||error.status===408||error.status===429||error.status>=500||error.code==='SLINK_DIST_TIMEOUT'||error.code==='SLINK_DIST_NETWORK_ERROR'||error.code==='SLINK_DIST_TRANSPORT_FAILED'||error.code==='SLINK_DIST_SIZE_MISMATCH'||error.code==='SLINK_DIST_CHECKSUM_MISMATCH';}
 function distRetryDelay(error,attempt){if(error?.status===429){const raw=String(error.retryAfter||'').match(/(?:^|\r?\n)retry-after:\s*([^\r\n]+)/i)?.[1]||error.retryAfter;const seconds=Number(raw);if(Number.isFinite(seconds))return Math.min(5000,Math.max(0,seconds*1000));const date=Date.parse(raw||'');if(Number.isFinite(date))return Math.min(5000,Math.max(0,date-Date.now()));}return DIST_RETRY_DELAYS_MS[attempt]||0;}
 async function distFetch(url,timeoutMs=12000,verify){
+ distSnapshot();
  const transports=distTransports(url);
  if(!transports.length)throw distError('SLINK_DIST_TRANSPORT_FAILED','No supported download transport is available.');
  const started=Date.now(),deadline=started+timeoutMs,transportAttempts=[];
@@ -82,7 +161,8 @@ async function distFetch(url,timeoutMs=12000,verify){
   }catch(error){
    if(error.code==='SLINK_DIST_NATIVE_BUSY')continue;
    lastError=error;
-   transportAttempts.push({transport:name,classification:error.code,elapsedMs:Date.now()-attemptStart,httpStatus:error.status??null,networkFailureClass:error.networkFailureClass??null});
+   transportAttempts.push({transport:name,classification:error.code,elapsedMs:Date.now()-attemptStart,httpStatus:distStatus(error.status),
+    networkFailureClass:error.networkFailureClass??null,underlyingError:error.underlyingError??null,networkHint:error.networkHint??null});
    Object.assign(error,{attempt:transportAttempts.length,elapsed:Date.now()-started,transportAttempts});
    // An alternate transport can still work after an HTTP failure. Retry
    // the same transport only when the failure was transient.
@@ -141,7 +221,18 @@ async function readSourceManifest(timeoutMs=0){
  const key=compiledManifestUrl;let request=manifestInFlight.get(key);if(!request){request=distFetch(compiledManifestUrl+'?t='+Date.now(),timeoutMs||12000).finally(()=>manifestInFlight.delete(key));manifestInFlight.set(key,request);}
  let text;
  try{text=await request;}catch(error){
-  error.diagnostic={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR',launcherVersion:DIST_LAUNCHER_VERSION,startupAttemptId:globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__?.startupAttemptId,releaseId:null,revision:null,bundle:'manifest.json',expectedBytes:null,transport:error?.transport||null,transportAttempts:error?.transportAttempts||[],attempt:error?.attempt??0,elapsedMs:error?.elapsed||0,httpStatus:error?.status||null,verifiedBundles:0,totalBundles:0,cachedRuntimeAvailable:false,fallbackOrRetryAttempted:Boolean((error?.attempt||1)>1)};
+  const {hostname,pathname}=new URL(compiledManifestUrl);
+  const attempts=error?.transportAttempts||[];
+  const connectCspViolation=distLastPolicyViolation>=Date.now()-(error?.elapsed||0)-100;
+  if(connectCspViolation){
+   for(const attempt of attempts)if(attempt.transport==='fetch'&&!attempt.httpStatus)attempt.networkHint='csp';
+  }
+  error.diagnostic={code:'SLINK_DIST_MANIFEST_FAILED',classification:error?.failureCode||error?.code||'SLINK_DIST_NETWORK_ERROR',
+   summary:'Check the connection, return to the active Torn tab and tap Retry. If it persists, copy diagnostics.',
+   launcherVersion:DIST_LAUNCHER_VERSION,startupAttemptId:globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__?.startupAttemptId,
+   hostname,pathname,connectCspViolation,...distSnapshot(),bundle:'manifest.json',transport:error?.transport||null,
+   transportAttempts:attempts,attempt:error?.attempt??0,elapsedMs:error?.elapsed||0,httpStatus:distStatus(error?.status),
+   verifiedBundles:0,totalBundles:0,fallbackOrRetryAttempted:Boolean(error?.attempt>1)};
   throw error;
  }
  let manifest;
@@ -165,6 +256,16 @@ async function readSourceManifest(timeoutMs=0){
  }
  if(!runtime||!addons)throw Error('The SLINK distribution manifest is missing runtime or add-on bundles.');
  return manifest;
+}
+function distRecovery(error,cached,cacheCheck,result,fallback){
+ const diagnostic=error?.diagnostic;
+ if(!diagnostic?.code?.startsWith('SLINK_DIST_'))return;
+ Object.assign(diagnostic,{cachedRuntimeAvailable:Boolean(cached),cacheCheck,
+  cachedRuntimeRecoveryAttempted:['succeeded','failed'].includes(result),cachedRuntimeRecoveryResult:result});
+ if(fallback)diagnostic.cachedRuntimeRecoveryFailure=distSanitize(fallback);
+ const report=Object.freeze({...diagnostic});
+ globalThis.__SLINK_PDA_DISTRIBUTION_DIAGNOSTIC__=report;
+ if(fallback&&typeof fallback==='object')fallback.diagnostic={...fallback.diagnostic,distributionRecovery:report};
 }
 function cachedDistributionParts(cached,runtimeCount){
  if(!validBundle(cached))return [];

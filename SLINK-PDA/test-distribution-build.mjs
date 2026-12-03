@@ -194,14 +194,21 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
 });
 
-async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '' } = {}) {
+function verifiedOlderRuntime(){
+  const bundle={schema:1,storageProtocol:3,revision:'older-github-build',
+    runtimeSource:'/* old cached runtime '+'.'.repeat(1200)+'*/',addonSources:['/*'+'.'.repeat(150)+'*/']};
+  return {...bundle,signature:sha256([bundle.runtimeSource,...bundle.addonSources].join(boundary))};
+}
+
+async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '', duplicate = false, initialSaved = [], updateHint = '' } = {}) {
   const requests = [], executions = [], reads = [], writes = [];
   const settingsKey = 'slink-pda-dashboard:data:v1';
   const cacheKey = 'slink-pda-dashboard:runtime-cache:v1:main';
   const settings = { settings: { theme: 'saved' }, apiKey: 'test-only', targets: { 42: { note: 'keep' } }, _savedAt: 10 };
-  const saved = new Map([[settingsKey, structuredClone(settings)]]);
+  const saved = new Map([...initialSaved,[settingsKey, structuredClone(settings)]]);
   if (cache) saved.set(cacheKey, cache);
-  const pending = new Map(cache ? [[cacheKey + ':pending', 'fetch:' + release.manifest.revision]] : []);
+  const hint=updateHint||(cache?'fetch:'+release.manifest.revision:'');
+  const pending = new Map(hint ? [[cacheKey + ':pending',hint]] : []);
   const local = new Map();
   const domStore = records => ({
     getItem: key => records.get(key) ?? null,
@@ -217,6 +224,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     writes.push(key);
     saved.set(key, structuredClone(value));
   };
+  const fails=()=>typeof failManifest==='function'?failManifest():failManifest;
   let host, banner, copyButton, copiedDiagnostics = '';
   const context = {
     console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout: (fn, ms) => setTimeout(fn, stalledRecord && ms === 8000 ? 100 : stalledRecord && ms === 100 ? 1 : ms), clearTimeout, crypto: webcrypto,
@@ -225,7 +233,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     document: {
       getElementById: id => id === 'slink-pda-dashboard-host' ? host : id === 'slink-pda-runtime-load-error' ? banner : id === 'slink-pda-runtime-diagnostic-copy' ? copyButton : null,
       addEventListener() {},
-      createElement: () => ({ style: {}, addEventListener(name, callback) { this[name] = callback; } }),
+      createElement: () => ({ style: {}, remove(){if(this===banner)banner=undefined;if(this===copyButton)copyButton=undefined;}, addEventListener(name, callback) { this[name] = callback; } }),
       body: { appendChild: element => { if (element.id === 'slink-pda-runtime-load-error') banner = element;
         if (element.id === 'slink-pda-runtime-diagnostic-copy') copyButton = element; } },
     },
@@ -235,7 +243,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
       const url = new URL(input);
       requests.push(url.href);
       assert.equal(url.origin, origin);
-      if (failManifest && url.pathname === '/pda/manifest.json') throw new TypeError('fixture native failure');
+      if (fails() && url.pathname === '/pda/manifest.json') throw new TypeError('fixture native failure');
       if (url.pathname === '/pda/manifest.json') return { status: 200, data: JSON.stringify(release.manifest) };
       const prefix = '/pda/releases/' + release.manifest.releaseId + '/';
       assert.ok(url.pathname.startsWith(prefix), 'Only immutable URLs for the selected release are allowed');
@@ -250,7 +258,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     GM_xmlhttpRequest: options => {
       const url = new URL(options.url);
       requests.push(url.href);
-      if (failManifest && url.pathname === '/pda/manifest.json') {
+      if (fails() && url.pathname === '/pda/manifest.json') {
         options.onerror();
         return { abort() {} };
       }
@@ -264,7 +272,7 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     },
     fetch: async input => {
       const url = new URL(input); requests.push(url.href);
-      if (failManifest && url.pathname === '/pda/manifest.json') throw new TypeError('fixture fetch failure');
+      if (fails() && url.pathname === '/pda/manifest.json') throw new TypeError('fixture fetch failure');
       if (url.pathname === '/pda/manifest.json') return new Response(JSON.stringify(release.manifest), { status: 200 });
       const path = url.pathname.split('/').pop();
       const source = release.files.get(path);
@@ -293,11 +301,13 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
       delete: async key => saved.delete(key),
     };
   }
-  await runInNewContext(launcher, context);
+  if(duplicate)await Promise.all([runInNewContext(launcher,context),runInNewContext(launcher,context)]);
+  else await runInNewContext(launcher, context);
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
-  return { requests, executions, writes, saved, cacheKey, banner, copyButton, copiedDiagnostics: () => copiedDiagnostics };
+  return {requests,executions,writes,saved,cacheKey,get banner(){return banner;},copyButton,
+    copiedDiagnostics:()=>copiedDiagnostics,distributionDiagnostic:()=>context.__SLINK_PDA_DISTRIBUTION_DIAGNOSTIC__};
 }
 
 test('Cloudflare launcher checks a complete compiled release before a single WebView injection', async () => {
@@ -396,11 +406,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.equal(diagnostic.attempt, 3);
   assert.equal(diagnostic.cachedRuntimeAvailable, false);
   assert.doesNotMatch(JSON.stringify(diagnostic), /test-only|apiKey/i);
-  const oldCache = {
-    schema: 1, storageProtocol: 3, revision: 'older-github-build', signature: 'old-fixture',
-    runtimeSource: '/* old cached runtime ' + '.'.repeat(1200) + '*/',
-    addonSources: ['/*' + '.'.repeat(150) + '*/'],
-  };
+  const oldCache=verifiedOlderRuntime();
   const fallback = await startLauncher(release, { corrupt: true, cache: oldCache, native: false });
   assert.equal(fallback.executions.length, 1);
   assert.match(fallback.executions[0], /old cached runtime/);
@@ -409,11 +415,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
 
 test('a failed manifest check cannot overwrite a later storage startup diagnostic', async () => {
   const release = await buildDistribution(original);
-  const oldCache = {
-    schema: 1, storageProtocol: 3, revision: 'older-github-build', signature: 'old-fixture',
-    runtimeSource: '/* old cached runtime ' + '.'.repeat(1200) + '*/',
-    addonSources: ['/*' + '.'.repeat(150) + '*/'],
-  };
+  const oldCache=verifiedOlderRuntime();
   const result = await startLauncher(release, {
     cache: oldCache, native: false, failManifest: true, stalledRecord: 'slink-pda-dashboard:ui:v1',
   });
@@ -435,4 +437,135 @@ test('Cloudflare launcher rejects unexpected bundle paths before downloading the
   assert.equal(result.requests.length, 1);
   assert.equal(result.executions.length, 0);
   assert.match(result.banner.textContent, /invalid bundle entry/);
+});
+
+test('manifest recovery reports verified cache, preserves it and skips replaying stale cache', async () => {
+  const release=await buildDistribution(original);
+  const cached=verifiedOlderRuntime();
+  const healthy=await startLauncher(release,{native:false,cache:cached,failManifest:true});
+  assert.equal(healthy.executions.length,1);
+  assert.equal(healthy.banner,undefined);
+  assert.equal(healthy.distributionDiagnostic().cachedRuntimeAvailable,true);
+  assert.equal(healthy.distributionDiagnostic().cachedRuntimeRecoveryAttempted,true);
+  assert.equal(healthy.distributionDiagnostic().cachedRuntimeRecoveryResult,'succeeded');
+  assert.equal(healthy.saved.get(healthy.cacheKey).signature,cached.signature);
+
+  const invalid=await startLauncher(release,{native:false,failManifest:true,cache:{...cached,runtimeSource:cached.runtimeSource+'!'}});
+  assert.equal(invalid.executions.length,0);
+  assert.equal(invalid.distributionDiagnostic().cacheCheck,'verification-failed');
+  assert.equal(invalid.distributionDiagnostic().cachedRuntimeAvailable,false);
+  assert.equal(invalid.distributionDiagnostic().cachedRuntimeRecoveryResult,'unavailable');
+  assert.equal(invalid.writes.length,0);
+});
+
+test('a fresh offline install reports the real path and recovers after the connection returns', async () => {
+  const release=await buildDistribution(original);
+  let offline=true;
+  const result=await startLauncher(release,{failManifest:()=>offline});
+  assert.equal(result.executions.length,0);
+  assert.equal(result.writes.length,0);
+  assert.match(result.banner.textContent,/tap to retry/i);
+  await result.copyButton.click();
+  const diagnosis=JSON.parse(result.copiedDiagnostics());
+  assert.equal(diagnosis.code,'SLINK_DIST_MANIFEST_FAILED');
+  assert.equal(diagnosis.hostname,new URL(origin).hostname);
+  assert.equal(diagnosis.pathname,'/pda/manifest.json');
+  assert.equal(diagnosis.cachedRuntimeAvailable,false);
+  assert.equal(diagnosis.cachedRuntimeRecoveryAttempted,false);
+  assert.deepEqual(diagnosis.transportAttempts.map(x=>[x.transport,x.httpStatus,x.underlyingError]),[
+    ['fetch',null,'fixture fetch failure'],['PDA_httpGet',null,'fixture native failure'],
+  ]);
+  offline=false;
+  await result.banner.click();
+  assert.equal(result.executions.length,1);
+  assert.equal(result.banner,undefined);
+});
+
+test('manifest diagnostics attach real HTTP status, distinguish known transport errors and do not expose credentials', async () => {
+  for(const [networkError,hint] of [
+    ['net::ERR_NAME_NOT_RESOLVED','dns'],['TLS handshake failed','tls'],
+    ['CORS rejected the request','cors'],['Content Security Policy blocked connect-src','csp'],
+  ]){
+    const context={COMPILED_MANIFEST_URL:origin+'/pda/manifest.json',URL,Date,setTimeout,clearTimeout,
+      fetch:async()=>{throw new TypeError(networkError);},
+      PDA_httpGet:async(url,headers)=>{
+        assert.equal(new URL(url).pathname,'/pda/manifest.json');
+        assert.equal(Object.keys(headers).length,0);
+        return {status:503,error:'Native request failed: Authorization: Bearer SECRET_TEST_VALUE_XYZ'};
+      }};
+    runInNewContext(compiledLoader+'\nglobalThis.read=readSourceManifest;',context);
+    await assert.rejects(context.read(),error=>{
+      const d=error.diagnostic;
+      assert.equal(d.transportAttempts[0].networkHint,hint);
+      assert.equal(d.transportAttempts[0].httpStatus,null);
+      assert.equal(d.transportAttempts[1].httpStatus,503);
+      assert.match(d.transportAttempts[1].underlyingError,/Native request failed/);
+      assert.doesNotMatch(JSON.stringify(d),/SECRET_TEST_VALUE_XYZ/);
+      return true;
+    });
+  }
+});
+
+test('native rejection can fall back to fetch and a resumed document observes fresh bridge state', async () => {
+  const clock=fakeClock();
+  const events=new Map();
+  const calls=[];
+  const previous=new Promise(()=>{});
+  const context={COMPILED_MANIFEST_URL:origin+'/pda/manifest.json',URL,Date:{now:()=>clock.now},
+    setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout,
+    addEventListener:(type,handler)=>events.set(type,handler),
+    document:{readyState:'complete',visibilityState:'hidden',hasFocus:()=>false},
+    navigator:{userAgent:'Android Torn PDA/4.0.1',onLine:true},
+    __PDA_platformReadyPromise:previous,
+    __tornpda:{tab:{state:{isActiveTab:false,isWebViewVisible:false}}},
+    PDA_httpGet:async()=>{calls.push('native');throw Error('Native bridge rejected');},
+    fetch:async()=>{calls.push('fetch');return new Response('ok');}};
+  runInNewContext(compiledLoader+'\nglobalThis.start=distStart;globalThis.snapshot=distSnapshot;globalThis.download=distFetch;',context);
+  assert.equal(context.start(),true);
+  assert.equal(context.start(),false,'Duplicate launchers in one document are ignored');
+  assert.equal(context.snapshot().nativeBridgeReadiness.promise,'pending');
+  assert.equal(context.snapshot().lifecycle.activePdaTab,false);
+  await clock.advance(12*60*60_000);
+  events.get('pageshow')({persisted:true});
+  context.document.visibilityState='visible';
+  context.__tornpda.tab.state.isActiveTab=true;
+  context.__PDA_platformReadyPromise=Promise.resolve();
+  context.flutter_inappwebview={callHandler(){},_platformReady:true};
+  context.snapshot();await new Promise(resolve=>setImmediate(resolve));
+  const snapshot=context.snapshot();
+  assert.equal(snapshot.nativeBridgeReadiness.promise,'resolved');
+  assert.equal(snapshot.lifecycle.bfcacheResumed,true);
+  assert.equal(snapshot.lifecycle.activePdaTab,true);
+  assert.equal(snapshot.platform,'Android');
+  assert.equal(snapshot.pdaVersion,'4.0.1');
+  assert.equal(await context.download('https://outside.example/fixture'), 'ok');
+  assert.deepEqual(calls,['native','fetch']);
+  context.document={readyState:'complete',visibilityState:'visible'};
+  assert.equal(context.start(),true,'A replacement document can initialize independently');
+});
+
+test('simultaneous launcher injection starts only one runtime per document', async () => {
+  const release=await buildDistribution(original);
+  const [firstTab,secondTab]=await Promise.all([
+    startLauncher(release,{duplicate:true}),startLauncher(release,{duplicate:true})]);
+  for(const tab of [firstTab,secondTab]){
+    assert.equal(tab.executions.length,1);
+    assert.equal(tab.requests.filter(url=>new URL(url).pathname==='/pda/manifest.json').length,1);
+  }
+});
+
+
+test('a previously verified native runtime starts offline across a fresh WebView without clearing native records', async () => {
+  const release=await buildDistribution(original);
+  const first=await startLauncher(release);
+  assert.equal(first.executions.length,1);
+  const metadata=first.saved.get(first.cacheKey+':verified:v1');
+  assert.equal(metadata.active.revision,release.manifest.revision);
+  const offline=await startLauncher(release,{initialSaved:first.saved,failManifest:true,
+    updateHint:'fetch:sha256-'+sha256('future release')});
+  assert.equal(offline.executions.length,1);
+  assert.equal(offline.banner,undefined);
+  assert.equal(offline.distributionDiagnostic().cachedRuntimeRecoveryResult,'succeeded');
+  assert.deepEqual(offline.saved.get(offline.cacheKey+':verified:v1'),metadata);
+  assert.equal(offline.writes.length,0);
 });

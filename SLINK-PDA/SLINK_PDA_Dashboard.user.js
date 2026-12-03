@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.300
+// @version      0.4.301
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
@@ -1138,7 +1138,7 @@ async function stageUpdate(current){
   const bundle=await fetchBundle(manifest,current);
   try{if(await saveStaged(bundle)){sessionSet(updateHint,'staged:'+revision);return;}}catch{}
   sessionSet(updateHint,'fetch:'+revision);
- }catch{}
+ }catch(error){if(typeof distRecovery==='function')distRecovery(error,current,'verified','already-running');}
 }
 function loadRuntime(force=false){
  if(w)return w;
@@ -1148,7 +1148,14 @@ function loadRuntime(force=false){
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;
-  const cached=store?observed.bundle:await boundStartup(gmRead(f,null),1500).catch(()=>null);
+  let cacheCheck=store&&observed.meta===undefined?'native-metadata-unavailable':'unavailable';
+  let cached=store?observed.bundle:await boundStartup(gmRead(f,null),1500).catch(()=>null);
+  const reusable=cached;
+  if(typeof distRecovery==='function'&&!store&&validBundle(cached)){
+   cached=await boundStartup(verifyNativeRuntime(cached,{legacy:true}),1500).catch(()=>null);
+   if(!cached)cacheCheck='verification-failed';
+  }
+  if(validBundle(cached))cacheCheck='verified';
   startupMark(validBundle(cached)?'cache-hit':'cache-miss');
   const retry=sessionGet(g);
   if(retry)sessionSet(g,'');
@@ -1156,7 +1163,7 @@ function loadRuntime(force=false){
    if(!validBundle(cached))return showFailure(Error('No known-working SLINK runtime is cached yet.'));
    try{return await executeBundle(cached);}catch(error){return showFailure(error);}
   }
-  let next=null;
+  let next=null,downloadFailure=null;
   if(!force&&validBundle(cached)){
    const hint=sessionGet(updateHint);
    if(hint.startsWith('staged:')&&hint.slice(7)!==cached.revision){
@@ -1165,13 +1172,15 @@ function loadRuntime(force=false){
    }else if(hint.startsWith('fetch:')&&hint.slice(6)!==cached.revision){
     sessionSet(updateHint,'');
     try{const manifest=await readSourceManifest(2500);if(manifest.revision===hint.slice(6)&&manifest.revision!==sessionGet(rejectedRevision)){
-     const candidate=await fetchBundle(manifest,cached);
+     const candidate=await fetchBundle(manifest,reusable);
      next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
-    }}catch{}
+    }}catch(error){downloadFailure=error;}
    }
    if(!next){
     try{
-     await executeBundle(cached);void stageUpdate(cached);
+     await executeBundle(cached);
+     if(downloadFailure&&typeof distRecovery==='function')distRecovery(downloadFailure,cached,cacheCheck,'succeeded');
+     if(!downloadFailure)void stageUpdate(cached);
      if(store){
       if(observed.entry){
        if(!observed.meta?.legacyRetired)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
@@ -1181,6 +1190,7 @@ function loadRuntime(force=false){
      }
      return;
     }catch(error){
+     if(downloadFailure&&typeof distRecovery==='function')distRecovery(downloadFailure,cached,cacheCheck,'failed',error);
      if(error?.confirmedRuntimeDefect===true&&store&&observed.entry&&cached.revision){
       sessionSet(rejectedRevision,cached.revision);sessionSet(updateHint,'');
      }
@@ -1189,12 +1199,22 @@ function loadRuntime(force=false){
    }
   }
   if(!next)try{
-   const candidate=await fetchBundle(undefined,cached);
+   const candidate=await fetchBundle(undefined,reusable);
    next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
    if(store&&!force&&next.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
   }catch(error){
-   if(!validBundle(cached))return showFailure(error);
-   try{return await executeBundle(cached);}catch(fallback){return showFailure(fallback);}
+   if(!validBundle(cached)){
+    if(typeof distRecovery==='function')distRecovery(error,null,cacheCheck,'unavailable');
+    return showFailure(error);
+   }
+   try{
+    await executeBundle(cached);
+    if(typeof distRecovery==='function')distRecovery(error,cached,cacheCheck,'succeeded');
+    return;
+   }catch(fallback){
+    if(typeof distRecovery==='function')distRecovery(error,cached,cacheCheck,'failed',fallback);
+    return showFailure(fallback);
+   }
   }
   try{
    await executeBundle(next);
@@ -1215,6 +1235,7 @@ function loadRuntime(force=false){
  })().finally(()=>{w=null;});
  return w;
 }
+if(typeof distStart==='function'&&!distStart())return;
 !function(){let e=Promise.resolve();const resident=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;if(resident?.protocol===1&&resident.document===document&&resident.channel===m)return;
 let storagePaused=false,nativeOutstanding=false,storageReadFailure='';
 const storageLabel=()=>nativeStorage()?"PDA's native storage":"The userscript's storage";
