@@ -23,6 +23,11 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+## 0.4.296 — Christmas seasonal foundation
+
+Quality of Life → Events now includes Christmas guides, settings, and Duke’s Dump history.
+Live tracking requires a published or manually configured giveaway window and an actively viewed Dump page. The 2026 native result view still requires live verification.
+
 ## 0.4.72 — direct startup source loading
 
 The installed userscript is now a small startup launcher. On each page start it

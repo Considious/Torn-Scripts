@@ -30,3 +30,7 @@ In regression reports, name the checkpoint, relevant differences, suspected comm
 Use annotated tags named `<subsystem>-stable-YYYY-MM-DD` for a validated resolution to a recurring issue, a validated architectural improvement, sustained stability in a previously unreliable feature, a completed and verified migration, or an explicit owner request. Check the exact revision and deployment evidence before tagging a production checkpoint. Record validation limits and check how tag pushes interact with deployment automation. A passing build or test alone is insufficient.
 
 Keep historical tags and documentation intact. Never move, overwrite, or force-push a stable tag, or rewrite history to create a checkpoint. Deleting a stable tag requires explicit authorization. Append newly discovered limitations, mark superseded checkpoints, and add a new dated checkpoint once an improvement is validated.
+
+## Shared backlog
+
+Read the [SLINK master backlog](https://github.com/Considious/SLINK-Browser-Extension/blob/main/docs/SLINK-BACKLOG.md) before starting work on a tracked feature. Inspect the relevant PDA and Extension source and tests. Preserve stable task IDs and update the canonical backlog with implementation evidence, separate live checks, and remaining tasks. Obtain project-owner review before major architectural changes.

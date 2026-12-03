@@ -58,6 +58,69 @@ function eventRows(payload={}){const source=payload.calendar??payload.events??pa
 function identity(event){return String(event.id||event.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'')}
 function mergeCalendars(tornPayload={},userPayload={},now=Date.now()){const globalEvents=eventRows(tornPayload),personalEvents=eventRows(userPayload),personal=new Map;for(const event of personalEvents){personal.set(identity(event),event);personal.set(event.name.toLowerCase(),event)}const source=globalEvents.length?globalEvents:personalEvents;const events=source.map(event=>{const override=personal.get(identity(event))||personal.get(event.name.toLowerCase()),clock=String(userPayload?.calendar?.start_time||'').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/),offset=clock&&Number(clock[1])<24&&Number(clock[2])<60&&Number(clock[3]||0)<60?(Number(clock[1])*3600+Number(clock[2])*60+Number(clock[3]||0))*1000:null,personalClock=event.fixedStartTime===false&&offset!==null,shift=value=>value?Math.floor(value/86400000)*86400000+offset:0,startAt=override?.startAt||(personalClock?shift(event.startAt):event.startAt),endAt=override?.endAt||(personalClock?shift(event.endAt):event.endAt),state=startAt&&startAt<=now&&(!endAt||endAt>now)?'active':startAt>now?'upcoming':endAt&&endAt<=now?'past':'unscheduled';return{...event,startAt,endAt,description:event.description||override?.description||'',personalized:Boolean(override?.startAt)||personalClock,state}}).sort((left,right)=>{const rank={active:0,upcoming:1,unscheduled:2,past:3};return(rank[left.state]??9)-(rank[right.state]??9)||(left.startAt||Number.MAX_SAFE_INTEGER)-(right.startAt||Number.MAX_SAFE_INTEGER)||left.name.localeCompare(right.name)});if(!events.some(event=>isHalloween(event)))events.push({...HALLOWEEN_GUIDE_EVENT});const next=events.find(event=>!event.guideOnly&&event.state==='active')||events.find(event=>!event.guideOnly&&event.state==='upcoming')||events.find(event=>!event.guideOnly)||events[0]||null;return{schemaVersion:2,at:now,events,nextId:next?.id||'',next}}
 let selectedId='';
+let christmas=null,christmasQueue=Promise.resolve();
+function christmasOwner(){
+ const owner=String(api.accountId?.()||'');
+ if(!api.hasScope(SCOPE)||!/^[1-9]\d*$/.test(owner))throw Error('Verify your SLINK account before recording seasonal history.');
+ return owner;
+}
+const christmasKey=owner=>'slink.pda.events.christmas.v1:'+owner;
+function christmasRead(owner){
+ const history=api.core.browserCache.read(christmasKey(owner),{});
+ const preferences=api.settings('christmas',{}).accounts?.[owner];
+ return global.SLINK_CHRISTMAS.history({...history,settings:preferences});
+}
+function christmasChange(input){
+ const owner=christmasOwner();
+ const operation=christmasQueue.then(async()=>{
+  if(!enabled()||owner!==christmasOwner())throw Error('Events is paused or the SLINK account changed.');
+  const key=christmasKey(owner);
+  const current=christmasRead(owner);
+  const shared=api.missionPrices?.(),qol=api.cache('pageTools',{}),catalog=shared?.length?shared:
+    String(qol.owner)===owner?qol.catalog?.items:null;
+  const result=global.SLINK_CHRISTMAS.apply(current,input,cache().calendar,catalog);
+  if(result.duplicate)return result;
+  if(input.type==='settings'){
+   const config=api.settings('christmas',{});
+   const previous=config.accounts;
+   config.accounts={...previous,[owner]:result.state.settings};
+   try{await api.save();}catch(error){config.accounts=previous;throw error;}
+  }else{
+   const {records,sessions}=result.state;
+   if(!api.core.browserCache.write(key,{records,sessions}))throw Error('Could not save seasonal history. PDA browser storage may be full or unavailable.');
+  }
+  return result;
+ });
+ christmasQueue=operation.catch(()=>{});
+ return operation;
+}
+function christmasController(){
+ if(!global.SLINK_CHRISTMAS_UI)return null;
+ return christmas||=global.SLINK_CHRISTMAS_UI.create({
+  calendar:()=>cache().calendar,
+  active:()=>enabled()&&api.hasScope(SCOPE)&&global.SLINK_PDA_PAGE_ACTIVITY.eligible(),
+  collect:true,
+  load:()=>christmasRead(christmasOwner()),
+  change:input=>{
+   const locks=global.navigator?.locks;
+   return locks?locks.request(christmasKey(christmasOwner()),()=>christmasChange(input)):christmasChange(input);
+  },
+  copy:text=>api.copyText(text),
+  react:signal=>global.SLINK_CHRISTMAS_COMPANION?.(signal)
+ });
+}
+function mountChristmas(root){
+ const controller=christmasController();
+ if(!controller)return;
+ const panel=document.createElement('article');
+ panel.className='card wide';
+ const style=document.createElement('style');
+ style.textContent='.slink-pda-christmas{min-width:0;overflow-wrap:anywhere}.slink-pda-christmas nav,.slink-pda-christmas form{display:flex;gap:6px;flex-wrap:wrap}.slink-pda-christmas label{display:block}.slink-pda-christmas input{max-width:100%}';
+ const content=document.createElement('div');
+ content.className='slink-pda-christmas';
+ panel.append(style,content);root.append(panel);
+ controller.mount(content);
+}
 function settings(){return api.settings(ID,{})}
 function guideCalendar(){const halloween={...HALLOWEEN_GUIDE_EVENT};return{at:Date.now(),events:[halloween],nextId:halloween.id,next:halloween}}
 function cache(){const current=api.cache(ID,{fetchedAt:0,calendar:null});if(!current.calendar?.events?.length)current.calendar=guideCalendar();return current}
@@ -123,10 +186,11 @@ overlay.innerHTML='<div class="slink-halloween-head"><div><h3>SLINK Halloween Gu
 }
 function scheduleScan(){if(!enabled()||scanTimer||!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;scanTimer=global.SLINK_PDA_PAGE_ACTIVITY.defer(()=>{scanTimer=null;scanBasket()},80)}
 function halloweenCard(){return'<article class="card wide"><div class="card-head"><div><h2>Halloween basket guide</h2><span class="muted">Exact tested progression from the linked community guide</span></div>'+api.actionLink('Open guide',GUIDE_URL)+'</div><div class="grid">'+UPGRADE_ORDER.map(upgrade=>'<div class="card"><strong>'+upgrade.step+'. '+api.escapeHtml(upgrade.name)+'</strong>'+(upgrade.optional?'<span class="muted">Optional</span>':'')+'</div>').join('')+'</div><p><strong>Normal path skips:</strong> '+SKIPPED.map(api.escapeHtml).join(', ')+'.</p><h3>Relics</h3>'+RELICS.map(relic=>'<p><strong>'+api.escapeHtml(relic.name)+'</strong><br><span class="muted">'+api.escapeHtml(relic.effect)+'</span></p>').join('')+'</article>'}
-function render(){if(api.shouldRender&&!api.shouldRender(ID))return;const root=api.root(ID);if(!root)return;if(!enabled()){root.textContent='Events is paused. Resume it in Access.';return;}if(!api.hasScope(SCOPE)){root.innerHTML=api.lockedModule(SCOPE,'Events');return}const current=cache(),calendar=current.calendar,selected=selectedEvent(calendar);if(!calendar?.events?.length||!selected){root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Torn Events</h2><span class="muted">Official Torn calendar data with personal start times when available.</span></div><button type="button" data-events-refresh>'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<p>Refresh to load Torn’s current event calendar.</p></article></div>';bind(root);return}root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Torn Events</h2><span class="muted">Updated '+api.relativeTime(current.fetchedAt)+' · every published event plus year-round preparation guides</span></div><button type="button" data-events-refresh>'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<label>Choose event<select data-events-select style="width:100%;min-height:44px;margin-top:5px">'+calendar.events.map(event=>'<option value="'+api.escapeHtml(event.id)+'" '+(event.id===selected.id?'selected':'')+'>'+api.escapeHtml(event.name)+' · '+(event.guideOnly?'guide available year-round':api.escapeHtml(event.state==='unscheduled'?'schedule not published':event.state))+'</option>').join('')+'</select></label></article><article class="card wide"><div class="card-head"><div><h2>'+api.escapeHtml(selected.name)+'</h2><span class="muted">'+api.escapeHtml(selected.state)+(selected.personalized?' · personalized Torn start time':'')+'</span></div>'+api.actionLink('Open Torn calendar',CALENDAR_URL)+'</div><div class="stats"><div><strong>'+api.escapeHtml(dateTime(selected.startAt))+'</strong><span>Starts'+(selected.startAt>Date.now()?' · '+api.escapeHtml(countdown(selected.startAt)):'')+'</span></div><div><strong>'+api.escapeHtml(dateTime(selected.endAt))+'</strong><span>Ends</span></div><div><strong>'+calendar.events.filter(event=>!event.guideOnly).length+'</strong><span>Published events</span></div></div>'+(selected.description?'<p>'+api.escapeHtml(selected.description)+'</p>':'')+'</article>'+(isHalloween(selected)?halloweenCard():'<article class="card wide"><h2>Event guide in progress</h2><p>Event-specific preparation and SLINK best practices will be added here without guessing at unfinished guidance.</p></article>')+'</div>';bind(root)}
+function render(){if(api.shouldRender&&!api.shouldRender(ID))return;const root=api.root(ID);if(!root)return;if(!enabled()){root.textContent='Events is paused. Resume it in Access.';return;}if(!api.hasScope(SCOPE)){root.innerHTML=api.lockedModule(SCOPE,'Events');return}const current=cache(),calendar=current.calendar,selected=selectedEvent(calendar);if(!calendar?.events?.length||!selected){root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Torn Events</h2><span class="muted">Official Torn calendar data with personal start times when available.</span></div><button type="button" data-events-refresh>'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<p>Refresh to load Torn’s current event calendar.</p></article></div>';bind(root);mountChristmas(root);return}root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Torn Events</h2><span class="muted">Updated '+api.relativeTime(current.fetchedAt)+' · every published event plus year-round preparation guides</span></div><button type="button" data-events-refresh>'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<label>Choose event<select data-events-select style="width:100%;min-height:44px;margin-top:5px">'+calendar.events.map(event=>'<option value="'+api.escapeHtml(event.id)+'" '+(event.id===selected.id?'selected':'')+'>'+api.escapeHtml(event.name)+' · '+(event.guideOnly?'guide available year-round':api.escapeHtml(event.state==='unscheduled'?'schedule not published':event.state))+'</option>').join('')+'</select></label></article><article class="card wide"><div class="card-head"><div><h2>'+api.escapeHtml(selected.name)+'</h2><span class="muted">'+api.escapeHtml(selected.state)+(selected.personalized?' · personalized Torn start time':'')+'</span></div>'+api.actionLink('Open Torn calendar',CALENDAR_URL)+'</div><div class="stats"><div><strong>'+api.escapeHtml(dateTime(selected.startAt))+'</strong><span>Starts'+(selected.startAt>Date.now()?' · '+api.escapeHtml(countdown(selected.startAt)):'')+'</span></div><div><strong>'+api.escapeHtml(dateTime(selected.endAt))+'</strong><span>Ends</span></div><div><strong>'+calendar.events.filter(event=>!event.guideOnly).length+'</strong><span>Published events</span></div></div>'+(selected.description?'<p>'+api.escapeHtml(selected.description)+'</p>':'')+'</article>'+(isHalloween(selected)?halloweenCard():'<article class="card wide"><h2>Event guide in progress</h2><p>Event-specific preparation and SLINK best practices will be added here without guessing at unfinished guidance.</p></article>')+'</div>';bind(root);mountChristmas(root)}
 function bind(root){if(root.dataset.eventsBound==='true')return;root.dataset.eventsBound='true';api.listen(root,'click',async event=>{if(event.target.closest('[data-events-refresh]'))await refresh(true)});root.addEventListener('change',event=>{const select=event.target.closest('[data-events-select]');if(!select)return;selectedId=String(select.value||'');render()})}
-async function refresh(force=false){const current=cache();if(!enabled()||busy)return current.calendar;if(!force&&current.calendar?.schemaVersion===2&&Date.now()-Number(current.fetchedAt||0)<CACHE_MS){render();return current.calendar}busy=true;error='';render();try{await api.ensurePermission(false);if(!enabled())return current.calendar;if(!api.hasScope(SCOPE))throw new Error('Your SLINK account does not have '+SCOPE+' permission.');const[tornResult,userResult]=await Promise.allSettled([api.tornJson('/v2/torn/calendar','SLINK PDA events calendar'),api.tornJson('/v2/user/calendar','SLINK PDA personal event times')]);if(tornResult.status==='rejected'&&userResult.status==='rejected')throw tornResult.reason;const calendar=mergeCalendars(tornResult.status==='fulfilled'?tornResult.value:{},userResult.status==='fulfilled'?userResult.value:{});if(!calendar.events.length)throw new Error('Torn returned no calendar events.');current.calendar=calendar;current.fetchedAt=Date.now();await api.save();return calendar}catch(caught){error=api.errorMessage(caught);throw caught}finally{busy=false;render()}}
+async function refresh(force=false){const current=cache();if(!enabled()||busy)return current.calendar;if(!force&&current.calendar?.schemaVersion===2&&Date.now()-Number(current.fetchedAt||0)<CACHE_MS){render();return current.calendar}busy=true;error='';render();try{await api.ensurePermission(false);if(!enabled())return current.calendar;if(!api.hasScope(SCOPE))throw new Error('Your SLINK account does not have '+SCOPE+' permission.');const[tornResult,userResult]=await Promise.allSettled([api.tornJson('/v2/torn/calendar','SLINK PDA events calendar'),api.tornJson('/v2/user/calendar','SLINK PDA personal event times')]);if(tornResult.status==='rejected'&&userResult.status==='rejected')throw tornResult.reason;const calendar=mergeCalendars(tornResult.status==='fulfilled'?tornResult.value:{},userResult.status==='fulfilled'?userResult.value:{});if(!calendar.events.length)throw new Error('Torn returned no calendar events.');current.calendar=calendar;current.fetchedAt=Date.now();christmas?.sync();christmas?.render();await api.save();return calendar}catch(caught){error=api.errorMessage(caught);throw caught}finally{busy=false;render()}}
 function syncBasketObservation(){
+christmas?.sync();
 observer?.disconnect();global.SLINK_PDA_PAGE_ACTIVITY.cancel(scanTimer);scanTimer=null;
 if(!enabled())return;
 // The basket cannot exist outside Items. Do not subscribe to every attack,
@@ -137,8 +201,9 @@ if(activeBasket)resetBasketSession();return;
 if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;
 if(observer&&document.body){observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','disabled','style','hidden','aria-hidden','aria-expanded']});scheduleScan();}
 }
-function start(){if(!enabled()||heartbeat!==null)return;unsubscribe=global.SLINK_PDA_PAGE_ACTIVITY.subscribe(syncBasketObservation);if(api.hasScope(SCOPE))void refresh(false).catch(()=>undefined);heartbeat=global.setInterval(()=>{if(enabled()&&api.hasScope(SCOPE)&&(cache().calendar?.schemaVersion!==2||Date.now()-Number(cache().fetchedAt||0)>=CACHE_MS))void refresh(false).catch(()=>undefined)},60000);if(!observer&&document.body){observer=new MutationObserver(mutations=>{if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;if(mutations.every(mutation=>mutation.target?.closest?.('#'+OVERLAY_ID+',#slink-pda-dashboard-host')))return;if(activeBasket&&!basketVisible(activeBasket))resetBasketSession();scheduleScan()});global.addEventListener('hashchange',syncBasketObservation);global.addEventListener('popstate',syncBasketObservation);syncBasketObservation();}}
+function start(){if(!enabled()||heartbeat!==null)return;if(global.location?.pathname==='/dump.php'&&api.hasScope(SCOPE))void christmasController()?.refresh();unsubscribe=global.SLINK_PDA_PAGE_ACTIVITY.subscribe(syncBasketObservation);if(api.hasScope(SCOPE))void refresh(false).catch(()=>undefined);heartbeat=global.setInterval(()=>{if(enabled()&&api.hasScope(SCOPE)&&(cache().calendar?.schemaVersion!==2||Date.now()-Number(cache().fetchedAt||0)>=CACHE_MS))void refresh(false).catch(()=>undefined)},60000);if(!observer&&document.body){observer=new MutationObserver(mutations=>{if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;if(mutations.every(mutation=>mutation.target?.closest?.('#'+OVERLAY_ID+',#slink-pda-dashboard-host')))return;if(activeBasket&&!basketVisible(activeBasket))resetBasketSession();scheduleScan()});global.addEventListener('hashchange',syncBasketObservation);global.addEventListener('popstate',syncBasketObservation);syncBasketObservation();}}
 function stop(){
+christmas?.stop();christmas=null;
 if(heartbeat!==null)global.clearInterval(heartbeat);heartbeat=null;
 if(typeof unsubscribe==='function')unsubscribe();unsubscribe=null;
 observer?.disconnect();observer=null;

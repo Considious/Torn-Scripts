@@ -609,6 +609,7 @@ loadArtwork:typeof global.createImageBitmap==='function'&&global.crypto?.subtle?
 storage:{getItem:()=>state.companionPrefs,setItem:(_key,value)=>{state.companionPrefs=value;return writeState();}}
 });
 global.SLINK_COMPANION_CONTEXT=values=>pdaCompanion?.updateContext(values);
+global.SLINK_CHRISTMAS_COMPANION=signal=>pdaCompanion?.reactChristmas(signal);
 }catch(error){console.warn('[SLINK PDA] Companion unavailable:',error);}
 let pdaChatButton = null;
 let pdaChatButtonAlertCount = 0;
@@ -2303,6 +2304,7 @@ inlineStatus:()=>{
     company:hasScope('slink.qol.company')&&c?.userId===Number(session.userId)?c:null,
     war:hasScope('slink.war')&&String(w?.activeWar?.warId).startsWith('rw_'+Number(session.factionId)+'_')?{...w.activeWar,detectedAt:w.at}:null};
 },
+copyText,
 accountId:()=>sessionAccountId(validSession('permission')),
 clientVersion:global.__SLINK_PDA_BOOTSTRAP__?.clientVersion||'',
 releaseInfo:async()=>{const c=pdaPluginCache('releaseInfo',{});if(c.at&&Date.now()-c.at<(c.value?.error?300000:21600000))return c.value;let value;try{value=await requestJson(URLS.permission+'/api/releases');if(value?.schema!==1)throw Error('Release information unavailable.');}catch{value={schema:1,error:'Update information is temporarily unavailable.'};}c.value=value;c.at=Date.now();return value;},
