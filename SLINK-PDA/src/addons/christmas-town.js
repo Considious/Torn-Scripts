@@ -21,7 +21,7 @@
   const HISTORICAL_DIGITS='123456789';
   const CHEST_ATTEMPTS=4;
   const defaults=Object.freeze({
-    enabled:true,nearby:true,coordinates:false,expand:false,contrast:false,compact:false,zoom:100,outline:2,
+    enabled:true,nearby:true,coordinates:false,accessibleNavigation:false,expand:false,contrast:false,compact:false,zoom:100,outline:2,
     earnings:true,daily:true,collection:true,common:false,rare:false,sound:false,vibration:false,alert:false,
     objects:Object.freeze(Object.fromEntries(Object.keys(OBJECTS).map(id=>[id,true]))),
     games:Object.freeze(Object.fromEntries(Object.keys(GAMES).map(id=>[id,true])))

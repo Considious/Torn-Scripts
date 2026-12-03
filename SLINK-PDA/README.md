@@ -23,6 +23,10 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+## 0.4.299 — Accessible Christmas Town map
+
+Enable **Accessible map summary** in Christmas Town settings for a touch- and keyboard-accessible summary of visible objects. The status region supports screen-reader announcements. VoiceOver and TalkBack playback still need testing in Torn PDA.
+
 ## 0.4.298 — Christmas Town collection and Garland
 
 Christmas Town adds the local Garland assistant, collection, map favorites, Christmas Bucks planner, and seasonal companion hooks. Current board, vendor and collection markup still require live verification.

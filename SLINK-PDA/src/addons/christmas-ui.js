@@ -281,6 +281,7 @@
       section.append(node('a','Open Christmas Town',{href:'https://www.torn.com/christmas_town.php'}),
         node('p',windowText(event)));
       for (const [key,label] of [['nearby','Show nearby objects'],['coordinates','Show available coordinates'],
+        ['accessibleNavigation','Accessible map summary'],
         ['expand','Expand map height'],['contrast','High-contrast highlights'],['compact','Compact nearby panel']]) {
         townSwitch(section,key,label);
       }

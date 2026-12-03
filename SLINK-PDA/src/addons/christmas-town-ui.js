@@ -4,6 +4,7 @@
   const L=global.SLINK_CHRISTMAS_COLLECTION;
   const rootSelector='.ct-wrap,[data-testid="christmas-town"]';
   const mapSelector='#map,[data-testid="ct-map"]';
+  const playerSelector='[data-ct-player],.ct-user.current-player';
   const objectSelector='.items-layer .ct-item,.ct-user.npc,[data-ct-object],.hazards-layer [title]';
   const gameSelector='[data-ct-game],[role="dialog"],[class^="gameContainer"],[class*=" ctMiniGameWrapper"],[class^="ctMiniGameWrapper"]';
   const rewardSelector='[data-ct-reward],[data-testid="ct-reward"],[class^="santaMessageWrapper"],[class^="rewardsWrapper"],[class^="rewardModal"],[class^="prizeResults"]';
@@ -30,6 +31,11 @@
     .slink-town-panel form{display:flex;gap:4px;flex-wrap:wrap;align-items:end}
     .slink-town-panel[data-slink-town-compact]{padding:3px}.slink-town-panel[data-slink-town-compact] ol{margin:2px 0}
   `;
+  const NAVIGATION_STYLE=`
+    .slink-town-navigation button,.slink-town-navigation summary{min-height:44px;max-width:100%}
+    .slink-town-navigation button:focus-visible,.slink-town-navigation summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+    .slink-town-navigation summary{align-content:center;cursor:pointer}
+  `;
 
   const text=node=>String(node?.textContent||'').trim().replace(/\s+/g,' ');
   const tagName=node=>node?.nodeType===1;
@@ -39,7 +45,9 @@
   const mapLists='[data-ct-map-list],[data-testid="ct-map-list"],[class^="mapsList"]';
   function coordinates(element) {
     const x=element?.dataset.x??element?.dataset.positionX,y=element?.dataset.y??element?.dataset.positionY;
-    return /^-?\d+$/.test(x)&&/^-?\d+$/.test(y)?{x:Number(x),y:Number(y)}:null;
+    if (!/^-?\d+$/.test(x)||!/^-?\d+$/.test(y)) return null;
+    const point={x:Number(x),y:Number(y)};
+    return Number.isSafeInteger(point.x)&&Number.isSafeInteger(point.y)?point:null;
   }
   function objectInfo(element) {
     const image=element.querySelector('img');
@@ -49,6 +57,50 @@
     const kind=T.classify(label,image?.getAttribute('src')||'',npc);
     if (!kind) return null;
     return {kind,label:T.OBJECTS[kind],position:coordinates(element),id:element.dataset.objectId||''};
+  }
+
+  function screenDirection(from,to) {
+    const dx=(to.left+to.right-from.left-from.right)/2;
+    const dy=(to.top+to.bottom-from.top-from.bottom)/2;
+    const horizontal=Math.abs(dx)>3?(dx<0?'to your left':'to your right'):'';
+    const vertical=Math.abs(dy)>3?(dy<0?'above you':'below you'):'';
+    return [vertical,horizontal].filter(Boolean).join(' and ');
+  }
+
+  function navigationReading(map,visible,showCoordinates) {
+    const player=[...map.querySelectorAll(playerSelector)].find(visible);
+    const point=coordinates(player);
+    const bounds=map.getBoundingClientRect();
+    const onMap=rect=>rect.width>0&&rect.height>0&&rect.right>bounds.left&&rect.left<bounds.right&&
+      rect.bottom>bounds.top&&rect.top<bounds.bottom;
+    const playerRect=player?.getBoundingClientRect();
+    const rows=[];
+    for (const node of map.querySelectorAll(objectSelector)) {
+      if (!visible(node)) continue;
+      const rect=node.getBoundingClientRect();
+      if (!onMap(rect)) continue;
+      const info=objectInfo(node);
+      if (!info) continue;
+      const location=T.location(point,info.position);
+      const screen=(!location&&playerRect&&onMap(playerRect))?screenDirection(playerRect,rect):'';
+      let label=info.label;
+      if (location) label+=location.distance
+        ? ', '+location.distance+' '+(location.distance===1?'tile':'tiles')+' '+location.direction
+        : ', on your tile';
+      else if (screen) label+=', '+screen+' on screen';
+      if (showCoordinates&&info.position) label+=', column '+info.position.x+', row '+info.position.y;
+      rows.push({label,distance:location?.distance??Infinity});
+    }
+    rows.sort((a,b)=>a.distance-b.distance||a.label.localeCompare(b.label));
+    const summary=[];
+    if (showCoordinates&&point) summary.push('Your position is column '+point.x+', row '+point.y+'.');
+    else if (showCoordinates) summary.push('Your tile coordinates are unavailable.');
+    if (!rows.length) summary.push('No recognized objects are visible on this map.');
+    else {
+      summary.push(rows.length+' visible map '+(rows.length===1?'object.':'objects.'));
+      if (Number.isFinite(rows[0].distance)) summary.push('Nearest with tile coordinates: '+rows[0].label+'.');
+    }
+    return {summary:summary.join(' '),rows};
   }
 
   function gameFor(root,visible) {
@@ -202,6 +254,7 @@
     const nodes=new Map(),seen=new Map(),targets=new Set(),changes=new Set(),rewardSeen=new WeakMap();
     let root,map,style,nearby,helper,gameNode,gameKind,garland,manual=[],lastPuzzle='',lastNearby='',lastMap='',lastBalances='',lastCollection='';
     let observer,frame=0,idle=0,interaction=null,lastAlert=0,fullScan=false,mapDirty=false,gameDirty=false,settings=null,started=false;
+    let navigationObserver,navigation,navigationMap,navigationPlacement,navigationIdentity='',navigationCoordinates,announcement=0;
     const listen=new AbortController();
     const element=(tag,value,attrs={})=>{
       const node=doc.createElement(tag);
@@ -216,6 +269,62 @@
     }
     const visible=node=>Boolean(node?.isConnected&&node.getClientRects().length&&
       !node.closest('[hidden],[aria-hidden="true"]')&&global.getComputedStyle(node).visibility==='visible');
+
+    function clearNavigation() {
+      navigationObserver?.disconnect();
+      global.clearTimeout(announcement);
+      navigation?.remove();
+      navigation=navigationMap=navigationPlacement=null;
+      navigationIdentity='';
+    }
+
+    function syncNavigation() {
+      if (!ready()||!settings.accessibleNavigation) {clearNavigation();return;}
+      const townRoot=doc.querySelector(rootSelector);
+      const next=(townRoot||doc).querySelector(mapSelector);
+      const placement=next?.parentElement||townRoot||doc.body;
+      const identity=next?.dataset.mapId||townRoot?.dataset.mapId||global.location.hash;
+      if (next===navigationMap&&placement===navigationPlacement&&identity===navigationIdentity&&navigationCoordinates===settings.coordinates&&
+          (!next||navigation?.isConnected)) return;
+      clearNavigation();
+      navigationMap=next;navigationPlacement=placement;navigationIdentity=identity;
+      navigationCoordinates=settings.coordinates;
+      if (next) {
+        navigation=element('section',undefined,{class:'slink-town-panel slink-town-navigation slink-page-note',
+          'aria-label':'Accessible Christmas Town map'});
+        const read=element('button','Read map summary',{type:'button'});
+        const status=element('p',undefined,{role:'status','aria-atomic':'true'});
+        const details=element('details',undefined,{hidden:''});
+        const title=element('summary','Visible map objects');
+        const list=element('ol');
+        details.append(title,list);
+        navigation.append(element('style',NAVIGATION_STYLE),element('h4','Accessible map summary'),read,status,details);
+        next.after(navigation);
+        read.addEventListener('click',event=>{
+          if (!event.isTrusted||!ready()||!settings.accessibleNavigation) return;
+          global.clearTimeout(announcement);
+          const reading=visible(next)?navigationReading(next,visible,settings.coordinates):
+            {summary:'The map is currently unavailable.',rows:[]};
+          list.replaceChildren(...reading.rows.slice(0,12).map(row=>element('li',row.label)));
+          title.textContent=reading.rows.length>12?'Visible map objects (first 12)':'Visible map objects';
+          details.hidden=!reading.rows.length;
+          status.textContent='';
+          // Clear the live region briefly so requesting the same summary announces it again.
+          announcement=global.setTimeout(()=>{if (ready()&&status.isConnected) status.textContent=reading.summary;},100);
+        });
+      }
+      if (!placement) return;
+      navigationObserver||=new global.MutationObserver(records=>{
+        if (!navigationMap?.isConnected||!navigation?.isConnected||
+            records.some(record=>record.type==='attributes')) syncNavigation();
+      });
+      navigationObserver.observe(placement,{childList:true,subtree:!next});
+      if (next) navigationObserver.observe(next,{attributes:true,attributeFilter:['data-map-id']});
+      if (townRoot) {
+        navigationObserver.observe(townRoot,{attributes:true,attributeFilter:['data-map-id'],childList:true,subtree:true});
+        if (townRoot.parentElement) navigationObserver.observe(townRoot.parentElement,{childList:true});
+      }
+    }
 
     function cleanTargets() {
       for (const node of targets) node.removeAttribute('data-slink-town-target');
@@ -309,7 +418,7 @@
       for (const node of changes) updateObject(node);
       changes.clear();fullScan=false;
       const viewport=map.getBoundingClientRect();
-      const player=coordinates(map.querySelector('[data-ct-player],.ct-user.current-player'));
+      const player=coordinates(map.querySelector(playerSelector));
       const objects=[];
       for (const [node,info] of nodes) {
         if (!visible(node)) continue;
@@ -555,6 +664,7 @@
 
     function engage(event) {
       if (!event.isTrusted||!ready()) return;
+      if (event.target.closest?.('.slink-town-navigation')) return;
       const next=doc.querySelector(rootSelector)||doc.querySelector(mapSelector)?.parentElement;
       if (!visible(next)||!next.contains(event.target)) return;
       global.clearTimeout(idle);idle=global.setTimeout(clear,30_000);
@@ -596,12 +706,13 @@
     return Object.freeze({
       sync(active,next){
         started=active;settings=next;
+        syncNavigation();
         if (!ready()) {if (root) clear();return;}
         if (root) {fullScan=true;gameDirty=true;mapDirty=true;schedule();}
       },
       allowReactions:()=>!activeMiniGame(),
-      suspend:clear,
-      stop(){started=false;listen.abort();clear();}
+      suspend(){clearNavigation();clear();},
+      stop(){started=false;listen.abort();clearNavigation();clear();}
     });
   }
 
