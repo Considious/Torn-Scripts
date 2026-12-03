@@ -23,6 +23,10 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+## 0.4.300 — Saint Slick companion
+
+Saint Slick is available in Companion settings for Christmas 2026 theme holders. It shares the Extension registry, approved idle and Dump streak artwork, and private asset delivery. Some reactions need approved art or upstream events.
+
 ## 0.4.299 — Accessible Christmas Town map
 
 Enable **Accessible map summary** in Christmas Town settings for a touch- and keyboard-accessible summary of visible objects. The status region supports screen-reader announcements. VoiceOver and TalkBack playback still need testing in Torn PDA.

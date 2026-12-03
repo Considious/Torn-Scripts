@@ -37,6 +37,7 @@
     let state=null, panel=null, tab='Overview', selectedYear=null, pending=null, observer=null;
     let listener=null, expiry=null, boundary=null, status='', dead=false, busy=false, readSequence=0;
     let townBalances={},writeQueue=Promise.resolve();
+    let townEntryAnnounced=false;
     let collectionFilter='all',mapFilter='all',collectionKind='all',collectionMap='all';
     const node=(tag,text,attrs={})=>{
       const element=doc.createElement(tag);
@@ -105,8 +106,8 @@
       await writeQueue;
     }
 
-    function record(item={}, id=global.crypto.randomUUID(), at=Date.now()) {
-      if (canTrack()) void command({type:'record',source:'dump',id,at,itemId:item.itemId,itemName:item.itemName});
+    function record(item={}, id=global.crypto.randomUUID(), at=Date.now(), confirmed=false) {
+      if (canTrack()) void command({type:'record',source:'dump',id,at,itemId:item.itemId,itemName:item.itemName,confirmed});
     }
 
     function inspect() {
@@ -116,7 +117,7 @@
       if (!pending.transition&&result.pickup===pending.before?.pickup&&result.image===pending.before?.image&&
           result.itemId===pending.before?.itemId) return;
       const action=pending;cancelSearch();
-      record(result,action.id,action.at);
+      record(result,action.id,action.at,true);
     }
 
     function onSearch(event) {
@@ -144,6 +145,10 @@
       const source=isDump()&&state.settings.dump?'dump':isTown()&&state.settings.town?.enabled?'town':null;
       if (!source) return;
       const now=Date.now(),event=C.windowFor(calendar(),source,now,state.settings.manualDump);
+      if(source==='town'&&town&&state.settings.companions&&!townEntryAnnounced&&event?.startAt<=now&&now<event.endAt){
+        townEntryAnnounced=true;
+        options.react?.(C.signal('town-entry',global.crypto.randomUUID()));
+      }
       const next=event&&(event.startAt>now?event.startAt:event.endAt);
       if (next>now&&next-now<2_147_000_000) boundary=global.setTimeout(()=>{sync();render();},next-now);
     }

@@ -188,9 +188,14 @@
     const found=Boolean(itemId||name);
     const record={id,year:year(season.startAt),at:time,source:'dump',searches:1,energy:DUMP_ENERGY,
       itemId:item.itemId,itemName:found?(item.itemName||('Item '+itemId)):'',quantity:found?1:0,
-      unitPrice:item.unitPrice,value:item.unitPrice,mapId:''};
+      unitPrice:item.unitPrice,value:item.unitPrice,mapId:'',confirmed:command.confirmed===true};
     const signals=[];
     if (current.settings.companions) {
+      if(record.confirmed){
+        const recent=current.records.filter(row=>row.source==='dump'&&row.confirmed&&row.year===record.year&&
+          row.at>=record.at-5*60_000&&row.at<=record.at&&row.at>=(current.sessions.dump||0));
+        if(recent.length===2)signals.push(signal('dump-search-streak',record.id));
+      }
       const valuable=reaction(record,current.settings);
       if (valuable) signals.push(valuable);
       const small=row=>isPrice(row.value)&&row.value<current.settings.valuable;

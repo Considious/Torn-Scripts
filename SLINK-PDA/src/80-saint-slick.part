@@ -1,0 +1,90 @@
+;(function installSaintSlick(global) {
+  'use strict';
+  const sprites=Object.freeze({
+    'among-your-people':Object.freeze({"key":"assets/companions/saint-slick/among-your-people.a9977303500155eeaeec0d49b370c7a12aeb563f39d079d6df49ddfee47073f2.webp","sha256":"a9977303500155eeaeec0d49b370c7a12aeb563f39d079d6df49ddfee47073f2","size":228950,"columns":4,"rows":3,"cell":384,"durations":[320,240,220,220,420,420,300,300,450,480,420,380],"mirror":false,"anchor":351}),
+    'grumpy-idle':Object.freeze({"key":"assets/companions/saint-slick/grumpy-idle.cad976408faaeb743b04562db275a24981b79c0b5e201061a8c640f859e3c5ef.webp","sha256":"cad976408faaeb743b04562db275a24981b79c0b5e201061a8c640f859e3c5ef","size":211916,"columns":4,"rows":3,"cell":384,"durations":[480,260,170,380,120,120,400,300,420,300,400,480],"mirror":false,"anchor":351}),
+    'naughty-list':Object.freeze({"key":"assets/companions/saint-slick/naughty-list.ce2612d4bd9560bdac974177237a0515b859eb47c9f3d2f0fadb44bdd4ecfd91.webp","sha256":"ce2612d4bd9560bdac974177237a0515b859eb47c9f3d2f0fadb44bdd4ecfd91","size":257676,"columns":4,"rows":3,"cell":384,"durations":[260,230,320,260,350,480,220,350,420,650,270,400],"mirror":false,"anchor":351}),
+    'not-for-you':Object.freeze({"key":"assets/companions/saint-slick/not-for-you.f4cef2495c06d0253ddb9dcbfa253f098bf9d13f7643901baa1943700640abe7.webp","sha256":"f4cef2495c06d0253ddb9dcbfa253f098bf9d13f7643901baa1943700640abe7","size":228264,"columns":4,"rows":3,"cell":384,"durations":[250,220,180,550,150,500,180,250,650,250,400,300],"mirror":false,"anchor":351}),
+    'race-crash':Object.freeze({"key":"assets/companions/saint-slick/race-crash.6946629cf927cdff37c1c7c91bdad0f87e2693b0287449468aa19f3eab4c5256.webp","sha256":"6946629cf927cdff37c1c7c91bdad0f87e2693b0287449468aa19f3eab4c5256","size":269228,"columns":4,"rows":3,"cell":384,"durations":[180,180,180,180,180,180,180,180,180,180,180,180],"mirror":true,"anchor":351}),
+    'race-drive':Object.freeze({"key":"assets/companions/saint-slick/race-drive.5547a3748bd596ad9d237825c23e36a5c001ca390cc04b057524bbde10623c9c.webp","sha256":"5547a3748bd596ad9d237825c23e36a5c001ca390cc04b057524bbde10623c9c","size":270282,"columns":4,"rows":3,"cell":384,"durations":[120,120,120,120,120,120,120,120,120,120,120,120],"mirror":true,"anchor":351}),
+  });
+  const minute=60_000;
+  const entries=[
+    ['christmas-grand-prix','Christmas Grand Prix','race',70,5,['race-drive','race-crash'],'I meant to do that.'],
+    ['among-your-people','Among Your People','dump-search-streak',50,15,null,'Look at you! Reunited with your people!'],
+    ['not-for-you','Not For You','alert-3',81,0,null,'HA! Not for you! Coal. You’ve earned it.'],
+    ['naughty-list','The Naughty List','alert-2',80,0,null,'Oh, look. You’re already on here.'],
+    ['grumpy-idle','Grumpy Idle','idle',0,0],
+    ['christmas-swagger','Christmas Swagger','movement',40,0],
+    ['sneaky-santa','Sneaky Santa','movement',40,10],
+    ['chimney-entrance','Chimney Entrance','entrance',40,30],
+    ['hot-cocoa','Hot Cocoa Mishap','ambient',20,10],
+    ['tangled-tinsel','Tangled Tinsel','uncommon',20,20],
+    ['snowball-ambush','Snowball Ambush','uncommon',20,30],
+    ['christmas-nap','Christmas Nap','sleep',20,0],
+    ['cookie-thief','Cookie Thief','ambient',20,10],
+    ['caroling-disaster','Caroling Disaster','ambient',20,20],
+    ['christmas-town','Christmas Town Expedition','town-entry',50,15],
+    ['present-found','Present Found','town-present',50,3],
+    ['hospital','Hospital','hospital',90,10],
+    ['unread-messages','Letters to Santa','unread',70,10],
+    ['full-energy','Full Energy','fullEnergy',70,15],
+    ['excess-cash','Excess Cash','cash',70,10],
+    ['reindeer-airlines','Reindeer Airlines','abroad',70,5],
+    ['war-victory','War Victory','victory',70,0],
+    ['war-defeat','War Defeat','defeat',70,0],
+    ['overdose','Overdose','overdose',92,0],
+    ['full-nerve','Full Nerve','fullNerve',70,15],
+    ['stealing-christmas','Stealing Christmas','rare',10,240],
+    ['reindeer-revolt','Reindeer Revolt','rare',10,120],
+    ['christmas-light-catastrophe','Christmas Light Catastrophe','rare',10,60],
+    ['gift-surprise','Gift Surprise','uncommon',20,45],
+    ['fourth-wall-break','Fourth Wall Break','rare',10,240],
+    ['melting-snowman','Melting Snowman','ambient',20,30],
+    ['christmas-cancelled','Christmas Is Cancelled','rare',10,180],
+    ['stage-four-confetti','Stage Four Confetti','alert-4',100,0],
+    ['boop-slick-1','First Boop','boop',60,0,null,'Did you just boop me?'],
+    ['boop-slick-2','Second Boop','boop',60,0,null,'Do NOT do that again.'],
+    ['boop-slick-3','Third Boop','boop',60,0,null,'Do I look like a damn reindeer to you?'],
+    ['boop-slick-secret','Secretly Enjoys Boops','boop',60,0],
+    ['halloween-invasion','The Halloween Invasion','rare',10,1440]
+  ];
+  const dependencies=Object.freeze({'halloween-invasion':['jack-hd','pumpkin-dog'],'stage-four-confetti':['stage-four-confetti-effect']});
+  const optionalEffects=Object.freeze({'hot-cocoa':'cocoa-steam','cookie-thief':'cookie-crumbs','unread-messages':'flying-envelopes',
+    'snowball-ambush':'snowball-splatter','christmas-grand-prix':'race-smoke','christmas-light-catastrophe':'electrical-sparks'});
+  const registry=Object.freeze(Object.fromEntries(entries.map(([id,name,trigger,priority,cooldown,sheets,line])=>{
+    const phases=sheets||[id];
+    const required=dependencies[id]||[];
+    const asset=[...phases,...required].every(key=>sprites[key])?phases[0]:null;
+    return [id,Object.freeze({id,name,trigger,priority,cooldown:cooldown*minute,asset,available:Boolean(asset),
+      phases:Object.freeze(phases),required:Object.freeze(required),effect:optionalEffects[id]||null,
+      wide:id==='halloween-invasion'||id==='stealing-christmas',loop:trigger==='idle'||trigger==='sleep',
+      lines:line?[[id==='christmas-grand-prix'?1450:0,line,3000]]:[]})];
+  })));
+  const events=Object.freeze(Object.fromEntries(Object.values(registry)
+    .filter(row=>!['boop','ambient','movement','rare','uncommon'].includes(row.trigger)).map(row=>[row.trigger,row.id])));
+  const BOOP=Object.freeze({window:30_000,interval:2000,cooldown:15_000,secret:.02,maxHold:500});
+  const ambientDelay=()=>2*minute+Math.random()*3*minute;
+  function chooseAmbient({movement,wide,recent,eligible,random=Math.random}) {
+    const weights={ambient:70,movement:20,uncommon:8,rare:2};
+    const rows=Object.values(registry).filter(row=>weights[row.trigger]&&row.available&&
+      (movement||row.trigger!=='movement')&&(wide||!row.wide)&&eligible(row)&&
+      (row.id!=='halloween-invasion'||random()<.01));
+    const fresh=rows.filter(row=>!recent.includes(row.id));
+    const pool=fresh.length?fresh:rows;
+    const groups=Object.keys(weights).filter(group=>pool.some(row=>row.trigger===group));
+    if(!groups.length)return null;
+    let choice=random()*groups.reduce((sum,group)=>sum+weights[group],0);
+    const group=groups.find(group=>(choice-=weights[group])<0)||groups.at(-1);
+    const options=pool.filter(row=>row.trigger===group);
+    return options[Math.floor(random()*options.length)].id;
+  }
+  function nextBoop(previous,now,random=Math.random) {
+    if(previous&&(now-previous.at<BOOP.interval||now<previous.cooldown))return null;
+    const step=previous&&now-previous.at<BOOP.window?previous.step%3+1:1;
+    const secret=registry['boop-slick-secret'].available&&random()<BOOP.secret;
+    return {id:secret?'boop-slick-secret':'boop-slick-'+step,step,at:now,cooldown:step===3?now+BOOP.cooldown:0};
+  }
+  global.SLINK_SAINT_SLICK=Object.freeze({registry,sprites,events,BOOP,nextBoop,chooseAmbient,ambientDelay,
+    id:'derpy-slick',pack:'saint-slick',theme:'slink-naughty-list',scope:'slink.theme.christmas2026'});
+})(globalThis);

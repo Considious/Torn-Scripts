@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-9c145f337c1c342d4c4d82b5b759d336325d5804919365bb9139dcd375b256d8",
+  "revision": "sha256-ddba770ba4b7d96c87647070ce44e8535ddcd40e90b203f0203c962ba2c05f26",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -47,6 +47,7 @@
     "src/50-market-dom.part",
     "src/60-xanax-safety.part",
     "src/80-companion-art.part",
+    "src/80-saint-slick.part",
     "src/80-companion.part",
     "src/90-shell-bootstrap.part"
   ],
@@ -185,5 +186,5 @@
     }
   ],
   "channel": "main",
-  "clientVersion": "0.4.295"
+  "clientVersion": "0.4.300"
 }

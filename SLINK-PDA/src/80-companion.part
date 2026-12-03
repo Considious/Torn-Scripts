@@ -1,6 +1,7 @@
 ;(function installCompanion(global) {
   'use strict';
   const catalogue = new Map();
+  const saint=global.SLINK_SAINT_SLICK;
   const clamp = (v,a,b) => Math.min(Math.max(v,a),b);
   const smooth = v => { v=clamp(v,0,1); return v*v*(3-2*v); };
   const critical = '[role="dialog"],[aria-modal="true"],dialog[open]';
@@ -24,6 +25,7 @@
     abroad:{priority:1,cooldown:20*60_000,fallback:'sleep',duration:5600,context:true},
     cash:{priority:3,cooldown:15*60_000,fallback:'alert',duration:5700,context:true},
     fullEnergy:{priority:3,cooldown:10*60_000,fallback:'alert',duration:5400,context:true},
+    fullNerve:{priority:3,cooldown:15*60_000,fallback:'alert',duration:5400,context:true},
     victory:{priority:5,cooldown:0,fallback:'alert',duration:3002}
   });
   function register(entry) { catalogue.set(entry.id,Object.freeze(entry)); }
@@ -42,6 +44,7 @@
     const overlayStyle='position:fixed;inset:0;pointer-events:none;z-index:9500;overflow:hidden';
     host.style.cssText=overlayStyle;
     let idleBag=[];
+    let saintRequest=null,boop=null,saintRecent=[],sleeping=false;
     let dock=null, preferred=null, width=105, height=96, manualPauseUntil=0;
     host.hidden=true;
     const shadow=host.attachShadow({mode:'open'});
@@ -51,6 +54,11 @@
     const panel=doc.createElement('details');globalThis.SLINK_TORN_COMPONENTS?.card(panel);
     
     panel.innerHTML='<summary>Companion settings</summary><div style="display:grid;gap:5px;padding:5px 0"><label>Companion <select data-pref="id"></select></label><label>Movement <select data-pref="movement"><option value="wander">Wander</option><option value="stay">Stay where I put him</option></select></label><label>Size <select data-pref="size"><option value="small">Small</option><option value="normal">Normal</option><option value="large">Large</option></select></label><label>Companion alerts <select data-pref="alerts"><option value="all">All</option><option value="important">Important only</option><option value="minimal">Minimal</option><option value="silent">Silent</option></select></label><label><input type="checkbox" data-pref="chatter"> Idle chatter</label><label><input type="checkbox" data-pref="reduced"> Reduced motion</label><label><input type="checkbox" data-pref="voice"> Companion voice</label></div>';
+    if(saint){
+      const effectsField=doc.createElement('label');
+      effectsField.innerHTML='<input type="checkbox" data-pref="saintEffects"> Saint Slick visual effects';
+      panel.querySelector('div').append(effectsField);
+    }
     panel.classList.add('slink-companion-settings');
     const layoutStyle=doc.createElement('style');
     layoutStyle.textContent=`
@@ -58,6 +66,7 @@
       .slink-companion-settings .slink-page-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:5px 8px;align-items:center}
       .slink-companion-settings label>span{min-inline-size:0;overflow-wrap:anywhere}
       .slink-companion-settings select{box-sizing:border-box;inline-size:100%;min-inline-size:0;max-inline-size:100%}
+      .slink-companion-settings label[hidden]{display:none!important}
       @container (max-width:250px){
         .slink-companion-settings .slink-page-row{grid-template-columns:minmax(0,1fr)}
       }
@@ -154,17 +163,17 @@
     function updateArtworkStatus(){
       const error = spriteErrors.values().next().value;
       artworkStatus.hidden = !error;
-      artworkStatus.textContent = error ? error.message + ' Using packaged artwork. Reload Torn to retry.' : '';
+      artworkStatus.textContent = error ? error.message + (entry?.saint?' Reload Torn to retry.':' Using packaged artwork. Reload Torn to retry.') : '';
     }
     function loadSprite(id, config){
-      if (spriteLoads.has(id) || spriteErrors.has(id)) return;
+      if (!loadArtwork || !config || spriteLoads.has(id) || spriteErrors.has(id)) return;
       spriteLoads.add(id);
       const generation = artworkGeneration;
-      void loadArtwork(id,entry.id).then(bitmap=>{
+      void loadArtwork(id,entry.pack||entry.id).then(bitmap=>{
         if (generation !== artworkGeneration || signal.aborted) { bitmap.close(); return; }
         if (bitmap.width !== config.columns * config.cell || bitmap.height !== config.rows * config.cell) {
           bitmap.close();
-          throw new Error('Jack’s HD sprite sheet has the wrong dimensions.');
+          throw new Error('The companion sprite sheet has the wrong dimensions.');
         }
         spriteSheets.set(id,bitmap);
         if(spriteSheets.size>10){
@@ -173,11 +182,15 @@
           const discard=[...spriteSheets.keys()].find(key=>!keep.has(key));
           if(discard){spriteSheets.get(discard).close();spriteSheets.delete(discard);}
         }
-        if (state === 'idle' && visible()) paint();
+        if(entry.saint&&id===entry.spriteStates.idle&&host.hidden){
+          restorePosition();host.hidden=false;paint();onVisibility();
+          requestSaint(saint.events.entrance,'entrance');
+        }else if(state==='idle'&&visible())paint();
+        if(entry.saint)dispatchSaint();
       }).catch(error=>{
         if (generation !== artworkGeneration || signal.aborted) return;
-        let message = error?.message || 'Jack’s HD image could not be decoded.';
-        if (error?.name === 'InvalidStateError') message = 'The browser could not decode Jack’s HD WebP image.';
+        let message = error?.message || 'The companion image could not be decoded.';
+        if (error?.name === 'InvalidStateError') message = 'The browser could not decode the companion WebP image.';
         spriteErrors.set(id,{ message });
         updateArtworkStatus();
       }).finally(()=>{
@@ -227,7 +240,9 @@
       }
     }
     function drawSprite() {
-      const id = reaction?.sprite ?? entry?.spriteStates?.[state] ?? state;
+      const phase=saintPhase(global.performance.now()-started);
+      const idleId=entry?.spriteStates?.idle;
+      const id = phase?.id ?? reaction?.sprite ?? (entry?.saint?(sleeping&&spriteSheets.has(saint.events.sleep)?saint.events.sleep:idleId):entry?.spriteStates?.[state] ?? state);
       const sprites = entry?.sprites;
       const config = sprites?.[id];
       if (!loadArtwork || !config || (!reaction && state !== 'idle' && state !== 'walk')) return false;
@@ -236,12 +251,13 @@
         if (visible()) loadSprite(id, config);
         return false;
       }
-      const animated = visible() && !reduced() && !dock && !dragging && !mouseOver && !(state==='idle'&&entry.idlePool);
+      const animated = visible() && !reduced() && !dock && (!dragging||dragging.protectedReaction) &&
+        (!mouseOver||reaction?.saint) && !(state==='idle'&&(entry.idlePool||entry.saint&&sleeping&&id===idleId));
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
-      const elapsed = animated ? Math.max(0,global.performance.now() - started)/(reaction?.pace??1) : 0;
-      const looping = !reaction || reaction.loop;
+      const elapsed = animated ? Math.max(0,phase?.elapsed??global.performance.now() - started)/(reaction?.pace??1) : 0;
+      const looping = !reaction || reaction.loop || phase?.loop;
       const step = frameAt(config, elapsed, looping), index=config.order?.[step]??step;
-      const size = 203, left = (220 - size) / 2, top = 194 - size * 234 / 256;
+      const size = 203, left = (220 - size) / 2, top = 194 - size * (config.anchor??234) / (config.anchor?config.cell:256);
       ctx.save();
       if(facing<0&&config.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
       drawSheet(bitmap, config, index, size, left, top);
@@ -254,6 +270,22 @@
         else loadSprite(reaction.effect, effect);
       }
       ctx.restore();
+      if(animated&&reaction?.saint&&reaction.viewportEffect&&settings.saintEffects!==false){
+        const effectId=reaction.viewportEffect;
+        const image=spriteSheets.get(effectId),config=sprites[effectId];
+        if(image&&config){
+          const layer=viewportLayer();
+          if(layer){
+            const elapsed=global.performance.now()-started-(config.startAt||0);
+            if(elapsed>=0&&elapsed<config.durations.reduce((total,ms)=>total+ms,0)){
+              const frame=frameAt(config,elapsed,false);
+              const index=config.order?.[frame]??frame;
+              layer.drawImage(image,index%config.columns*config.cell,Math.floor(index/config.columns)*config.cell,
+                config.cell,config.cell,0,0,viewport.width,viewport.height);
+            }
+          }
+        }
+      }
       if (state === 'idle' && animated && speech.hidden && !reaction) {
         const next = config.durations.slice(0, step + 1).reduce((sum, duration) => sum + duration, 0);
         idleArtworkTimer = global.setTimeout(() => {
@@ -264,7 +296,8 @@
       return true;
     }
     function paint(reach=0,dy=0,squash=0,glow=false,tilt=0){
-      if(!ctx||!art?.naturalWidth)return;
+      if(entry?.saint)stopIdleArtwork();
+      if(!ctx||(!entry?.saint&&!art?.naturalWidth))return;
       ctx.clearRect(0,0,220,200);ctx.save();
       clearViewport();
       if(reaction?.dim&&!reduced()){
@@ -274,6 +307,7 @@
       if(tilt){ctx.translate(110,190);ctx.rotate(tilt);ctx.translate(-110,-190);}
       ctx.filter=glow?'brightness(1.16)':'none';
       if(drawSprite()){ctx.restore();return;}
+      if(entry?.saint){ctx.restore();return;}
       if(facing<0){ctx.translate(220,0);ctx.scale(-1,1);}
       if(entry?.draw){try{entry.draw(ctx,art,{reach,dy,squash,glow,tilt,width:220,height:200});}finally{ctx.restore();}return;}
       const w=171,h=w*art.naturalHeight/art.naturalWidth,foot=194, rows=36;
@@ -322,6 +356,19 @@
         timer=0;
         if(!entry||!visible()||dragging||mouseOver||!speech.hidden){idle();return;}
         if(jack.hidden){keepClear();paint();if(jack.hidden){idle();return;}}
+        if(entry.saint){
+          if(dispatchSaint()||dispatchContext())return;
+          if(!sleeping&&activityAt&&Date.now()-activityAt>=15*60_000){
+            sleeping=true;started=global.performance.now();paint();
+            const nap=saint.registry[saint.events.sleep];
+            if(nap.available)loadSprite(nap.asset,entry.sprites[nap.asset]);
+          }
+          if(!sleeping&&!reduced()){
+            const id=saint.chooseAmbient({movement:settings.movement!=='stay',wide:wideSaint(),recent:saintRecent,eligible:saintReady});
+            if(id)requestSaint(id,'');
+          }
+          idle();return;
+        }
         if(dispatchContext())return;
         if(ignoredAlerts())return;
         if(settings.chatter&&Date.now()-lastTalk>180000){say('idle');return;}
@@ -334,7 +381,7 @@
         if(Math.abs(x-edge)<12&&roll<.16){facing=inward;if(!play('peek'))animate('peek');return;}
         if(roll<.8&&wander())return;
         if(!play(roll>.9?'mishap':'sleep'))animate('sleep');
-      },Math.max(4000+Math.random()*5000,manualPauseUntil-global.performance.now()));
+      },Math.max(entry.saint?saint.ambientDelay():4000+Math.random()*5000,manualPauseUntil-global.performance.now()));
     }
     function stop(){
       stopIdleArtwork();
@@ -347,16 +394,22 @@
       const from=x,fromY=y,steps=Math.max(1,Math.ceil(Math.hypot(destination-from,destinationY-fromY)/20));
       const duration=sequence?.duration||{walk:steps*410,peek:1950,sleep:3000,alert:730,ignored:2500}[kind]||700;
       if(reduced()){state='idle';paint(0,kind==='alert'?-8:0,kind==='ignored'||kind==='sleep'?28:0,kind==='alert');idle();return;}
-      let blocked=kind==='walk'?obstacles():[],checked=0;
+      let blocked=kind==='walk'||sequence?.travel?obstacles():[],checked=0;
       const tick=now=>{
-        if(!visible()||dragging||mouseOver||!sequence&&(kind==='walk'||kind==='peek')&&!speech.hidden){stop();paint();idle();return;}
+        if(!visible()||dragging&&!dragging.protectedReaction||mouseOver&&!sequence?.saint||!sequence&&(kind==='walk'||kind==='peek')&&!speech.hidden){stop();paint();idle();return;}
         const ms=now-started,t=ms/1000,p=clamp(ms/duration,0,1);
         while(sequence?.next<sequence?.lines.length&&ms>=sequence.lines[sequence.next][0]){
           const [at,line,length]=sequence.lines[sequence.next++];
           if(ms<at+length)showLine(line,at+length-ms,true);
         }
         let reach=0,dy=0,squash=0,edge=0,tilt=0;
-        if(kind==='walk'){
+        if(sequence?.travel){
+          const travel=smooth(ms/sequence.travel);
+          const [nextX,nextY]=fit(from+(destination-from)*travel,fromY);
+          if(ms-checked>=250){blocked=obstacles();checked=ms;}
+          if(!safeRect(nextX,nextY,width,height,blocked)){stop();keepClear();paint();idle();return;}
+          x=nextX;y=nextY;
+        }else if(kind==='walk'){
           const step=p*steps,k=step%1,front=smooth(k/.58),rear=smooth((k-.34)/.66),travel=(Math.floor(step)+rear)/steps;
           const [nextX,nextY]=fit(from+(destination-from)*travel,fromY+(destinationY-fromY)*travel);
           // Recheck changing dialogs/editors during the existing animation loop,
@@ -378,7 +431,7 @@
         box.style.transform='translate3d('+(x+edge)+'px,'+y+'px,0)';
         paint(reach,dy,squash,kind==='alert'&&p<.85,tilt);
         if(p<1)frame=global.requestAnimationFrame(tick);
-        else{const arrived=approachingChat;stop();if(!arrived?.()){paint();idle();}}
+        else{const arrived=approachingChat;stop();if(!arrived?.()){paint();if(!dispatchSaint())idle();}}
       };
       frame=global.requestAnimationFrame(tick);
     }
@@ -390,9 +443,75 @@
     function clearSpeech(){global.clearTimeout(speechTimer);stopVoice();resumeSpeech=null;speech.hidden=true;idle();}
 
     const canReact=()=>entry&&!signal.aborted&&visible()&&!host.hidden&&!jack.hidden&&!dock&&!dragging&&!mouseOver;
+    const wideSaint=()=>bounds().w>=560&&bounds().h>=325;
+    const saintTimes=new Map();
+    try{
+      for(const [id,at] of Object.entries(JSON.parse(global.sessionStorage.getItem('slink.saint-slick.cooldowns')||'{}'))){
+        if(saint?.registry[id]?.cooldown&&Number.isFinite(at))saintTimes.set(id,at);
+      }
+    }catch{}
+    const saintReady=row=>row?.available&&loadArtwork&&(!row.wide||wideSaint())&&
+      ![...row.phases,...row.required].some(id=>spriteErrors.has(id))&&
+      (saintTimes.get(row.id)||0)+row.cooldown<=Date.now();
+    function saintPhase(elapsed){
+      if(!reaction?.saint)return null;
+      for(const phase of reaction.phases){
+        if(elapsed<phase.duration)return {...phase,elapsed};
+        elapsed-=phase.duration;
+      }
+      return {...reaction.phases.at(-1),elapsed:reaction.phases.at(-1).duration-1};
+    }
+    const saintSeen=new Set();
+    try{for(const id of JSON.parse(global.sessionStorage.getItem('slink.saint-slick.events')||'[]').slice(-96))saintSeen.add(id);}catch{}
+    function requestSaint(id,evidence='',tap=null){
+      const row=saint?.registry[id],key=evidence?id+':'+evidence:'';
+      if(saintRequest&&Date.now()>saintRequest.until)saintRequest=null;
+      if(!entry?.saint||!saintReady(row)||signal.aborted||!visible()||dock||dragging||host.hidden||
+          (settings.alerts==='silent'&&evidence&&!tap)||reaction?.priority>=row.priority||
+          saintRequest?.row.priority>=row.priority||key&&saintSeen.has(key))return false;
+      if(reduced())return false;
+      saintRequest={row,key,tap,until:Date.now()+12_000};
+      for(const asset of [...row.phases,...row.required])if(!spriteSheets.has(asset))loadSprite(asset,entry.sprites[asset]);
+      if(settings.saintEffects!==false&&row.effect&&entry.sprites[row.effect]&&!spriteSheets.has(row.effect))loadSprite(row.effect,entry.sprites[row.effect]);
+      dispatchSaint();
+      return true;
+    }
+    function dispatchSaint(){
+      if(!saintRequest||!entry?.saint)return false;
+      const {row,key,tap,until}=saintRequest;
+      if(Date.now()>until||!visible()||reduced()||!saintReady(row)||dock||dragging||reaction?.priority>=row.priority||
+          (settings.alerts==='silent'&&key&&!tap)){saintRequest=null;return false;}
+      if(jack.hidden||row.phases.some(id=>!spriteSheets.has(id))||row.required.some(id=>!spriteSheets.has(id)))return false;
+      saintRequest=null;
+      if(key){
+        saintSeen.add(key);
+        if(saintSeen.size>96)saintSeen.delete(saintSeen.values().next().value);
+        try{global.sessionStorage.setItem('slink.saint-slick.events',JSON.stringify([...saintSeen]));}catch{}
+      }
+      if(tap)boop=tap;
+      if(row.cooldown){
+        saintTimes.set(row.id,Date.now());
+        try{global.sessionStorage.setItem('slink.saint-slick.cooldowns',JSON.stringify(Object.fromEntries(saintTimes)));}catch{}
+      }
+      if(['ambient','uncommon','movement','rare'].includes(row.trigger)){
+        saintRecent=[...saintRecent.filter(id=>id!==row.id),row.id].slice(-5);
+      }
+      const phases=row.phases.map(id=>({id,duration:entry.sprites[id].durations.reduce((a,b)=>a+b,0)}));
+      const maxTravel=row.id==='christmas-grand-prix'?(wideSaint()?200:0):row.trigger==='movement'?95:0;
+      const travelDistance=settings.movement==='stay'?0:maxTravel;
+      const blocked=obstacles(),routes=[x+travelDistance,x-travelDistance];
+      const destination=travelDistance?routes.map(tx=>fit(tx,y)[0]).find(tx=>Math.abs(tx-x)>=25&&
+        [.25,.5,.75,1].every(f=>safeRect(x+(tx-x)*f,y,width,height,blocked)))??x:x;
+      if(destination!==x)facing=Math.sign(destination-x);
+      if(!speech.hidden)clearSpeech();
+      animate('saint',destination,y,{saint:true,phases,priority:row.priority,lines:settings.chatter||key||tap?row.lines:[],
+        viewportEffect:row.id==='stage-four-confetti'?row.effect:null,effect:row.id==='stage-four-confetti'||settings.saintEffects===false?null:row.effect,
+        duration:phases.reduce((sum,phase)=>sum+phase.duration,0),next:0,travel:destination===x?0:phases[0].duration});
+      return true;
+    }
     const localVoice=()=>global.speechSynthesis?.getVoices?.()?.find(voice=>voice.localService&&/^en(?:-|$)/i.test(voice.lang));
     function showLine(line, duration=5200, voiced=false){
-      if(!canReact())return false;
+      if(!canReact()&&!(entry?.saint&&reaction?.saint&&mouseOver&&visible()&&!host.hidden&&!jack.hidden&&!dock&&!dragging))return false;
       const {l,t,w,h}=bounds(), bw=Math.min(165,w*.43), bh=64;
       const candidates=[[x+width-13,y-16],[x-bw+10,y-16],[x+3,y-bh],[x+3,y+height-2]];
       const spot=candidates.map(([a,b])=>[clamp(a,l,l+w-bw),clamp(b,t,t+h-bh)]).find(([a,b])=>safeRect(a,b,bw,bh));
@@ -444,6 +563,7 @@
     function activity(){
       if(!entry?.reactions||!visible())return;
       const now=Date.now();
+      if(entry.saint&&sleeping){sleeping=false;started=global.performance.now();paint();idle();}
       if(now-activityAt>60_000){
         if(activityAt&&now-activityAt>=15*60_000)woke=true;
         activityAt=now;
@@ -502,14 +622,22 @@
     function updateContext(values){
       for(const [event,active] of Object.entries(values||{})){
         if(!reactionRules[event]?.context||typeof active!=='boolean')continue;
+        const known=contextStates.has(event);
         if(contextStates.get(event)===active)continue;
         contextStates.set(event,active);
-        if(active)pendingContext.add(event);else pendingContext.delete(event);
+        if(active&&(!entry?.saint||known))pendingContext.add(event);else pendingContext.delete(event);
       }
       dispatchContext();
     }
     function dispatchContext(){
       if(!canReact()||settings.alerts==='silent'||approachingChat)return;
+      if(entry.saint){
+        for(const event of ['hospital','cash','fullEnergy','fullNerve','unread','abroad']){
+            if(!pendingContext.delete(event)||(settings.alerts==='minimal'&&event!=='hospital'))continue;
+          if(requestSaint(saint.events[event],event+':'+Date.now()))return true;
+        }
+        return false;
+      }
       for(const event of ['hospital','cash','fullEnergy','unread','celebration','abroad']){
         if(!pendingContext.has(event)||!entry.reactions?.[event]||(settings.alerts==='minimal'&&event!=='hospital'))continue;
         const now=Date.now(),key='slink.companion.context.'+event;
@@ -572,12 +700,23 @@
       field('chatter').checked=Boolean(settings.chatter);field('reduced').checked=Boolean(settings.reduced)||motion.matches;
       field('voice').checked=Boolean(settings.voice);
       field('voice').disabled=!global.speechSynthesis||!global.SpeechSynthesisUtterance;
+      if(saint){
+        const effects=field('saintEffects');
+        effects.closest('label').hidden=!next?.saint;
+        effects.checked=settings.saintEffects!==false;
+      }
       field('size').value=['small','normal','large'].includes(settings.size)?settings.size:'normal';
       updateSize();
       if(entry===next&&initialized){onVisibility();return;}
-      stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();idleBag=[];queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;host.hidden=true;moveToDock(null);
+      stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();idleBag=[];queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;art=null;saintRequest=null;boop=null;sleeping=false;saintRecent=[];releaseArtwork();host.hidden=true;moveToDock(null);
       if(!entry)return;
       jack.setAttribute('aria-label',entry.name+' — Open SLINK. Drag to move.');
+      if(entry.saint){
+        pendingContext.clear();
+        const id=entry.spriteStates.idle;
+        if(visible())loadSprite(id,entry.sprites[id]);
+        return;
+      }
       const image=new Image();art=image;
       image.onload=()=>{
         if(art!==image||signal.aborted)return;
@@ -592,11 +731,18 @@
       if(!Array.isArray(rows))return;
       const byId=new Map(rows.filter(row=>row?.id).map(row=>[String(row.id),row])),before=samples.get(source);
       samples.set(source,byId);
-      if(source==='efficiency')updateContext({fullEnergy:rows.some(row=>row?.category==='energy_full')});
+      if(source==='efficiency')updateContext({fullEnergy:rows.some(row=>row?.category==='energy_full'),fullNerve:rows.some(row=>row?.id==='nerveFull')});
       if(!before||!entry)return;
       const now=Date.now(), mode=settings.alerts||'important';
       if(mode==='silent'||!visible())return;
       const included=row=>row?.id&&(mode==='all'||row.important&&(mode!=='minimal'||row.critical));
+      if(entry.saint){
+        const escalations=rows.filter(row=>included(row)&&[2,3,4].includes(row.stage)&&
+          before.has(String(row.id))&&row.stage>(before.get(String(row.id))?.stage||1));
+        const highest=escalations.sort((a,b)=>b.stage-a.stage)[0];
+        if(highest)requestSaint(saint.events['alert-'+highest.stage],source+':'+highest.id+':'+highest.stage);
+        return;
+      }
       for(const [key,alert] of outstanding){
         if(alert.source===source&&!byId.has(alert.id))outstanding.delete(key);
       }
@@ -624,8 +770,14 @@
       }
     }
     function onVisibility(){
-      if(signal.aborted||!entry||!art?.naturalWidth)return;
-      if(!visible()){chatObserver?.disconnect();observedChat=null;stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
+      if(signal.aborted||!entry)return;
+      if(!visible()){saintRequest=null;chatObserver?.disconnect();observedChat=null;stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
+      if(entry.saint&&host.hidden){
+        const id=entry.spriteStates.idle;
+        loadSprite(id,entry.sprites[id]);
+        return;
+      }
+      if(!entry.saint&&!art?.naturalWidth)return;
       const target=dockTarget()||null;
       if(target!==dock){
         stop();moveToDock(target);clearSpeech();stop();
@@ -635,6 +787,10 @@
       if(!dock){checkChat();navigation();dispatchContext();if(!frame&&state==='idle'&&!idleArtworkTimer)paint();recheck();}
     }
     function react(event,id){
+      if(entry?.saint){
+        if(typeof id!=='string'&&typeof id!=='number'||!String(id).trim()||settings.alerts==='minimal')return false;
+        return requestSaint(saint.events[event],String(id));
+      }
       id=String(id);
       if(event!=='victory'){
         return Boolean(reactionRules[event]?.signal&&settings.alerts!=='silent'&&settings.alerts!=='minimal'&&play(event));
@@ -648,6 +804,10 @@
     const christmasEvidence=new Set();
     let christmasAt=0;
     function reactChristmas(signal){
+      if(entry?.saint){
+        if(!signal?.id||settings.alerts==='minimal')return false;
+        return requestSaint(saint.events[signal.event],String(signal.id));
+      }
       const fallback=global.SLINK_CHRISTMAS?.reactionFallback(signal?.event);
       if(entry?.id!=='derpy-slick'||!fallback||!signal.id||settings.alerts==='silent'||settings.alerts==='minimal')return false;
       const id=signal.event+':'+signal.id,now=Date.now(),rules=reactionRules[fallback];
@@ -659,7 +819,7 @@
       if(christmasEvidence.size>128)christmasEvidence.delete(christmasEvidence.values().next().value);
       return true;
     }
-    function acknowledge(){pending=null;outstanding.clear();clearSpeech();}
+    function acknowledge(){pending=null;saintRequest=null;outstanding.clear();clearSpeech();}
     panel.addEventListener('change',event=>{
       const name=event.target.dataset.pref;if(!name)return;
       settings[name]=event.target.type==='checkbox'?event.target.checked:event.target.value;
@@ -667,18 +827,21 @@
       if(name==='alerts'){outstanding.clear();if(settings.alerts==='silent'){queuedVictory=null;stop();acknowledge();paint();}}
       write();sync();
       if(name==='movement')idleBag=[];
-      if(['reduced','movement','size'].includes(name)){stop();paint();recheck();}
+      if(['reduced','movement','size','saintEffects'].includes(name)){stop();paint();recheck();}
       idle();
     },{signal});
     jack.addEventListener('pointerdown',event=>{
       if(event.button!==0||!entry||dock)return;
-      stop();dragging={id:event.pointerId,a:event.clientX,b:event.clientY,x,y,moved:false};clearSpeech();jack.setPointerCapture(event.pointerId);
+      const protectedReaction=entry.saint&&reaction?.priority>=80;
+      if(!protectedReaction){stop();clearSpeech();}
+      dragging={id:event.pointerId,a:event.clientX,b:event.clientY,x,y,moved:false,at:global.performance.now(),protectedReaction};
+      jack.setPointerCapture(event.pointerId);
     },{signal});
     jack.addEventListener('pointermove',event=>{
       if(dragging?.id!==event.pointerId)return;
       const dx=event.clientX-dragging.a,dy=event.clientY-dragging.b;
       if(Math.hypot(dx,dy)>7)dragging.moved=true;
-      if(dragging.moved){place(dragging.x+dx,dragging.y+dy,false);paint(0,-5,0);}
+      if(dragging.moved){if(dragging.protectedReaction)stop();place(dragging.x+dx,dragging.y+dy,false);paint(0,-5,0);}
     },{signal});
     function finish(event){
       if(dragging?.id!==event.pointerId)return;
@@ -696,12 +859,21 @@
         settings.positions[entry.id]={x:(x-l)/Math.max(1,w-width),y:(y-t)/Math.max(1,h-height),manual:true};
         write();place(x,y);paint();
       }
-      else if(event.type==='pointerup'){acknowledge();open();onVisibility();}
+      else if(event.type==='pointerup'&&!dragStart.protectedReaction){
+        const tap=entry?.saint&&event.isTrusted&&global.performance.now()-dragStart.at<=saint.BOOP.maxHold&&hitSaintFace(event)
+          ?saint.nextBoop(boop,Date.now()):null;
+        if(!tap||!requestSaint(tap.id,'',tap)){acknowledge();open();onVisibility();}
+      }
       idle();
     }
     for(const type of ['pointerup','pointercancel','lostpointercapture'])jack.addEventListener(type,finish,{signal});
     jack.addEventListener('click',event=>{if(event.detail===0&&event.pointerType!=='touch'&&event.pointerType!=='mouse'){acknowledge();open();onVisibility();}},{signal});
-    jack.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'){mouseOver=true;stop();paint();}},{signal});
+    function hitSaintFace(event){
+      const rect=canvas.getBoundingClientRect(),a=(event.clientX-rect.left)/rect.width,b=(event.clientY-rect.top)/rect.height;
+      if(a<.2||a>.8||b<.06||b>.56)return false;
+      try{return ctx.getImageData(Math.floor(a*canvas.width),Math.floor(b*canvas.height),1,1).data[3]>0;}catch{return false;}
+    }
+    jack.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse'){mouseOver=true;if(!entry?.saint||!reaction){stop();paint();}}},{signal});
     jack.addEventListener('pointerleave',()=>{mouseOver=false;idle();},{signal});
     speech.addEventListener('pointerenter',()=>global.clearTimeout(speechTimer),{signal});
     speech.addEventListener('pointerleave',()=>resumeSpeech?.(),{signal});
@@ -741,7 +913,7 @@
   }
   function efficiencyRows(rows, stackMode = false) {
     const categories={energyFull:'energy_full',nerveFull:'nerve_high',energyRefill:'energy_high',nerveRefill:'nerve_high',drugCooldown:'cooldown_ready',medicalCooldown:'cooldown_ready',boosterCooldown:'cooldown_ready'};
-    return rows.filter(row=>row?.id&&!(stackMode&&['energyFull','energyRefill'].includes(row.id))).map(row=>{const id=String(row.id),category=categories[id]||(/retal/i.test(id)?'retal':/stakeout/i.test(id)?'war_target':/market/i.test(id)?'market_alert':/travel|flight|abroad/i.test(id)?'travel_ready':'general');return {id,category,important:row.tone==='urgent'||['energyFull','nerveFull'].includes(id)||['retal','war_target','market_alert','travel_ready'].includes(category),critical:id==='energyFull'||category==='retal'};});
+    return rows.filter(row=>row?.id&&!(stackMode&&['energyFull','energyRefill'].includes(row.id))).map(row=>{const id=String(row.id),category=categories[id]||(/retal/i.test(id)?'retal':/stakeout/i.test(id)?'war_target':/market/i.test(id)?'market_alert':/travel|flight|abroad/i.test(id)?'travel_ready':'general');return {id,category,...([1,2,3,4].includes(row.stage)?{stage:row.stage}:{}),important:row.tone==='urgent'||['energyFull','nerveFull'].includes(id)||['retal','war_target','market_alert','travel_ready'].includes(category),critical:id==='energyFull'||category==='retal'};});
   }
   function profileContext(profile){
     const state=String(profile?.status?.state||'').trim().toLowerCase();
@@ -753,6 +925,8 @@
     return Number.isFinite(cash)?{cash:cash>=10_000_000}:{};
   }
   global.SLINK_COMPANIONS=Object.freeze({register,create,efficiencyRows,profileContext,cashContext});
+  if(saint)register({id:saint.id,name:'Saint Slick',scope:saint.scope,theme:saint.theme,pack:saint.pack,saint:true,
+    sprites:saint.sprites,spriteStates:{idle:saint.events.idle},reactions:Object.freeze({})});
   register({id:'gobfather',name:'The GobFather',scope:'slink.theme.candy-cartel',theme:'candy-cartel',asset:'gobfather.webp',
     sprites:global.SLINK_GOBFATHER_ARTWORK,spriteStates:{idle:'hat-tip-idle',walk:'swagger'},
     idlePool:['walk','walk','walk','walk','hat-tip-idle','gobstopper-flip','cane-tap','chain-polish','desk-lean','side-peek'],
