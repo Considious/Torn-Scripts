@@ -86,8 +86,8 @@ function christmasChange(input){
    config.accounts={...previous,[owner]:result.state.settings};
    try{await api.save();}catch(error){config.accounts=previous;throw error;}
   }else{
-   const {records,sessions}=result.state;
-   if(!api.core.browserCache.write(key,{records,sessions}))throw Error('Could not save seasonal history. PDA browser storage may be full or unavailable.');
+   const {records,sessions,daily}=result.state;
+   if(!api.core.browserCache.write(key,{records,sessions,daily}))throw Error('Could not save seasonal history. PDA browser storage may be full or unavailable.');
   }
   return result;
  });
@@ -106,6 +106,7 @@ function christmasController(){
    return locks?locks.request(christmasKey(christmasOwner()),()=>christmasChange(input)):christmasChange(input);
   },
   copy:text=>api.copyText(text),
+  sound:()=>api.playAlertTone?.(),
   react:signal=>global.SLINK_CHRISTMAS_COMPANION?.(signal)
  });
 }
@@ -201,7 +202,7 @@ if(activeBasket)resetBasketSession();return;
 if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;
 if(observer&&document.body){observer.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','disabled','style','hidden','aria-hidden','aria-expanded']});scheduleScan();}
 }
-function start(){if(!enabled()||heartbeat!==null)return;if(global.location?.pathname==='/dump.php'&&api.hasScope(SCOPE))void christmasController()?.refresh();unsubscribe=global.SLINK_PDA_PAGE_ACTIVITY.subscribe(syncBasketObservation);if(api.hasScope(SCOPE))void refresh(false).catch(()=>undefined);heartbeat=global.setInterval(()=>{if(enabled()&&api.hasScope(SCOPE)&&(cache().calendar?.schemaVersion!==2||Date.now()-Number(cache().fetchedAt||0)>=CACHE_MS))void refresh(false).catch(()=>undefined)},60000);if(!observer&&document.body){observer=new MutationObserver(mutations=>{if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;if(mutations.every(mutation=>mutation.target?.closest?.('#'+OVERLAY_ID+',#slink-pda-dashboard-host')))return;if(activeBasket&&!basketVisible(activeBasket))resetBasketSession();scheduleScan()});global.addEventListener('hashchange',syncBasketObservation);global.addEventListener('popstate',syncBasketObservation);syncBasketObservation();}}
+function start(){if(!enabled()||heartbeat!==null)return;if(['/dump.php','/christmas_town.php'].includes(global.location?.pathname)&&api.hasScope(SCOPE))void christmasController()?.refresh();unsubscribe=global.SLINK_PDA_PAGE_ACTIVITY.subscribe(syncBasketObservation);if(api.hasScope(SCOPE))void refresh(false).catch(()=>undefined);heartbeat=global.setInterval(()=>{if(enabled()&&api.hasScope(SCOPE)&&(cache().calendar?.schemaVersion!==2||Date.now()-Number(cache().fetchedAt||0)>=CACHE_MS))void refresh(false).catch(()=>undefined)},60000);if(!observer&&document.body){observer=new MutationObserver(mutations=>{if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;if(mutations.every(mutation=>mutation.target?.closest?.('#'+OVERLAY_ID+',#slink-pda-dashboard-host')))return;if(activeBasket&&!basketVisible(activeBasket))resetBasketSession();scheduleScan()});global.addEventListener('hashchange',syncBasketObservation);global.addEventListener('popstate',syncBasketObservation);syncBasketObservation();}}
 function stop(){
 christmas?.stop();christmas=null;
 if(heartbeat!==null)global.clearInterval(heartbeat);heartbeat=null;

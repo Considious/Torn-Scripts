@@ -24,6 +24,7 @@
       if (typeof value[key]==='boolean') result[key]=value[key];
     }
     if (Number.isSafeInteger(value.valuable)&&value.valuable>=0) result.valuable=value.valuable;
+    if (global.SLINK_CHRISTMAS_TOWN) result.town=global.SLINK_CHRISTMAS_TOWN.preferences(value.town);
     const manual=value.manualDump;
     if (windowValid(manual)) {
       result.manualDump={startAt:manual.startAt,endAt:manual.endAt,item:String(manual.item||'').trim().slice(0,120)};
@@ -61,12 +62,62 @@
 
   function history(value={}) {
     return {settings:settings(value.settings),records:Array.isArray(value.records)?value.records:[],
-      sessions:value.sessions&&typeof value.sessions==='object'?value.sessions:{}};
+      sessions:value.sessions&&typeof value.sessions==='object'?value.sessions:{},daily:value.daily||{}};
+  }
+
+  function townObservation(state, command, calendar, catalog, now) {
+    const T=global.SLINK_CHRISTMAS_TOWN;
+    const at=Number(command.at);
+    const season=activeWindow(calendar,'town',at);
+    if (!T||!state.settings.enabled||!state.settings.town.enabled||!season||
+        !Number.isSafeInteger(at)||at>now+1000||at<now-5*60_000) {
+      throw Error('This Christmas Town observation is outside the current event window.');
+    }
+    const eventYear=year(season.startAt),key=eventYear+':'+day(at);
+    if (command.type==='town-daily') {
+      if (!state.settings.town.daily||!Object.hasOwn(T.ACTIVITIES,command.activity)||
+          ![true,null].includes(command.complete)) throw Error('This daily activity cannot be recorded.');
+      const daily={...state.daily[key],manual:{...state.daily[key]?.manual,[command.activity]:command.complete}};
+      return {state:{...state,daily:{...state.daily,[key]:daily}}};
+    }
+    if (!state.settings.town.earnings&&!state.settings.town.daily) throw Error('Town reward tracking is disabled.');
+    const id=String(command.id||'');
+    const origin=command.origin;
+    if (!/^[a-z0-9:_-]{8,160}$/i.test(id)||!Object.hasOwn(T.SEARCHABLE_SOURCES,origin)) throw Error('Invalid Christmas Town reward.');
+    const batch='town:'+eventYear+':'+id;
+    if (state.records.some(record=>record.batch===batch)) return {state,duplicate:true};
+    const count=(value,max=10000)=>Number.isSafeInteger(value)&&value>=0&&value<=max?value:0;
+    const activity=Object.hasOwn(T.ACTIVITIES,command.activity)?command.activity:'';
+    const mapId=String(command.mapId||'').trim().slice(0,100);
+    const normalized=Array.isArray(command.items)?command.items.slice(0,50).flatMap(item=>{
+      const itemId=/^[1-9]\d{0,8}$/.test(String(item?.itemId||''))?String(item.itemId):'';
+      const name=String(item?.itemName||'').trim().slice(0,120),quantity=count(item?.quantity);
+      if (!quantity||!(itemId||name)) return [];
+      const estimate=itemEstimate(catalog,itemId,name);
+      return [{...estimate,itemName:estimate.itemName||'Item '+itemId,quantity,value:estimate.unitPrice===null?null:estimate.unitPrice*quantity}];
+    }):[];
+    const summary={
+      coupons:count(command.coupons,5),bucks:count(command.bucks),keysFound:count(command.keysFound,50),
+      keysUsed:count(command.keysUsed,50),opened:count(command.opened,1),failed:count(command.failed,1),activity
+    };
+    if (!normalized.length&&!Object.values(summary).some(Boolean)) throw Error('No confirmed reward or activity was found.');
+    const activityOnly=!normalized.length&&activity&&Object.entries(summary).every(([field,value])=>field==='activity'||!value);
+    if (activityOnly&&state.records.some(row=>row.source==='town'&&row.year===eventYear&&row.activity===activity&&day(row.at)===day(at))) {
+      return {state,duplicate:true};
+    }
+    const base={batch,year:eventYear,source:'town',origin,at,mapId};
+    const records=state.settings.town.earnings?normalized.map((item,index)=>({...base,id:batch+':'+index,...item})):[];
+    records.push({...base,id:batch,quantity:0,value:null,...summary});
+    return {state:{...state,records:[...state.records,...records]}};
   }
 
   function apply(value, command={}, calendar, catalog, now=Date.now()) {
     const current=history(value);
-    if (command.type==='settings') return {state:{...current,settings:settings({...current.settings,...command.patch})}};
+    if (command.type==='settings') {
+      return {state:{...current,settings:settings({...current.settings,...command.patch,
+        town:{...current.settings.town,...command.patch?.town}})}};
+    }
+    if (command.type==='town-rewards'||command.type==='town-daily') return townObservation(current,command,calendar,catalog,now);
     if (command.type==='reset') return {state:{...current,sessions:{...current.sessions,dump:now}}};
     if (command.type!=='record'||command.source!=='dump'||!current.settings.enabled||!current.settings.dump) {
       throw Error('Dump tracking is disabled.');
@@ -110,11 +161,27 @@
       session:summarizeRows(eventYear===year(now)?rows.filter(row=>row.at>(state.sessions.dump||0)):[])};
   }
 
+  function summarizeTown(state,eventYear,now=Date.now()) {
+    const rows=state.records.filter(row=>row.source==='town'&&row.year===eventYear);
+    const today=rows.filter(row=>day(row.at)===day(now));
+    const amounts={};
+    for (const field of ['coupons','bucks','keysFound','keysUsed','opened','failed']) {
+      amounts[field]=rows.reduce((sum,row)=>sum+(row[field]||0),0);
+    }
+    const daily=state.daily[eventYear+':'+day(now)]?.manual||{};
+    return {season:summarize(rows,state.settings.valuable),today:summarize(today,state.settings.valuable),amounts,
+      couponsToday:today.reduce((sum,row)=>sum+(row.coupons||0),0),
+      completed:Object.fromEntries(Object.keys(global.SLINK_CHRISTMAS_TOWN.ACTIVITIES).map(activity=>
+        [activity,today.some(row=>row.activity===activity)?'observed':daily[activity]===true?'manual':null])),
+      sources:Object.fromEntries(Object.keys(global.SLINK_CHRISTMAS_TOWN.SEARCHABLE_SOURCES).map(source=>
+        [source,summarize(rows.filter(row=>row.origin===source),state.settings.valuable)])),rows};
+  }
+
   function reaction(record, preferences) {
     return preferences.companions&&record?.source==='dump'&&isPrice(record.value)&&record.value>=preferences.valuable
       ? {event:'valuable-dump-find',id:record.id,fallback:'celebration'} : null;
   }
 
   global.SLINK_CHRISTMAS=Object.freeze({SOURCES,GUIDE,DUMP_GUIDE,DUMP_ENERGY,settings,history,windowFor,activeWindow,
-    itemEstimate,apply,summarize,summarizeDump,reaction,money,year});
+    itemEstimate,apply,summarize,summarizeDump,summarizeTown,reaction,money,year});
 })(globalThis);

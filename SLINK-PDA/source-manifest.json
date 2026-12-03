@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-ae765d1b99e06d3f315d8d6b0be9489414b70724fe8971d5dc5a9830e7ac7462",
+  "revision": "sha256-43831b1efd1a8f8bf8b83527ec2f181a8d6571d44b53027d88cd5ef114334329",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -64,7 +64,16 @@
       "source": "src/addons/money-property.addon.js"
     },
     {
+      "source": "src/addons/christmas-words.js"
+    },
+    {
+      "source": "src/addons/christmas-town.js"
+    },
+    {
       "source": "src/addons/christmas.js"
+    },
+    {
+      "source": "src/addons/christmas-town-ui.js"
     },
     {
       "source": "src/addons/christmas-ui.js"

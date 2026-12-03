@@ -23,6 +23,10 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+## 0.4.297 — Christmas Town helper suite
+
+Christmas Town now includes map cues, local chest and word-game assistance, visual mini-game cues, a daily checklist, and Town earnings. Current event markup and native-device behavior still require live verification.
+
 ## 0.4.296 — Christmas seasonal foundation
 
 Quality of Life → Events now includes Christmas guides, settings, and Duke’s Dump history.
