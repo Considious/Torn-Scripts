@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { buildCloudflareLauncher, buildDistribution } from './build-distribution.mjs';
+import { wrapInstalledUserscript } from './pda-userscript.mjs';
 
 const boundary = '\n;\n';
 const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
@@ -195,6 +196,12 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
 });
 
+test('Cloudflare builds reject launchers broken by Torn PDA quote normalization', () => {
+  const broken = directLauncher.replace('function showFailure(', "const example = 'Torn’s page policy';\nfunction showFailure(");
+  assert.notEqual(broken, directLauncher);
+  assert.throws(() => buildCloudflareLauncher(broken, origin), SyntaxError);
+});
+
 function verifiedOlderRuntime(){
   const bundle={schema:1,storageProtocol:3,revision:'older-github-build',
     runtimeSource:'/* old cached runtime '+'.'.repeat(1200)+'*/',addonSources:['/*'+'.'.repeat(150)+'*/']};
@@ -318,8 +325,17 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
       delete: async key => saved.delete(key),
     };
   }
-  if(duplicate)await Promise.all([runInNewContext(launcher,context),runInNewContext(launcher,context)]);
-  else await runInNewContext(launcher, context);
+  context.window = context;
+  context.__pdaStorageFactory = () => context.PDA_storage;
+  const installedLauncher = wrapInstalledUserscript(launcher.replace(
+    "\n(async()=>{'use strict';", "\nglobalThis.testStartup=(async()=>{'use strict';"));
+  const start = () => {
+    runInNewContext(installedLauncher,context);
+    assert.equal(typeof context.testStartup?.then, 'function');
+    return context.testStartup;
+  };
+  if(duplicate)await Promise.all([start(),start()]);
+  else await start();
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');

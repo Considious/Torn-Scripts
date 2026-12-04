@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { transform } from 'esbuild';
+import { checkInstalledUserscript } from './pda-userscript.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const addonGroupStarts = [
@@ -53,6 +54,7 @@ export function buildCloudflareLauncher(source, origin) {
     launcher = launcher.replace(/^\/\/ ==\/UserScript==[ \t]*$/m, '// @connect      ' + url.hostname + '\n$&');
   }
   new Script(launcher, { filename: 'dashboard.user.js' });
+  checkInstalledUserscript(launcher, 'dashboard.user.js');
   return launcher;
 }
 

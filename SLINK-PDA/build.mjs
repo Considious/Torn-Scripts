@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { checkInstalledUserscript } from './pda-userscript.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(await readFile(resolve(root, 'source-manifest.json'), 'utf8'));
@@ -44,6 +45,7 @@ if (!loaderSource.includes('JSON.stringify({...bootstrap,sourceRevision:e.revisi
   throw new Error('PDA loader must pass the manifest content revision into the runtime bootstrap.');
 }
 new Script(loaderSource, { filename:loaderPath });
+checkInstalledUserscript(loaderSource, loaderPath);
 if(process.argv.includes('--faction-node-test')){
   const testSource=loaderSource.replace(/^\/\/ @name\s+.+$/m,'// @name         SLINK Faction Node Test')
     .replace('// @connect      api.torn.com','// @connect      slink-chat-central-test.richard-johnson554.workers.dev\n// @connect      slink-faction-node-46978-test.richard-johnson554.workers.dev\n// @connect      api.torn.com')
