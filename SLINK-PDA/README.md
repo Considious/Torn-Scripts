@@ -23,6 +23,15 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+### Bazaar Seller Assistant
+
+With Page tools enabled, focus an item price on Bazaar **Add** or **Manage**
+and choose **Check price** beside the price field. Open the item's details if
+the ranked bonuses or quality are missing. Ranked estimates use completed Torn
+auctions. A warning appears when the entered price is more than 15% below the
+median of at least three close sales. Prices and quantities are entered through
+Torn's own controls.
+
 ## 0.4.300 — Saint Slick companion
 
 Saint Slick is available in Companion settings for Christmas 2026 theme holders. It shares the Extension registry, approved idle and Dump streak artwork, and private asset delivery. Some reactions need approved art or upstream events.
