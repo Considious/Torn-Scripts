@@ -2,6 +2,10 @@
 
 ## Cloudflare distribution preview
 
+### Launcher 0.4.307
+
+Preview installs, downloads verified bundles, and checks startup diagnostics through Cloudflare. The optional public stock cache can complete after the dashboard loads. The preview retains its own runtime, including the GIPHY picker and deferred Access layout.
+
 ### Launcher 0.4.286
 
 If Torn PDA reports too little space for a new native runtime copy, the
@@ -25,8 +29,7 @@ against the pushed commit before testing the launcher on Torn PDA. The
 publisher can activate a new release with the same runtime hash when only
 test files, documentation, or the installed launcher change. Existing
 launchers skip runtime bundle downloads when their runtime hash is unchanged.
-Preview keeps its own install URL, manifest, and release history. The existing GitHub
-installer remains available during the transition.
+Preview keeps its own Cloudflare install URL, manifest, and release history.
 
 - [Preview launcher](https://assets.sharedliveintelligencenetwork.app/pda/preview/dashboard.user.js)
 - [Preview manifest](https://assets.sharedliveintelligencenetwork.app/pda/preview/manifest.json)

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
+import { checkInstalledUserscript } from './pda-userscript.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(await readFile(resolve(root, 'source-manifest.json'), 'utf8'));
@@ -40,10 +41,11 @@ if (process.argv.includes('--write')) {
     throw new Error('PDA source manifest digest is stale. Run node build.mjs --write after editing runtime/add-on source.');
   }
 }
-if (!loaderSource.includes('JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})')||!loaderSource.includes('const bootstrap=await collectBootstrap()')) {
+if (!loaderSource.includes('JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})')||!loaderSource.includes('startupPhase(\'bootstrap\',()=>collectBootstrap(),8000)')) {
   throw new Error('PDA loader must pass the manifest content revision into the runtime bootstrap.');
 }
 new Script(loaderSource, { filename:loaderPath });
+checkInstalledUserscript(loaderSource, loaderPath);
 if(process.argv.includes('--faction-node-test')){
   const testSource=loaderSource.replace(/^\/\/ @name\s+.+$/m,'// @name         SLINK Faction Node Test')
     .replace('// @connect      api.torn.com','// @connect      slink-chat-central-test.richard-johnson554.workers.dev\n// @connect      slink-faction-node-46978-test.richard-johnson554.workers.dev\n// @connect      api.torn.com')
@@ -52,20 +54,11 @@ if(process.argv.includes('--faction-node-test')){
   new Script(testSource,{filename:'SLINK_PDA_Faction_Node_Test.user.js'});
   await writeFile(resolve(root,'SLINK_PDA_Faction_Node_Test.user.js'),testSource,'utf8');
 }
-if (!loaderSource.includes('source-manifest.json')) {
-  throw new Error('PDA loader is not configured for direct source loading.');
-}
-if (!loaderSource.includes('slink-pda-dashboard:runtime-cache:v1')) {
-  throw new Error('PDA loader is missing the last-known-working runtime cache.');
-}
-if (loaderSource.includes('SLINK_PDA_Runtime.js?v=')) {
-  throw new Error('PDA loader still depends on the generated runtime.');
-}
-if (!loaderSource.includes('raw.githubusercontent.com/Considious/Torn-Scripts/' + (manifest.channel || 'main') + '/SLINK-PDA/')) {
-  throw new Error('PDA loader must follow the stable main branch instead of a pinned historical commit.');
-}
-if (/Torn-Scripts\/[a-f0-9]{40}\/SLINK-PDA\//.test(loaderSource)) {
-  throw new Error('PDA loader still pins runtime downloads to an immutable historical commit.');
+if (!loaderSource.includes('https://assets.sharedliveintelligencenetwork.app/pda/manifest.json') ||
+    !loaderSource.includes('slink-pda-dashboard:runtime-cache:v1') ||
+    loaderSource.includes('SLINK_PDA_Runtime.js?v=') ||
+    /githubusercontent\.com|cdn\.jsdelivr\.net\/gh\//i.test(loaderSource)) {
+  throw new Error('PDA launcher must use the Cloudflare manifest and preserve the verified runtime cache.');
 }
 const loaderVersion = loaderSource.match(/^\/\/ @version\s+(.+)$/m)?.[1]?.trim();
 if (!loaderVersion || loaderVersion !== String(packageJson.version || '')) {
@@ -76,7 +69,7 @@ if (runtimeSource.includes("const CLIENT_VERSION = '0.") || runtimeSource.includ
 }
 const loaderBytes = Buffer.byteLength(loaderSource, 'utf8');
 console.log(
-  'PDA direct-source loader verified: launcher ' + loaderBytes +
+  'PDA Cloudflare launcher verified: launcher ' + loaderBytes +
   ' bytes (measurement only; no assumed PDA source limit); runtime ' + Buffer.byteLength(runtimeSource, 'utf8') +
   ' bytes across ' + runtimeSources.length + ' fragments; addons ' +
   addonSources.map(addon => addon.path + ' ' + addon.bytes + ' bytes').join('; ') +
