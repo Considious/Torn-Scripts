@@ -16,6 +16,7 @@
     // A visible PDA WebView can report no focus. Only item-use actions need focus.
     const active=()=>permitted()&&(activity?.eligible()??doc.visibilityState!=='hidden');
     const canUse=()=>active()&&doc.hasFocus();
+    const seller=global.SLINK_BAZAAR_SELLER?.create(doc,()=>active()&&config.enabled,host.bazaarQuote);
     const route=()=>{const u=new URL(global.location.href);return u.pathname==='/item.php'?'inventory':u.pathname==='/factions.php'&&(/armoury|armory/i.test(u.hash)||doc.querySelector('.armoury-tabs,.armoury-points-wrap,#faction-armoury-tabs'))?'armory':null;};
     function node(tag, text, attrs) { return global.SLINK_CORE.dom.el(tag, text, attrs, doc); }
     function button(label,fn,attrs={}){const b=node('button',label,{type:'button',...attrs});b.addEventListener('click',event=>{event.preventDefault();event.stopPropagation();Promise.resolve(fn(event)).catch(error=>notice(error.message||String(error)));});return b;}
@@ -232,6 +233,7 @@
       observer.observe(scope,{childList:true,subtree:true,characterData:true,attributeFilter:['data-qty','data-quantity','hidden']});
     }
     function syncBazaarDescription(){
+      seller?.refresh();
       const url=new URL(global.location.href);
       const onBazaar=url.pathname==='/bazaar.php'||(url.pathname==='/page.php'&&url.searchParams.get('sid')==='bazaar');
       const hide=onBazaar&&!stopped&&allowed&&(!host.allowed||host.allowed())&&config.enabled&&config.hideBazaarDescription;
@@ -301,7 +303,7 @@
     const wake=()=>{syncBazaarDescription();if(!active()){observer?.disconnect();inventoryRootObserver?.disconnect();return;}schedule();};
     const unsubscribe=activity?.subscribe(wake);
     doc.addEventListener('visibilitychange',wake);global.addEventListener('focus',wake);global.addEventListener('blur',wake);global.addEventListener('hashchange',wake);global.addEventListener('popstate',wake);
-    return Object.freeze({sync,refreshInfo,mutate,subscribe(fn){changed.add(fn);return()=>changed.delete(fn);},mount(root){manager=root;installStyle();if(loaded)drawManager();else void sync();},unmount(){manager=null;inputPending=false;},getSettings:()=>config,stop(){stopped=true;unsubscribe?.();observer?.disconnect();global.clearTimeout(timer);cleanNative();style?.remove();doc.removeEventListener('visibilitychange',wake);for(const [name,fn]of [['focus',wake],['blur',wake],['hashchange',wake],['popstate',wake]])global.removeEventListener(name,fn);}});
+    return Object.freeze({sync,refreshInfo,mutate,subscribe(fn){changed.add(fn);return()=>changed.delete(fn);},mount(root){manager=root;installStyle();if(loaded)drawManager();else void sync();},unmount(){manager=null;inputPending=false;},getSettings:()=>config,stop(){stopped=true;seller?.stop();unsubscribe?.();observer?.disconnect();global.clearTimeout(timer);cleanNative();style?.remove();doc.removeEventListener('visibilitychange',wake);for(const [name,fn]of [['focus',wake],['blur',wake],['hashchange',wake],['popstate',wake]])global.removeEventListener(name,fn);}});
   }
   global.SLINK_QOL_UI=Object.freeze({create});
 })(globalThis);

@@ -6,6 +6,7 @@
   function cache(){const record=api.cache(ID,{}),id=account();if(record.owner!==id){for(const key of Object.keys(record))delete record[key];record.owner=id;}return record;}
   async function profile(force=false){const c=cache();if(!force&&c.context&&Date.now()-c.profileAt<30000)return c.context;if(profileTask)return profileTask;
     profileTask=(async()=>{const body=await api.tornJson('/v2/user?selections=bars,cooldowns,profile','SLINK page tools');const context={life:body.bars?.life||body.life,status:body.profile?.status||body.status,cooldowns:body.cooldowns};Object.assign(cache(),{context,profileAt:Date.now()});return context;})().finally(()=>profileTask=null);return profileTask;}
+  const bazaarQuote=global.SLINK_BAZAAR_PRICING.create(path=>api.tornJson(path,'SLINK Bazaar pricing', { priority:'high' }));
   const controller=global.SLINK_QOL_UI.create({
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
     save:value=>{const task=queue.then(async()=>{const old={...settings()};Object.assign(settings(),value);try{await api.save();}catch(error){Object.assign(settings(),old);throw error;}});queue=task.catch(()=>{});return task;},
@@ -13,6 +14,10 @@
       if(!api.hasScope('slink.mugging'))return false;
       api.bindMuggingScoreSwitch(input,onError);
       return true;
+    },
+    bazaarQuote(item){
+      if(!api.hasScope('slink.adhd.alerts')||!global.SLINK_BAZAAR_PRICING.route(new URL(global.location.href)))throw Error('Open your Bazaar Add or Manage page with Efficiency permission.');
+      return bazaarQuote(item);
     },
     profile,cached:async()=>cache(),
     info:async force=>{if(!api.hasScope('slink.adhd.alerts'))throw Error('Your Efficiency permission is required.');const c=cache();if(!force&&c.catalog&&c.perks&&Date.now()-c.catalogAt<86400000&&Date.now()-c.perksAt<15*60000)return c;if(infoTask)return infoTask;

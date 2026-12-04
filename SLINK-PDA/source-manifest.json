@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-665c888c8f4227e5cabef23838be358a38e88d196a7e9b1b2b0665838e886bed",
+  "revision": "sha256-30bf207dd43886787ad606227db9e0f88b740c25be8c724a9da29866b3e03344",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -115,6 +115,12 @@
     },
     {
       "source": "src/addons/qol-core.js"
+    },
+    {
+      "source": "src/addons/bazaar-pricing.js"
+    },
+    {
+      "source": "src/addons/bazaar-seller.js"
     },
     {
       "source": "src/addons/qol-ui.js"
