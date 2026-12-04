@@ -2,6 +2,7 @@
   'use strict';
   const sprites=Object.freeze({
     'among-your-people':Object.freeze({"key":"assets/companions/saint-slick/among-your-people.a9977303500155eeaeec0d49b370c7a12aeb563f39d079d6df49ddfee47073f2.webp","sha256":"a9977303500155eeaeec0d49b370c7a12aeb563f39d079d6df49ddfee47073f2","size":228950,"columns":4,"rows":3,"cell":384,"durations":[320,240,220,220,420,420,300,300,450,480,420,380],"mirror":false,"anchor":351}),
+    'christmas-town-expedition':Object.freeze({"key":"assets/companions/saint-slick/christmas-town-expedition.7a5f4920cd5fbdf2c744305834b5dcf3b2c5e3e5e9536e73ff3b2f0d28592ba9.webp","sha256":"7a5f4920cd5fbdf2c744305834b5dcf3b2c5e3e5e9536e73ff3b2f0d28592ba9","size":359812,"columns":4,"rows":3,"cell":384,"durations":[200,150,140,220,180,120,100,120,400,400,650,700],"mirror":false,"anchor":351}),
     'grumpy-idle':Object.freeze({"key":"assets/companions/saint-slick/grumpy-idle.cad976408faaeb743b04562db275a24981b79c0b5e201061a8c640f859e3c5ef.webp","sha256":"cad976408faaeb743b04562db275a24981b79c0b5e201061a8c640f859e3c5ef","size":211916,"columns":4,"rows":3,"cell":384,"durations":[480,260,170,380,120,120,400,300,420,300,400,480],"mirror":false,"anchor":351}),
     'naughty-list':Object.freeze({"key":"assets/companions/saint-slick/naughty-list.ce2612d4bd9560bdac974177237a0515b859eb47c9f3d2f0fadb44bdd4ecfd91.webp","sha256":"ce2612d4bd9560bdac974177237a0515b859eb47c9f3d2f0fadb44bdd4ecfd91","size":257676,"columns":4,"rows":3,"cell":384,"durations":[260,230,320,260,350,480,220,350,420,650,270,400],"mirror":false,"anchor":351}),
     'not-for-you':Object.freeze({"key":"assets/companions/saint-slick/not-for-you.f4cef2495c06d0253ddb9dcbfa253f098bf9d13f7643901baa1943700640abe7.webp","sha256":"f4cef2495c06d0253ddb9dcbfa253f098bf9d13f7643901baa1943700640abe7","size":228264,"columns":4,"rows":3,"cell":384,"durations":[250,220,180,550,150,500,180,250,650,250,400,300],"mirror":false,"anchor":351}),
@@ -24,7 +25,7 @@
     ['christmas-nap','Christmas Nap','sleep',20,0],
     ['cookie-thief','Cookie Thief','ambient',20,10],
     ['caroling-disaster','Caroling Disaster','ambient',20,20],
-    ['christmas-town','Christmas Town Expedition','town-entry',50,15],
+    ['christmas-town','Christmas Town Expedition','town-entry',50,15,['christmas-town-expedition']],
     ['present-found','Present Found','town-present',50,3],
     ['hospital','Hospital','hospital',90,10],
     ['unread-messages','Letters to Santa','unread',70,10],

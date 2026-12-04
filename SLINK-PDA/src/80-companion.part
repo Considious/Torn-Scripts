@@ -497,16 +497,25 @@
         saintRecent=[...saintRecent.filter(id=>id!==row.id),row.id].slice(-5);
       }
       const phases=row.phases.map(id=>({id,duration:entry.sprites[id].durations.reduce((a,b)=>a+b,0)}));
-      const maxTravel=row.id==='christmas-grand-prix'?(wideSaint()?200:0):row.trigger==='movement'?95:0;
+      const expedition=row.id==='christmas-town';
+      const maxTravel=row.id==='christmas-grand-prix'||expedition
+        ? (wideSaint()?(expedition?120:200):0)
+        : row.trigger==='movement'?95:0;
       const travelDistance=settings.movement==='stay'?0:maxTravel;
-      const blocked=obstacles(),routes=[x+travelDistance,x-travelDistance];
+      const blocked=obstacles();
+      // The sleigh faces right and has lettering, so only use the rightward route.
+      const routes=expedition?[x+travelDistance]:[x+travelDistance,x-travelDistance];
+      // Frame 8 is the impact. Keep the sleigh in place for that frame and the recovery.
+      const travelDuration=expedition
+        ? entry.sprites[phases[0].id].durations.slice(0,7).reduce((sum,ms)=>sum+ms,0)
+        : phases[0].duration;
       const destination=travelDistance?routes.map(tx=>fit(tx,y)[0]).find(tx=>Math.abs(tx-x)>=25&&
         [.25,.5,.75,1].every(f=>safeRect(x+(tx-x)*f,y,width,height,blocked)))??x:x;
       if(destination!==x)facing=Math.sign(destination-x);
       if(!speech.hidden)clearSpeech();
       animate('saint',destination,y,{saint:true,phases,priority:row.priority,lines:settings.chatter||key||tap?row.lines:[],
         viewportEffect:row.id==='stage-four-confetti'?row.effect:null,effect:row.id==='stage-four-confetti'||settings.saintEffects===false?null:row.effect,
-        duration:phases.reduce((sum,phase)=>sum+phase.duration,0),next:0,travel:destination===x?0:phases[0].duration});
+        duration:phases.reduce((sum,phase)=>sum+phase.duration,0),next:0,travel:destination===x?0:travelDuration});
       return true;
     }
     const localVoice=()=>global.speechSynthesis?.getVoices?.()?.find(voice=>voice.localService&&/^en(?:-|$)/i.test(voice.lang));
