@@ -7,7 +7,7 @@ import { afterEach, describe, it } from 'node:test';
 import worker, { testing } from './worker.js';
 
 const originalFetch = globalThis.fetch;
-const WORKER_VERSION = '0.15.1-war-terms';
+const WORKER_VERSION = '0.15.2-remove-csv-bootstrap';
 const TERMS_VERSION = '2026-08-24';
 const TERMS_DOCUMENT_SHA256 =
     '72a933d69ec99cabeb92b426208e9d0c47e90acaf960818e0b4da38f3f2f5b0a';
@@ -1606,11 +1606,6 @@ describe('SLINK Leveling Worker', () => {
         assert.equal(
             testing.dailyFreshnessSlot(Date.UTC(2026, 7, 15, 23, 56)),
             2
-        );
-        assert.equal(testing.parseStatNumber('1.25m'), 1_250_000);
-        assert.deepEqual(
-            testing.parseCsv('id,name\r\n1,"Quoted, Name"\r\n'),
-            [{ id: '1', name: 'Quoted, Name' }]
         );
     });
 });

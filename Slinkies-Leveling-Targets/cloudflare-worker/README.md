@@ -6,6 +6,8 @@ deployment credentials or member API keys.
 
 ## Release identification
 
+Release `0.15.2-remove-csv-bootstrap` removed the master CSV bootstrap import. Existing targets stay in D1 and target discovery continues through the existing collectors.
+
 Every deployable source change updates `WORKER_VERSION` near the top of
 `worker.js`. The root route, health route, and every response header expose that
 version. The current release is identified as
@@ -174,7 +176,6 @@ available pool permits it.
 | `POST` | `/api/contributor/observations` | `slink.contribute` | Submit contributor-only observations without product access |
 | `POST` | `/api/activity` | `slink.level` | Share activity-snapshot matches |
 | `POST` | `/api/fair-fight` | `slink.level` | Deprecated no-op; Fair Fight stays local |
-| `POST` | `/api/admin/bootstrap-targets` | `admin.*` or admin token | Refresh targets from the master CSV |
 | `POST` | `/api/admin/discover-targets` | `admin.*` or admin token | Run one FFScouter leveling-catalog discovery pass |
 | `GET` | `/api/admin/targets` | `admin.*` or admin token | Inspect paginated targets |
 
