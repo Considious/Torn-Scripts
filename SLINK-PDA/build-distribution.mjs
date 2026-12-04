@@ -16,40 +16,23 @@ const addonGroupStarts = [
 ];
 const boundary = '\n;\n';
 const sha256 = source => createHash('sha256').update(source, 'utf8').digest('hex');
-const compiledLoader = await readFile(resolve(root, 'distribution-loader.part'), 'utf8');
+const stableDistributionOrigin = 'https://assets.sharedliveintelligencenetwork.app';
 
 export function buildCloudflareLauncher(source, origin) {
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) {
     throw Error('PDA distribution origin must be an HTTPS hostname without a path, credentials, or port.');
   }
-  const installerUrl = new URL('/pda/dashboard.user.js', url).href;
-  const manifestUrl = new URL('/pda/manifest.json', url).href;
-  const directStart = 'function safeSourcePath(';
-  const directEnd = 'async function waitUntilReady()';
-  const start = source.indexOf(directStart);
-  const end = source.indexOf(directEnd);
-  const manifestMarker = 'COMPILED_MANIFEST_URL';
-  const versionLine = /^\/\/ @version[ \t]+(\d+\.\d+)\.(\d+)[ \t]*\r?$/m;
-  const directVersion = source.match(versionLine);
-  if (start < 0 || end <= start || source.split(directStart).length !== 2 || source.split(directEnd).length !== 2 ||
-      !source.slice(start, end).includes('async function fetchBundle(') ||
-      compiledLoader.split(manifestMarker).length !== 2 ||
-      !directVersion ||
-      !/^\/\/ @updateURL\s+\S+/m.test(source) ||
-      !/^\/\/ @downloadURL\s+\S+/m.test(source) ||
-      !/^\/\/ @run-at\s+document-start/m.test(source)) {
-    throw Error('Cannot generate the Cloudflare launcher from the current PDA userscript.');
+  if (!/^\/\/ @updateURL\s+https:\/\/[^\s]+\/pda\/dashboard\.user\.js$/m.test(source) ||
+      !/^\/\/ @downloadURL\s+https:\/\/[^\s]+\/pda\/dashboard\.user\.js$/m.test(source) ||
+      !source.includes("const compiledManifestUrl = '" + stableDistributionOrigin + "/pda/manifest.json';") ||
+      !/^\/\/ @run-at\s+document-start/m.test(source) ||
+      /githubusercontent\.com|cdn\.jsdelivr\.net\/gh\//i.test(source)) {
+    throw Error('PDA launcher must use Cloudflare distribution.');
   }
-  // Torn PDA offers a remote update only when its version is newer than the installed script.
-  const cloudflareVersion = directVersion[1] + '.' + (BigInt(directVersion[2]) + 1n);
-  const loader = compiledLoader.replace(manifestMarker, JSON.stringify(manifestUrl))
-    .replace('DISTRIBUTION_LAUNCHER_VERSION', cloudflareVersion);
-  let launcher = (source.slice(0, start) + '\n' + loader + source.slice(end))
-    .replace(versionLine, '// @version      ' + cloudflareVersion)
-    .replace(/launcherVersion:'[0-9.]+',distributionChannel:/g, "launcherVersion:'"+cloudflareVersion+"',distributionChannel:")
-    .replace(/^\/\/ @updateURL\s+\S+/m, '// @updateURL    ' + installerUrl)
-    .replace(/^\/\/ @downloadURL\s+\S+/m, '// @downloadURL  ' + installerUrl);
+  let launcher = source
+    .replaceAll(stableDistributionOrigin + '/pda/dashboard.user.js', new URL('/pda/dashboard.user.js', url).href)
+    .replace(stableDistributionOrigin + '/pda/manifest.json', new URL('/pda/manifest.json', url).href);
   if (!launcher.split('\n').some(line => line.trim().split(/\s+/).slice(1).join(' ') === '@connect ' + url.hostname)) {
     launcher = launcher.replace(/^\/\/ ==\/UserScript==[ \t]*$/m, '// @connect      ' + url.hostname + '\n$&');
   }

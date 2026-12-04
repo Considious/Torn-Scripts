@@ -28,11 +28,11 @@ function assemble({ files, manifest }) {
 }
 
 const original = JSON.parse(await readFile(new URL('source-manifest.json', import.meta.url), 'utf8'));
-const directLauncher = await readFile(new URL(original.output, import.meta.url), 'utf8');
-const compiledLoader = directLauncher.slice(directLauncher.indexOf('function distSanitize('), directLauncher.indexOf('function showFailure(')) +
-  await readFile(new URL('distribution-loader.part', import.meta.url), 'utf8');
+const sourceLauncher = await readFile(new URL(original.output, import.meta.url), 'utf8');
+const compiledLoader = sourceLauncher.slice(sourceLauncher.indexOf('function distSanitize('), sourceLauncher.indexOf('function showFailure(')) +
+  sourceLauncher.slice(sourceLauncher.indexOf('// Cloudflare distribution.'), sourceLauncher.indexOf('async function waitUntilReady()'));
 const origin = 'https://assets.sharedliveintelligencenetwork.app';
-const launcher = buildCloudflareLauncher(directLauncher, origin);
+const launcher = buildCloudflareLauncher(sourceLauncher, origin);
 
 function fakeClock() {
   let now = 0, nextId = 1;
@@ -175,14 +175,13 @@ test('the build rejects missing, stale, and invalid source inputs', async () => 
   await assert.rejects(buildDistribution(manifest, path => sources.get(path)), SyntaxError);
 });
 
-test('Cloudflare launcher offers a newer version and preserves the original identity and storage', () => {
+test('Cloudflare launcher preserves the source version and uses Cloudflare installers and manifest', () => {
   for (const key of ['name', 'namespace', 'match', 'grant']) {
     const pattern = new RegExp('^// @[ ]*' + key + '\\s+.+$', 'gm');
-    assert.deepEqual(launcher.match(pattern), directLauncher.match(pattern));
+    assert.deepEqual(launcher.match(pattern), sourceLauncher.match(pattern));
   }
   const version = source => source.match(/^\/\/ @version[ \t]+(\S+)/m)[1].split('.').map(Number);
-  const [major, minor, patch] = version(directLauncher);
-  assert.deepEqual(version(launcher), [major, minor, patch + 1]);
+  assert.deepEqual(version(launcher), version(sourceLauncher));
   assert.match(launcher, /@updateURL\s+https:\/\/assets\.sharedliveintelligencenetwork\.app\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@downloadURL\s+https:\/\/assets\.sharedliveintelligencenetwork\.app\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+assets\.sharedliveintelligencenetwork\.app/);
@@ -190,15 +189,17 @@ test('Cloudflare launcher offers a newer version and preserves the original iden
   assert.match(launcher, /Copy report/);
   assert.match(launcher, /verifiedBundles/);
   assert.doesNotMatch(launcher, /DISTRIBUTION_LAUNCHER_VERSION/);
-  const tail = 'async function waitUntilReady()';
-  const normalizeVersion=source=>source.replace(/launcherVersion:'[0-9.]+',distributionChannel:/g,"launcherVersion:'VERSION',distributionChannel:");
-  assert.equal(normalizeVersion(launcher.slice(launcher.indexOf(tail))), normalizeVersion(directLauncher.slice(directLauncher.indexOf(tail))));
-  assert.throws(() => buildCloudflareLauncher(directLauncher, origin + '/other'), /HTTPS hostname/);
+  assert.equal(launcher,sourceLauncher);
+  assert.doesNotMatch(launcher,/githubusercontent\.com|cdn\.jsdelivr\.net|source-manifest\.json/i);
+  const alternative = buildCloudflareLauncher(sourceLauncher,'https://slink-test.workers.dev');
+  assert.match(alternative,/const compiledManifestUrl = 'https:\/\/slink-test\.workers\.dev\/pda\/manifest\.json';/);
+  assert.throws(() => buildCloudflareLauncher(sourceLauncher + '\n// raw.githubusercontent.com', origin), /must use Cloudflare/);
+  assert.throws(() => buildCloudflareLauncher(sourceLauncher, origin + '/other'), /HTTPS hostname/);
 });
 
 test('Cloudflare builds reject launchers broken by Torn PDA quote normalization', () => {
-  const broken = directLauncher.replace('function showFailure(', "const example = 'Torn’s page policy';\nfunction showFailure(");
-  assert.notEqual(broken, directLauncher);
+  const broken = sourceLauncher.replace('function showFailure(', "const example = 'Torn’s page policy';\nfunction showFailure(");
+  assert.notEqual(broken, sourceLauncher);
   assert.throws(() => buildCloudflareLauncher(broken, origin), SyntaxError);
 });
 
@@ -265,9 +266,8 @@ async function startLauncher(release, { corrupt = false, cache = null, native = 
     PDA_httpGet: async input => {
       const url = new URL(input);
       requests.push(url.href);
-      if(url.hostname==='raw.githubusercontent.com')return {status:200,responseText:'{}'};
       assert.equal(url.origin, origin);
-      if (fails() && url.pathname === '/pda/manifest.json') throw new TypeError('fixture native failure');
+      if (fails() && url.pathname === '/pda/manifest.json' && url.search) throw new TypeError('fixture native failure');
       if (url.pathname === '/pda/manifest.json') return { status: 200, data: JSON.stringify(release.manifest) };
       const prefix = '/pda/releases/' + release.manifest.releaseId + '/';
       assert.ok(url.pathname.startsWith(prefix), 'Only immutable URLs for the selected release are allowed');
@@ -434,7 +434,7 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   assert.match(result.banner.textContent, /runtime-1\.min\.js\.part.*SHA-256/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
-  assert.equal(diagnostic.launcherVersion, buildCloudflareLauncher(directLauncher, origin).match(/^\/\/ @version\s+(\S+)/m)[1]);
+  assert.equal(diagnostic.launcherVersion, buildCloudflareLauncher(sourceLauncher, origin).match(/^\/\/ @version\s+(\S+)/m)[1]);
   assert.equal(diagnostic.classification, 'SLINK_DIST_CHECKSUM_MISMATCH');
   assert.equal(diagnostic.bundle, 'runtime-1.min.js.part');
   assert.equal(diagnostic.expectedBytes, release.manifest.bundles[0].bytes);
@@ -509,7 +509,7 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.match(result.banner.textContent,/PDA_httpGet · \d+ ms · No HTTP response · fixture native failure/);
   assert.match(result.banner.textContent,/Cached runtime: no verified copy/);
   assert.match(result.banner.textContent,/assets\.sharedliveintelligencenetwork\.app\/pda\/manifest\.json/);
-  assert.equal(result.requests.some(url=>new URL(url).hostname==='raw.githubusercontent.com'),false);
+  assert.ok(result.requests.every(url=>new URL(url).origin===origin));
   await result.copyButton.click();
   const diagnosis=JSON.parse(result.copiedDiagnostics());
   assert.equal(diagnosis.code,'SLINK_DIST_MANIFEST_FAILED');
@@ -520,10 +520,13 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.deepEqual(diagnosis.transportAttempts.map(x=>[x.transport,x.httpStatus,x.underlyingError]),[
     ['fetch',null,'fixture fetch failure'],['PDA_httpGet',null,'fixture native failure'],
   ]);
-  assert.match(result.banner.textContent,/GitHub native HTTP · \d+ ms · HTTP 200/);
-  assert.equal(diagnosis.githubControl.httpStatus,200);
+  assert.match(result.banner.textContent,/Cloudflare manifest · native HTTP · \d+ ms · HTTP 200/);
+  assert.equal(diagnosis.cloudflareManifestCheck.httpStatus,200);
+  assert.equal(diagnosis.cloudflareManifestCheck.hostname,new URL(origin).hostname);
+  assert.equal(diagnosis.cloudflareManifestCheck.pathname,'/pda/manifest.json');
   await result.copyButton.click();
-  assert.equal(result.requests.filter(url=>new URL(url).hostname==='raw.githubusercontent.com').length,1);
+  assert.deepEqual(result.requests.filter(url=>!new URL(url).search),[origin+'/pda/manifest.json']);
+  assert.ok(result.requests.every(url=>new URL(url).origin===origin));
   offline=false;
   await result.retryButton.click();
   assert.equal(result.executions.length,1);

@@ -4,8 +4,8 @@
 // Runtime identity is derived from the source-manifest content revision.
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
-// @updateURL    https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
-// @downloadURL  https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js
+// @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
+// @downloadURL  https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
 // @match        https://www.torn.com/*
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -14,7 +14,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_notification
 // @connect      api.torn.com
-// @connect      raw.githubusercontent.com
+// @connect      assets.sharedliveintelligencenetwork.app
 // @connect      ffscouter.com
 // @connect      weav3r.dev
 // @connect      yata.yt

@@ -1,18 +1,17 @@
 // ==UserScript==
 // @name         SLINK PDA Transport Probe
 // @namespace    Considious SLINK diagnostics
-// @version      1.0.0
+// @version      1.0.1
 // @description  Tests the Torn PDA bridge and public SLINK manifest without loading SLINK.
 // @match        https://www.torn.com/*
 // @connect      assets.sharedliveintelligencenetwork.app
-// @connect      raw.githubusercontent.com
 // @grant        none
 // @run-at       document-end
 // ==/UserScript==
 (() => {
   'use strict';
   const stable='https://assets.sharedliveintelligencenetwork.app/pda/manifest.json';
-  const control='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/source-manifest.json';
+  const preview=new URL('/pda/preview/manifest.json',stable).href;
   const timeoutMs=6000;
   const storage=typeof PDA_storage==='undefined'?globalThis.PDA_storage:PDA_storage;
   let lastReport=null,readiness=null,readyState='unavailable',resumed=false,nativePending=false,storagePending=false;
@@ -107,9 +106,9 @@
         check('native public manifest',url,()=>native(url)),
         check('isolated native storage read',null,isolatedStorage)
       ]);
-      const external=await check('native GitHub control',control,()=>native(control));
+      const previewCheck=await check('native preview manifest',preview,()=>native(preview));
       if(browser.result==='rejected'&&!csp)await new Promise(resolve=>setTimeout(resolve,60));
-      lastReport=JSON.stringify({startedAt,before,after:state(),cspConnectViolation:csp,checks:[browser,bridge,external,storage]},null,2);
+      lastReport=JSON.stringify({startedAt,before,after:state(),cspConnectViolation:csp,checks:[browser,bridge,previewCheck,storage]},null,2);
       result.value=lastReport;result.hidden=false;copy.disabled=false;
     }finally{
       document.removeEventListener('securitypolicyviolation',cspListener);

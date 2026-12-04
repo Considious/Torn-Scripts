@@ -2,10 +2,10 @@
 
 ## Installation and runtime updates
 
-Both installers are built from `main`. The GitHub installer and its
-update URL stay available while users choose when to switch to Cloudflare.
+PDA installs and updates the launcher, runtime, and add-ons from Cloudflare.
+**Copy report** checks the configured Cloudflare manifest. Builds use the
+source repository on the server.
 
-- [GitHub installer](https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js)
 - [Stable Cloudflare installer](https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js)
 - [Stable Cloudflare runtime manifest](https://assets.sharedliveintelligencenetwork.app/pda/manifest.json)
 
@@ -281,7 +281,7 @@ commit `4c52c14651115b8e9509cd602787a73d2554c713`, preserved on
 
 ## Safety and usage boundaries
 
-- no `@require` dependency; the small launcher explicitly downloads the ordered authored sources from GitHub at startup and retains a last-known-working local cache;
+- no `@require` dependency; the small launcher downloads verified runtime and add-on bundles from Cloudflare and retains a last-known-working local cache;
 - no Torn navigation or reload; the optional SLINK Buy button only acts after a
   trusted user tap and forwards that tap to Torn's own highlighted buy/cart
   control;

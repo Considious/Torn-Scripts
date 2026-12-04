@@ -21,7 +21,7 @@ const source=fs.readFileSync(path.join(__dirname,'SLINK_PDA_Transport_Probe.user
    window.__tornpda={tab:{state:{isActiveTab:true,isWebViewVisible:true,isOnScreen:true}}};
    window.PDA_httpGet=async(url,headers)=>{
     probeNative.push({url,headers});
-    if(new URL(url).hostname==='raw.githubusercontent.com')throw Error('TLS handshake failed; Authorization: Bearer SECRET_NATIVE_VALUE');
+    if(new URL(url).pathname==='/pda/preview/manifest.json')throw Error('TLS handshake failed; Authorization: Bearer SECRET_NATIVE_VALUE');
     return {status:200,responseText:'{}'};
    };
    window.isolatedProbeGet=async key=>{probeStorage.push(key);return null;};
@@ -40,7 +40,10 @@ const source=fs.readFileSync(path.join(__dirname,'SLINK_PDA_Transport_Probe.user
   assert.equal(report.after.bridgeReadyPromise,'resolved');
   assert.equal(report.after.activePdaTab,true);
   assert.deepEqual(await page.evaluate(()=>probeStorage),['slink-pda-transport-probe:readiness']);
-  assert.deepEqual(await page.evaluate(()=>probeNative.map(row=>row.headers)),[{},{}]);
+  const nativeRequests=await page.evaluate(()=>probeNative);
+  assert.deepEqual(nativeRequests.map(row=>row.headers),[{},{}]);
+  assert.deepEqual(nativeRequests.map(row=>new URL(row.url).pathname),['/pda/manifest.json','/pda/preview/manifest.json']);
+  assert.ok(nativeRequests.every(row=>new URL(row.url).hostname==='assets.sharedliveintelligencenetwork.app'));
   assert.doesNotMatch(JSON.stringify(report),/SECRET_NATIVE_VALUE/);
   console.log('Torn CSP, native HTTP control, scoped PDA storage and redaction passed.');
  }finally{await browser.close();}

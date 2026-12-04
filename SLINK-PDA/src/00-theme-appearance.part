@@ -12,20 +12,23 @@ const assetBases = Object.freeze({
  seasonal: 'https://assets.sharedliveintelligencenetwork.app/api/assets/themes/',
  pda: 'https://assets.sharedliveintelligencenetwork.app/api/assets/pda/themes/'
 });
-const legacyBases=new Map([
- ['https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/','seasonal'],
- ['https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/','seasonal'],
- ['https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/assets/themes/','pda']
-]);
 function remoteAsset(file, group = 'seasonal') {
  return assetBases[group] + (group === 'seasonal' ? file.replace(/\.svg$/i, '.png') : file);
 }
 function remapLegacyThemeAsset(value) {
  if(typeof value!=='string')return value;
- for(const [base,group] of legacyBases){
-  if(!value.startsWith(base))continue;
-  const filename=value.slice(base.length);
-  if(/^[a-z0-9-]+\.(?:png|jpe?g|webp|svg)$/i.test(filename))return remoteAsset(filename,group);
+ // Old saved settings can contain artwork URLs with either of these paths.
+ // Only the filename is reused. All artwork is resolved on the Cloudflare asset host.
+ let path;
+ try{path=new URL(value).pathname;}catch{return value;}
+ const seasonal=path.match(/^\/(?:Considious\/SLINK-Cloudflare-Services\/main\/themes\/assets)\/([a-z0-9-]+\.(?:png|jpe?g|webp|svg))$/i);
+ if(seasonal)return remoteAsset(seasonal[1]);
+ const pda=path.match(/^\/Considious\/Torn-Scripts\/main\/SLINK-PDA\/assets\/themes\/([a-z0-9-]+\.(?:png|jpe?g|webp|svg))$/i);
+ if(pda)return remoteAsset(pda[1],'pda');
+ const retiredWorker='https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/';
+ if(value.startsWith(retiredWorker)){
+  const filename=value.slice(retiredWorker.length);
+  if(/^[a-z0-9-]+\.(?:png|jpe?g|webp|svg)$/i.test(filename))return remoteAsset(filename);
  }
  return value;
 }

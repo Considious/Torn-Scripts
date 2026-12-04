@@ -2,7 +2,7 @@
 
 ## PDA launcher versioning
 
-Bump the PDA launcher version only when the installed userscript changes, including changes to its startup code, install metadata, or the code generated for the Cloudflare launcher. Keep the package and direct-source launcher versions in sync and preserve the existing Cloudflare version offset.
+Bump the PDA launcher version only when the installed userscript changes, including changes to its startup code, install metadata, or the code generated for the Cloudflare launcher. Keep the package and Cloudflare launcher versions in sync. The installed launcher, runtime, add-ons, and client diagnostics use Cloudflare distribution. GitHub serves as a source repository for the build.
 
 For runtime-only and add-on changes, leave launcher version numbers unchanged. Run `node build.mjs --write` from `SLINK-PDA` to refresh the source manifest revision and publish through the normal distribution flow. The manifest revision identifies the new runtime for installed launchers.
 
