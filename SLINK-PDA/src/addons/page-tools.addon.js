@@ -6,6 +6,10 @@
   function cache(){const record=api.cache(ID,{}),id=account();if(record.owner!==id){for(const key of Object.keys(record))delete record[key];record.owner=id;}return record;}
   async function profile(force=false){const c=cache();if(!force&&c.context&&Date.now()-c.profileAt<30000)return c.context;if(profileTask)return profileTask;
     profileTask=(async()=>{const body=await api.tornJson('/v2/user?selections=bars,cooldowns,profile','SLINK page tools');const context={life:body.bars?.life||body.life,status:body.profile?.status||body.status,cooldowns:body.cooldowns};Object.assign(cache(),{context,profileAt:Date.now()});return context;})().finally(()=>profileTask=null);return profileTask;}
+  async function itemCatalog(){
+    const items=Q.catalog(await api.tornJson('/v2/torn/items?cat=All&sort=ASC','SLINK page tools')).map(x=>({...x,effect:/medical|alcohol|candy|drug|energy|booster|supply/i.test(x.type)?x.effect:''}));
+    return {items};
+  }
   const bazaarQuote=global.SLINK_BAZAAR_PRICING.create(path=>api.tornJson(path,'SLINK Bazaar pricing', { priority:'high' }));
   const controller=global.SLINK_QOL_UI.create({
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
@@ -15,13 +19,19 @@
       api.bindMuggingScoreSwitch(input,onError);
       return true;
     },
+    async tradeCatalog(){
+      if(!api.hasScope('slink.adhd.alerts')||!global.SLINK_TRADE_CALCULATOR.route(new URL(global.location.href)))throw Error('Open a Torn trade with Efficiency permission.');
+      const record=cache();
+      if(record.catalog&&Date.now()-record.catalogAt<86400000)return {catalog:record.catalog,catalogAt:record.catalogAt};
+      return {catalog:await itemCatalog(),catalogAt:Date.now()};
+    },
     bazaarQuote(item){
       if(!api.hasScope('slink.adhd.alerts')||!global.SLINK_BAZAAR_PRICING.route(new URL(global.location.href)))throw Error('Open your Bazaar Add or Manage page with Efficiency permission.');
       return bazaarQuote(item);
     },
     profile,cached:async()=>cache(),
     info:async force=>{if(!api.hasScope('slink.adhd.alerts'))throw Error('Your Efficiency permission is required.');const c=cache();if(!force&&c.catalog&&c.perks&&Date.now()-c.catalogAt<86400000&&Date.now()-c.perksAt<15*60000)return c;if(infoTask)return infoTask;
-      infoTask=(async()=>{const catalog=!force&&c.catalog&&Date.now()-c.catalogAt<86400000?c.catalog:{items:Q.catalog(await api.tornJson('/v2/torn/items?cat=All&sort=ASC','SLINK page tools')).map(x=>({...x,effect:/medical|alcohol|candy|drug|energy|booster|supply/i.test(x.type)?x.effect:''}))};const perks=await api.tornJson('/v2/user/perks','SLINK page tools');const context=await profile(false);Object.assign(cache(),{catalog,perks,context,catalogAt:catalog===c.catalog?c.catalogAt:Date.now(),perksAt:Date.now(),profileAt:Date.now()});await api.save();return cache();})().finally(()=>infoTask=null);return infoTask;},
+      infoTask=(async()=>{const catalog=!force&&c.catalog&&Date.now()-c.catalogAt<86400000?c.catalog:await itemCatalog();const perks=await api.tornJson('/v2/user/perks','SLINK page tools');const context=await profile(false);Object.assign(cache(),{catalog,perks,context,catalogAt:catalog===c.catalog?c.catalogAt:Date.now(),perksAt:Date.now(),profileAt:Date.now()});await api.save();return cache();})().finally(()=>infoTask=null);return infoTask;},
     updates:async()=>api.releaseInfo(),product:'pda',version:api.clientVersion||''
   });
   function render(){if(api.shouldRender(ID)){controller.mount(api.root(ID));void controller.sync();}}

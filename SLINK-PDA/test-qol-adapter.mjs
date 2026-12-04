@@ -1,8 +1,8 @@
 import fs from 'node:fs';import vm from 'node:vm';import assert from 'node:assert/strict';
 let id=1,fail=false,allowed=true,host,plugin;const quotes=[];const settings={},cache={};
-const api={accountId:()=>id,hasScope:()=>allowed,tornJson:async(path,label)=>{quotes.push([path,label]);return {itemmarket:{item:{id:206,type:'Drug',average_price:800000}}};},settings:(key,defaults)=>settings[key]||=(structuredClone(defaults)),cache:(key,defaults)=>cache[key]||=(structuredClone(defaults)),save:async()=>{if(fail)throw Error('Simulated storage failure');},shouldRender:()=>false,register:value=>plugin=value};
+const api={accountId:()=>id,hasScope:()=>allowed,tornJson:async(path,label)=>{quotes.push([path,label]);if(path.includes('/torn/items'))return {items:[{id:206,name:'Xanax',type:'Drug',value:{market_price:800000}}]};return {itemmarket:{item:{id:206,type:'Drug',average_price:800000}}};},settings:(key,defaults)=>settings[key]||=(structuredClone(defaults)),cache:(key,defaults)=>cache[key]||=(structuredClone(defaults)),save:async()=>{if(fail)throw Error('Simulated storage failure');},shouldRender:()=>false,register:value=>plugin=value};
 const box={console,Date,URL,Promise,location:new URL('https://www.torn.com/bazaar.php#/manage'),SLINK_PDA_PLUGIN_API:api,SLINK_QOL_UI:{create:value=>{host=value;return {sync:async()=>{},refreshInfo:async()=>{},mount:()=>{}};}}};box.globalThis=box;
-for(const file of ['qol-core.js','bazaar-pricing.js','page-tools.addon.js']){
+for(const file of ['qol-core.js','bazaar-pricing.js','trade-calculator.js','page-tools.addon.js']){
   vm.runInNewContext(fs.readFileSync(new URL('src/addons/'+file,import.meta.url),'utf8'),box);
 }
 await host.save(box.SLINK_QOL.normalize({bloodType:'A+'}));assert.equal((await host.load()).settings.bloodType,'A+');id=2;assert.equal((await host.load()).settings.bloodType,null);id=1;fail=true;await assert.rejects(()=>host.save(box.SLINK_QOL.normalize({bloodType:'B+'})));assert.equal((await host.load()).settings.bloodType,'A+','Failed saves restore previous preferences');assert.equal(plugin.id,'pageTools');
@@ -14,6 +14,11 @@ assert.throws(()=>host.bazaarQuote({id:206}),/Add or Manage/);
 box.location.hash='#/manage';allowed=false;
 assert.throws(()=>host.bazaarQuote({id:206}),/Efficiency permission/);
 allowed=true;
+box.location.href='https://www.torn.com/trade.php#step=view&ID=1';
+assert.equal((await host.tradeCatalog()).catalog.items[0].price,800000);
+assert.equal(quotes.at(-1)[0],'/v2/torn/items?cat=All&sort=ASC');
+box.location.href='https://www.torn.com/item.php';
+await assert.rejects(()=>host.tradeCatalog(),/Open a Torn trade/);
 console.log('PDA addon account separation, failed-save rollback and registration passed');
 
 const INVENTORY_ROW='li[data-item][data-category],li[data-id][data-category]';

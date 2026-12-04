@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-30bf207dd43886787ad606227db9e0f88b740c25be8c724a9da29866b3e03344",
+  "revision": "sha256-53d82456d6d5a070d8ee6a951f5d45bacc041bb97d745618460b0e1cec8db106",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -121,6 +121,9 @@
     },
     {
       "source": "src/addons/bazaar-seller.js"
+    },
+    {
+      "source": "src/addons/trade-calculator.js"
     },
     {
       "source": "src/addons/qol-ui.js"
