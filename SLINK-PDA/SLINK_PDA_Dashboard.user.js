@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.306
+// @version      0.4.307
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -97,7 +97,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.306',distributionChannel:'main',
+  launcherVersion:'0.4.307',distributionChannel:'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -267,19 +267,25 @@ async function collectBootstrap(){
     }
    });
   }
+  // Public stock definitions are disposable. Use the IndexedDB result when
+  // it arrives during startup and let Alerts refresh missing data later.
+  let catalog;
+  if(native){
+   collectBootstrap.stockCatalogRead??=stockCatalogTransaction().catch(()=>null).finally(()=>{collectBootstrap.stockCatalogRead=null;});
+   void collectBootstrap.stockCatalogRead.then(cached=>{catalog=cached;});
+  }
   const nativeData=await step('settings',()=>readPersistedData(native,expected));
   collectBootstrap.backend=readPersistedData.backend;
   const readableStore=readPersistedData.backend==='read-only'?null:native;
   const stats=await step('battle stats',()=>gmRead(i,null,readableStore));
-  const catalog=await step('public stock cache',()=>native?stockCatalogTransaction():null);
-  const data=catalog?hydrateStockCatalog(nativeData,catalog):nativeData;
   let targets;
   try{targets=await step('targets',()=>readPersistedData.backend==='read-only'?{ops:[],error:'Targets are unavailable until PDA storage returns.'}:targetJournal({},native));if(readPersistedData.failed&&!targets.ops.some(row=>row.kind==='migration'))throw Error('Legacy target storage could not be read.');}
   catch{targets={ops:[],error:'Target storage is unavailable. Reload to retry; saved targets have not been changed.'};}
   const localStats=browserRecord(i);
-  const ownStats=[stats,localStats,data?.caches?.ownBattleStats].filter(value=>isRecord(value)&&Number(value.total)>0).sort((a,b)=>Number(b.checkedAt||0)-Number(a.checkedAt||0))[0]||null;
+  const ownStats=[stats,localStats,nativeData?.caches?.ownBattleStats].filter(value=>isRecord(value)&&Number(value.total)>0).sort((a,b)=>Number(b.checkedAt||0)-Number(a.checkedAt||0))[0]||null;
   const ui=await step('window preferences',()=>gmRead(l,{},readableStore));
   const snoozes=await step('alert snoozes',()=>gmRead(c,{},readableStore));
+  const data=catalog?hydrateStockCatalog(nativeData,catalog):nativeData;
   return {[n]:data,[i]:ownStats,[u]:targets,storageBackend:readPersistedData.backend,storageWarning:readPersistedData.warning,storageAutoRecovery:nativeStorage.automaticRecovery||null,storageWriteEvent:m,[l]:ui,[c]:snoozes};
  })();
  collectBootstrap.pending=task;
@@ -923,7 +929,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.306';
+const DIST_LAUNCHER_VERSION='0.4.307';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1331,7 +1337,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.306',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.307',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),o='true'===t?.dataset?.slinkReady;if(o&&'true'===t?.dataset?.slinkAddonsReady)return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!o){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost) slinkReadyHost.dataset.slinkAddonsReady='true';\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
 let startupPhaseName='idle';
 async function startupPhase(name,run,timeoutMs){
  startupPhaseName=name;const started=Date.now();let timer,unresolved=true;
@@ -1624,7 +1630,7 @@ function loadRuntime(force=false){
  if(w)return w;
  const startupAttemptId=globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random();
  w=(async()=>{
-  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.306',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
+  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.307',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
   startupMark('cache-start');
   const store=nativeStorage()?.runtimeCache;
   const observed=store?await readNativeRuntime(store):null;

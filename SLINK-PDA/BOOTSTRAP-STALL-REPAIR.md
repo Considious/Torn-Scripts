@@ -1,5 +1,13 @@
 # Bootstrap stall follow-up
 
+## December 4, 2026 · Public stock cache
+
+Launcher 0.4.305 reported `SLINK_STORAGE_NATIVE_STALLED` at `public stock cache`. That step read browser IndexedDB. The classifier used native bridge availability to label the overall bootstrap deadline. The same cache dependency was present at `pda-storage-stable-2026-12-02`.
+
+The published 0.4.305 launcher reproduced the reported banner in Chromium when working native battle stats returned after 7.6 seconds and the IndexedDB open did not respond. With launcher 0.4.307 under the same conditions, the dashboard and add-ons loaded. Bootstrap now uses the public cache if it finishes during the durable reads. Alerts can refresh missing stock definitions afterward. The native settings, target, preference, and snooze reads keep their existing durability and retry behavior. The timing of IndexedDB on the affected device remains unverified.
+
+## Earlier bootstrap repair
+
 The reported diagnostic (`SLINK_STARTUP_BOOTSTRAP_FAILED`, 8001 ms) establishes that the runtime bundle reached bootstrap collection. It does not identify a failed runtime release or prove that settings are damaged. The previous generic `Optional startup cache timed out` message came from a helper also used for optional cache reads.
 
 Bootstrap previously started settings and battle-stat native reads concurrently. The shared PDA bridge may stall independently of the settings Web Lock. Serial collection avoids overlapping these startup requests. Whether concurrent native requests triggered the reported device failure still requires device verification.

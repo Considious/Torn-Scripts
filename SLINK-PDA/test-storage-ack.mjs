@@ -149,6 +149,13 @@ ctx.globalThis.indexedDB={
  }
 };
 const when=Date.now()-10000;
+// Let mock IndexedDB events finish before durable bootstrap ends. The
+// still-pending IndexedDB path is covered by test-bootstrap-stall.mjs.
+const readBatch=store.getMany;
+store.getMany=async keys=>{
+ if(keys.includes('stats'))await new Promise(resolve=>setImmediate(()=>setImmediate(resolve)));
+ return readBatch(keys);
+};
 const catalog=(at,name)=>({at,data:{stocks:[{id:1,name,acronym:'TST',bonus:{passive:false},extra:'not-public-output'}]}});
 const originalData=clone(native.get('data'));
 originalData.caches.alertNotificationIds=['durable-alert'];

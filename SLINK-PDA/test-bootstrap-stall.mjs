@@ -3,14 +3,14 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 let launcher=fs.readFileSync(new URL('./SLINK_PDA_Dashboard.user.js',import.meta.url),'utf8');
 if(process.argv.includes('--cloudflare')){const {buildCloudflareLauncher}=await import('./build-distribution.mjs');launcher=buildCloudflareLauncher(launcher,'https://slink-test.workers.dev');}
-function fixture(stalledKey){
+function fixture(stalledKey,{indexedDB}={}){
  const saved=new Map([['data',{settings:{theme:'retained'},_savedAt:10}]]),queues=new Map();
- let release,reads=0,executions=0,host=null,active=0,maxActive=0,cancelled=0;
+ let release,reads=0,executions=0,host=null,active=0,maxActive=0,cancelled=0,executedSource;
  const held=new Promise(resolve=>{release=resolve;});
  if(stalledKey==='lock')queues.set('slink-pda-recovered-settings-v2',held);
  const get=async(key,fallback=null)=>{active++;maxActive=Math.max(active,maxActive);try{if(key===stalledKey){reads++;await held;}await new Promise(resolve=>setImmediate(resolve));return saved.get(key)??fallback;}finally{active--;}};
  const context=vm.createContext({console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
-  n:'data',s:'mirror',i:'stats',l:'ui',c:'snoozes',u:'targets',m:'write',a:'host',o:'error',r:'',
+  n:'data',s:'mirror',i:'stats',l:'ui',c:'snoozes',u:'targets',m:'write',a:'host',o:'error',r:'',f:'runtime-cache',indexedDB,
   navigator:{locks:{
    query:async()=>({held:stalledKey==='lock'?[{name:'slink-pda-recovered-settings-v2',clientId:'other-webview'}]:[]}),
    request:(name,options,callback)=>{
@@ -27,15 +27,15 @@ function fixture(stalledKey){
   }},
   PDA_storage:{get,set:async()=>assert.fail('Bootstrap must not overwrite unread native data'),getMany:async keys=>Object.fromEntries(await Promise.all(keys.map(async key=>[key,await get(key)])))},
   localStorage:{getItem:()=>null},document:{getElementById:id=>id==='host'?host:null},
-  PDA_evaluateJavascript:async()=>{executions++;host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}
+  PDA_evaluateJavascript:async source=>{executions++;executedSource=source;host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}
  });
  context.d=new Set(['data','stats','ui','snoozes','targets']);
  vm.runInContext(launcher.slice(launcher.indexOf('function isRecord(value)'),launcher.indexOf('function validBundle(value)')),context);
- // Journal and public stock cache are independent dependencies in this focused fixture.
- context.targetJournal=async()=>({ops:[]});context.stockCatalogTransaction=async()=>null;
+ context.targetJournal=async()=>({ops:[]});
  vm.runInContext(launcher.slice(launcher.indexOf('async function waitUntilReady()'),launcher.indexOf('async function executeBrowserSource('))+launcher.slice(launcher.indexOf('async function executeBundle('),launcher.indexOf('const updateHint='))+launcher.slice(launcher.indexOf('function boundStartup('),launcher.indexOf('async function stageDigest(')),context);
  const bundle={revision:'healthy',runtimeSource:'/* runtime */',addonSources:[]};
- return {context,run:()=>context.executeBundle(bundle),release,reads:()=>reads,executions:()=>executions,cancelled:()=>cancelled,saved,maxActive:()=>maxActive};
+ return {context,run:()=>context.executeBundle(bundle),release,reads:()=>reads,executions:()=>executions,cancelled:()=>cancelled,saved,maxActive:()=>maxActive,
+  bootstrap:()=>JSON.parse(executedSource.match(/^globalThis\.__SLINK_PDA_BOOTSTRAP__=(.*);$/m)[1])};
 }
 for(const [key,label] of [['lock','settings'],['data','settings'],['stats','battle stats'],['ui','window preferences'],['snoozes','alert snoozes']]){
  const f=fixture(key);
@@ -53,6 +53,62 @@ for(const [key,label] of [['lock','settings'],['data','settings'],['stats','batt
  f.release();await new Promise(resolve=>setTimeout(resolve,10));await f.run();await f.run();assert.equal(f.executions(),1,'Late storage recovery must allow exactly one initialization');assert.equal(f.maxActive(),1,'Bootstrap must not overlap requests on the shared PDA storage bridge');
 }
 console.log('Actual launcher bootstrap: settings/stats/preferences/snoozes stalls are classified, retries reuse pending work, recovery preserves settings and initializes once.');
+
+{
+ const openRequest={};
+ const f=fixture('stats',{indexedDB:{open:()=>openRequest}});
+ let now=0,id=0;
+ const timers=new Map();
+ f.context.setTimeout=(run,ms)=>{timers.set(++id,{run,at:now+ms});return id;};
+ f.context.clearTimeout=key=>timers.delete(key);
+ const drain=async()=>{for(let turn=0;turn<16;turn++)await new Promise(resolve=>setImmediate(resolve));};
+ const started=f.run().then(()=>null,error=>error);
+ await drain();
+ assert.equal(f.reads(),1,'The real native bootstrap has reached battle stats');
+ const expire=async at=>{
+  now=at;
+  for(const [key,timer] of [...timers].sort(([,a],[,b])=>a.at-b.at)){
+   if(timer.at<=now&&timers.delete(key)){timer.run();await drain();}
+  }
+ };
+ await expire(7_600);
+ f.release();
+ await drain();
+ await expire(8_000);
+ const error=await started;
+ assert.equal(error,null,error?.message);
+ assert.equal(f.executions(),1,'The dashboard starts even when the public IndexedDB open never resolves');
+ assert.equal(f.bootstrap().data.settings.theme,'retained');
+ assert.equal(f.bootstrap().storageBackend,'pda');
+ assert.equal(f.maxActive(),1,'The native bridge remains serialized');
+ let closed=0;
+ openRequest.result={close:()=>closed++,transaction:()=>assert.fail('An expired cache read must not begin a transaction')};
+ openRequest.onsuccess();
+ assert.equal(closed,1,'A late IndexedDB open is closed');
+ assert.equal(f.executions(),1);
+}
+
+{
+ const openRequest={},readRequest={};
+ const catalog={at:Date.now(),data:{stocks:[{id:1,name:'Fixture stock',acronym:'FIX',bonus:{passive:true}}]}};
+ const transaction={objectStore:()=>({get:key=>{assert.equal(key,'stockCatalog');return readRequest;}})};
+ let closed=0,finishOpening;
+ const opening=new Promise(resolve=>{finishOpening=resolve;});
+ const f=fixture('stats',{indexedDB:{open:()=>{finishOpening();return openRequest;}}});
+ const started=f.run();
+ await opening;
+ openRequest.result={close:()=>closed++,transaction:(_store,mode)=>{assert.equal(mode,'readonly');return transaction;}};
+ openRequest.onsuccess();
+ readRequest.result=catalog;
+ readRequest.onsuccess();
+ transaction.oncomplete();
+ f.release();
+ await started;
+ assert.deepEqual(f.bootstrap().data.caches.stockCatalog,catalog);
+ assert.equal(closed,1);
+ assert.equal(f.executions(),1);
+}
+console.log('The real IndexedDB stock cache can hydrate startup data without gating the dashboard.');
 
 const settingsKey='slink-pda-dashboard:data:v1';
 const mirrorKey='slink-pda-dashboard:data:mirror:v1';
