@@ -212,7 +212,8 @@ const parsed = Number(value);
 return Number.isFinite(parsed) ? parsed : null;
 }
 function companyAddictionPenalty(employee = {}) {
-const value = companyFinite(employee?.effectiveness?.addiction);
+const raw = employee?.effectiveness?.addiction;
+const value = raw == null || raw === '' ? null : companyFinite(raw);
 return value === null ? null : Math.abs(Math.min(0, value));
 }
 function normalizeCompanyEmployee(employee = {}) {
