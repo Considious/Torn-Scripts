@@ -1312,6 +1312,7 @@ monitoring:{ 'faction-officers':settingsSource?.monitoring?.['faction-officers']
 merits:{ refreshMinutes:15, filter:'all', page:1, pageSize:20, pinned:[], ...(settingsSource?.merits || {}) },
 racing:normalizeRacingState(settingsSource?.racing),
 abroadStocks:{ ...(settingsSource?.abroadStocks || {}) },
+apiPriorities:global.SLINK_ACCESS_USAGE?.normalizePriorities(settingsSource?.apiPriorities)??{},
 company:{ enabled:true, addictionThreshold:10, directorThreshold:10, refreshMinutes:15, ...(settingsSource?.company || {}) }
 }
 };
@@ -1757,16 +1758,20 @@ throw error;
 }
 }
 async function requestJsonRaw(url, options = {}) {
-let provider='SLINK';
+let provider='SLINK',host,limited=false;
 try {
- const host=new URL(url).hostname;
+ host=new URL(url).hostname;
  provider=host==='api.torn.com'?'tornApi':host==='ffscouter.com'?'ffscouter':host==='weav3r.dev'?'weaver':host;
  const result=await global.SLINK_CORE.request.withDeadline(
    signal=>requestJsonTransport(url,{...options,signal}),
    {signal:options.signal,timeout:options.timeout,message:options.timeoutMessage}
  );
  return global.SLINK_ERRORS?.annotateBody(result,{provider}) ?? result;
-} catch(error){if(error&&typeof error==='object')error.provider=provider;throw error;}
+ } catch(error){
+  limited=error?.status===429;
+  if(error&&typeof error==='object')error.provider=provider;
+  throw error;
+ } finally { try { noteAccessProvider(host,limited); } catch {} }
 }
 async function requestJsonTransport(url, options = {}) {
 const method = String(options.method || 'GET').toUpperCase();
@@ -1839,7 +1844,7 @@ return task();
 // Public polling consumes forecast capacity before any shared contribution.
 function foregroundApiDemand() {
 const session=validSession('permission');
-const alerts=session&&hasScope('slink.adhd.alerts')?5:0;
+const alerts=session&&dataState.settings.monitoring.alerts!==false&&hasScope('slink.adhd.alerts')?5:0;
 let market=0;
 if(session&&moduleIsActive('market')&&marketWatchLimit()>0){
 const settings=marketSettings();
@@ -1857,7 +1862,8 @@ function contributionCapacity(ledger = readApiLedger()) {
 const contributionCount = ledger.events.filter(event => event.priority === 'contribution').length;
 return {
 available:Math.min(
-Math.max(0, API_LIMIT - CONTRIBUTION_INTERACTIVE_RESERVE - protectedApiCapacity(ledger) - ledger.events.length),
+Math.max(0, API_LIMIT - CONTRIBUTION_INTERACTIVE_RESERVE - protectedApiCapacity(ledger) - ledger.events.length -
+ Math.max(0,apiPriorityOptions(Date.now()).preferred-ledger.events.filter(e=>e.priority==='preferred').length)),
 Math.max(0, CONTRIBUTION_CEILING - contributionCount)
 ),
 count:ledger.events.length,
@@ -1869,6 +1875,33 @@ interactiveReserve:CONTRIBUTION_INTERACTIVE_RESERVE
 }
 const ACCESS_HISTORY_KEY='slink-pda:access-usage:v1';
 const accessTelemetry=global.SLINK_ACCESS_USAGE;
+const ACCESS_PROVIDER_KEY='slink-pda:access-providers:v1';
+let accessProviderHistory=[],accessProviderWriteAt=0;
+try{accessProviderHistory=accessTelemetry.providerPrune(global.SLINK_CORE.browserCache.read(ACCESS_PROVIDER_KEY,[]));}catch{}
+function noteAccessProvider(host,limited){
+ const provider=accessTelemetry.provider(host);
+ if(!provider)return;
+ const at=Date.now();
+ accessProviderHistory.push({provider,at,limited:limited===true});
+ if(at-accessProviderWriteAt<10_000)return;
+ accessProviderHistory=accessTelemetry.providerPrune(accessProviderHistory,at);
+ accessProviderWriteAt=at;
+ global.SLINK_CORE.browserCache.write(ACCESS_PROVIDER_KEY,accessProviderHistory);
+}
+async function saveAccessPriority(change){
+ const previous=dataState.settings.apiPriorities;
+ const next=accessTelemetry.patchPriority(previous,change);
+ dataState.settings.apiPriorities=next;
+ try{await savePdaChanges();}
+ catch(error){if(dataState.settings.apiPriorities===next)dataState.settings.apiPriorities=previous;throw error;}
+ return next;
+}
+function apiPriorityOptions(now){
+ const priorities=dataState.settings.apiPriorities||{};
+ return {limit:API_LIMIT,foreground:foregroundApiDemand(),priorities,
+  preferred:accessTelemetry.preferredTarget(accessHistory,priorities,now),
+  interactive:CONTRIBUTION_INTERACTIVE_RESERVE,ceiling:CONTRIBUTION_CEILING};
+}
 let accessHistory=[];
 let accessHistoryWriteAt=0;
 try{accessHistory=accessTelemetry.prune(global.SLINK_CORE.browserCache.read(ACCESS_HISTORY_KEY, []));}catch{}
@@ -1884,20 +1917,22 @@ function adminMaintenanceBlocked(){
 }
 function accessUsageSnapshot(){
  const ledger=readApiLedger();
- return accessTelemetry.snapshot(ledger.events,accessHistory,{limit:API_LIMIT,cooldownUntil:ledger.cooldownUntil,foreground:foregroundApiDemand(),maintenance:{adminExcluded:adminMaintenanceBlocked()}});
+ return accessTelemetry.snapshot(ledger.events,accessHistory,{...apiPriorityOptions(Date.now()),cooldownUntil:ledger.cooldownUntil,providers:accessProviderHistory,maintenance:{adminExcluded:adminMaintenanceBlocked()}});
 }
 async function reserveTornApi(endpoint = 'unknown', options = {}) {
 const limit = Math.max(1, Math.min(API_LIMIT, Number(options.limit) || API_LIMIT));
 const wait = options.wait !== false;
 const contribution = options.contribution === true || String(options.priority) === 'contribution';
 if(contribution&&adminMaintenanceBlocked()){const error=new Error('Shared maintenance is disabled for admin.* keys.');error.code='SLINK_MAINTENANCE_ADMIN_EXCLUDED';throw error;}
-const priority = contribution ? 'contribution' : ['alerts', 'market', 'high', 'normal', 'low'].includes(String(options.priority)) ? String(options.priority) : 'normal';
+const baseline = contribution ? 'contribution' : ['alerts', 'market', 'high', 'normal', 'low'].includes(String(options.priority)) ? String(options.priority) : 'normal';
 while (true) {
 const reservation = await serializeNetwork(() => withApiLock(() => {
 const now = Date.now();
 const ledger = readApiLedger(now);
-const spare = contributionCapacity(ledger);
-const full = contribution ? spare.available <= 0 : ledger.events.length >= Math.min(limit,Math.max(0,API_LIMIT-protectedApiCapacity(ledger,priority)));
+const policy=apiPriorityOptions(now);
+const selected=accessTelemetry.event({at:now,id:'slink-reservation',script:options.script,priority:baseline,endpoint});
+const priority=accessTelemetry.effectivePriority(selected?.module,baseline,policy.priorities);
+const full=accessTelemetry.slots(ledger.events,priority,policy)<=0 || ledger.events.length>=limit;
 if (ledger.cooldownUntil > now || full) return { waitUntil:Math.max(ledger.cooldownUntil, Number(ledger.events[0]?.at || now) + API_WINDOW_MS + 25) };
 ledger.events.push({
 at:now,
