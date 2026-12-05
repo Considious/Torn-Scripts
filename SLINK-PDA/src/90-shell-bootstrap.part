@@ -927,10 +927,44 @@ document.documentElement.style.overflow = prior === ' ' ? '' : prior;
 delete document.documentElement.dataset[ROOT_OVERFLOW_KEY];
 }
 }
+const chainPrefs=()=>global.SLINK_CHAIN_WATCHER.preferences(dataState.settings.war.chainWatcher);
+const pdaChainToken=()=>{
+  const session=validSession('war')||validSession('permission');
+  return pdaPagePresent&&dataState.settings.monitoring.war!==false&&currentApiKey()&&hasScope('slink.war')
+    ? String(sessionAccountId(session)||'') : '';
+};
+const pdaChainWatcher=global.SLINK_CHAIN_WATCHER.create({
+  themeRoot:shadow, token:pdaChainToken, present:()=>pdaPagePresent,
+  focused:()=>pdaDomActive()&&document.hasFocus(),
+  hidePopout:()=>dashboardOpen||!pdaDomActive(),audible:pdaDomActive,read:fetchPdaWarChain,
+  note:'API timers are estimates. Android or iOS can suspend monitoring in the background. Tap Test siren to enable audio again after reopening PDA.',
+  async claim(key){
+    if(!pdaDomActive())return false;
+    const owner=pdaChainToken();
+    if(!owner)return false;
+    const storageKey='slink-pda:chain-warning:'+owner;
+    const claim=()=>{
+      try{
+        if(localStorage.getItem(storageKey)===key)return false;
+        localStorage.setItem(storageKey,key);
+      }catch{}
+      return true;
+    };
+    return global.navigator?.locks?.request ? global.navigator.locks.request(storageKey,claim) : claim();
+  },
+  async save(value){
+    const old=dataState.settings.war.chainWatcher;
+    dataState.settings.war.chainWatcher=value;
+    try{await savePdaChanges();}
+    catch(error){dataState.settings.war.chainWatcher=old;throw error;}
+    return chainPrefs();
+  }
+});
 function openDashboard() {
 if(typeof refreshPdaTargetRecords==='function')void refreshPdaTargetRecords();
 dashboardOpen = true;
 overlay.hidden = false;
+pdaChainWatcher.sync();
 pdaCompanion?.onVisibility();
 launcher.hidden = true;
 syncPdaChatButtonVisibility();
@@ -942,6 +976,7 @@ global.setTimeout(() => shadow.querySelector('[data-action="close"]')?.focus({ p
 }
 function closeDashboard() {
 dashboardOpen = false;
+pdaChainWatcher.sync();
 host.removeAttribute('data-keyboard-open');
 overlay.hidden = true;
 pdaCompanion?.onVisibility();
@@ -2029,6 +2064,15 @@ if (moduleState.alerts.data && !Array.isArray(dataState.caches.alertNotification
 reconcileAlertNotifications(moduleState.alerts.data);
 writeDataState();
 }
+registerPdaPlugin({
+  id:'chain-watcher',title:'Chain Watcher',shortTitle:'Chain Watcher',scope:'slink.war',
+  render(){
+    if(!shouldRenderPdaModule('chain-watcher'))return;
+    const root=moduleRoot('chain-watcher');
+    if(root&&!root.querySelector('.slink-chain-box'))pdaChainWatcher.mount(root);
+  }
+});
+pdaChainWatcher.apply(chainPrefs());
 startScheduler();
 if (currentApiKey() && termsAccepted('permission')) global.setTimeout(() => void ensureAutomaticPermissionSession(false), 1_000);
 if (dataState.settings.mugging.enabled && hasScope('slink.mugging')) global.setTimeout(() => void runMuggingContribution(true), 3_000);

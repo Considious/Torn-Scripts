@@ -60,6 +60,11 @@ if (attack?.is_ranked_war === true || factionId === Number(active.opponentId)) c
 cache.seen = [...seen].slice(-1000);
 dataState.caches.warPersonalStats = cache;
 }
+const readPdaChain = global.SLINK_CHAIN_WATCHER.createRead();
+function fetchPdaWarChain() {
+const key=currentApiKey();
+return readPdaChain(key,()=>runMonitoredPdaRequest('war',tornJson,global.SLINK_CHAIN_WATCHER.endpoint,'SLINK PDA Chain Watcher',{apiKey:key,wait:false,active:()=>pdaPagePresent&&currentApiKey()===key&&dataState.settings.monitoring.war!==false}));
+}
 async function runMonitoredPdaRequest(module,operation,...args){
 if(dataState.settings.monitoring[module]===false)throw Object.assign(new Error('This module was paused.'),{code:'SLINK_MODULE_PAUSED'});
 return operation(...args);
@@ -139,9 +144,7 @@ logsAt = Date.now();
 }
 let chain = cached?.panelStats?.chain || null;
 try {
-const response = await runMonitoredPdaRequest('war',tornJson,'/v2/faction/chain', 'SLINK PDA War chain');
-const value = response?.chain ?? response;
-chain = { current:Number(value?.current ?? value?.hits ?? value?.length) || 0, target:Number(value?.max ?? value?.target) || 0, secondsLeft:Number(value?.timeout ?? value?.seconds_left ?? value?.time_left) || 0 };
+chain = await fetchPdaWarChain();
 } catch {}
 const personal = dataState.caches.warPersonalStats?.warId === activeWar.warId ? dataState.caches.warPersonalStats : { attacks:0, warAttacks:0 };
 current.data = dataState.caches.war = { at:Date.now(), detectedAt:cached?.activeWar?.warId === activeWar.warId ? Number(cached.detectedAt) || Date.now() : Date.now(), activeWar, snapshot, logs, logsAt, outsideTargets:cached?.outsideTargets || [], panelStats:{ attacks:Number(personal.attacks) || 0, warAttacks:Number(personal.warAttacks) || 0, chain } };

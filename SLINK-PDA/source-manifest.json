@@ -1,13 +1,14 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-db330f234eaff19be2e010b3e7d856b9e5d12ca74ec5bdb96170995b9e2368a6",
+  "revision": "sha256-f2a2689d4346dc89736ab79702a373fdd1d3b76387f1a9145dce10871d0a1153",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
     "src/00-core-values.part",
     "src/00-core-dom.part",
     "src/00-core-cache.part",
+    "src/00-chain-watcher.part",
     "src/00-core-request.part",
     "src/00-access-usage.part",
     "src/00-torn-components.part",
