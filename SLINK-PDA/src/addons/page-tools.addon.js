@@ -7,6 +7,7 @@
   async function profile(force=false){const c=cache();if(!force&&c.context&&Date.now()-c.profileAt<30000)return c.context;if(profileTask)return profileTask;
     profileTask=(async()=>{const body=await api.tornJson('/v2/user?selections=bars,cooldowns,profile','SLINK page tools');const context={life:body.bars?.life||body.life,status:body.profile?.status||body.status,cooldowns:body.cooldowns};Object.assign(cache(),{context,profileAt:Date.now()});return context;})().finally(()=>profileTask=null);return profileTask;}
   const controller=global.SLINK_QOL_UI.create({
+    wheel:api.quickWheel,
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
     save:value=>{const task=queue.then(async()=>{const old={...settings()};Object.assign(settings(),value);try{await api.save();}catch(error){Object.assign(settings(),old);throw error;}});queue=task.catch(()=>{});return task;},
     bindMuggingScoreSwitch(input,onError){

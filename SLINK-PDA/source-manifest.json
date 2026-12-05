@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-bee209c8748b06a53a32e5d5def73a26639e2e69f0b7b655a16e6b058c3b1e0c",
+  "revision": "sha256-db330f234eaff19be2e010b3e7d856b9e5d12ca74ec5bdb96170995b9e2368a6",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -88,6 +88,9 @@
     },
     {
       "source": "src/addons/qol-core.js"
+    },
+    {
+      "source": "src/addons/quick-wheel.js"
     },
     {
       "source": "src/addons/qol-ui.js"

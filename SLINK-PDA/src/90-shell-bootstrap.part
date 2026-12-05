@@ -2203,6 +2203,18 @@ inlineStatus:()=>{
 accountId:()=>sessionAccountId(validSession('permission')),
 clientVersion:global.__SLINK_PDA_BOOTSTRAP__?.clientVersion||'',
 releaseInfo:async()=>{const c=pdaPluginCache('releaseInfo',{});if(c.at&&Date.now()-c.at<(c.value?.error?300000:21600000))return c.value;let value;try{value=await requestJson(URLS.permission+'/api/releases');if(value?.schema!==1)throw Error('Release information unavailable.');}catch{value={schema:1,error:'Update information is temporarily unavailable.'};}c.value=value;c.at=Date.now();return value;},
+quickWheel:Object.freeze({
+  themeRoot:()=>shadow,
+  loadCatalog:()=>requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/stickers/catalog.json',{timeout:8000}),
+  openModule(id){
+    const tab=id==='page-tools'?'pageTools':id;
+    if(!canAccessModule(tab))throw Error('This SLINK module is unavailable on your account.');
+    const page=tab==='war'?'combat':tab==='market'?'efficiency':'quality-of-life';
+    selectPage(page,false);
+    selectSubpage(page==='quality-of-life'?'qualityOfLife':page,tab);
+    openDashboard();
+  }
+}),
 register:registerPdaPlugin,
 moduleMonitoringEnabled,
 shouldRender:shouldRenderPdaModule,
