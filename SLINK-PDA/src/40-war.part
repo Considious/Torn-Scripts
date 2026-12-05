@@ -658,6 +658,48 @@ writeDataState();
 crimeUniqueRefreshBusy = false;
 }
 }
+function tradeEventRows(events, since, now = Date.now()) {
+  if (!since || !events || typeof events !== 'object') return [];
+  const rows = Array.isArray(events) ? events.map(event => [event?.id, event]) : Object.entries(events);
+  const newest = new Map();
+  for (const [id, row] of rows) {
+    const at = Number(row?.timestamp) * 1000;
+    if (!/^[\w-]{1,80}$/.test(String(id || '')) || !Number.isFinite(at) || at <= since
+        || at < now - 2 * 60 * 60_000 || at > now + 5_000 || typeof row.event !== 'string') continue;
+    const raw = row.event.slice(0, 4096);
+    const text = raw.replace(/<[^<>]*>/g, '').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim();
+    const match = /^[\w-]+(?:\s*\[\d+\])? has (initiated a trade|accepted the trade)(?=\s|[.!]|$)/i.exec(text);
+    if (!match) continue;
+    const accepted = match[1].toLowerCase().startsWith('accepted');
+    let href = 'https://www.torn.com/trade.php';
+    for (const link of raw.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+      const value = (link[1] ?? link[2]).replace(/&amp;|&#38;/gi, '&');
+      try {
+        const url = new URL(value, href), params = new URLSearchParams(url.hash.slice(1) || url.search);
+        const tradeId = params.get('ID') ?? params.get('id');
+        if (url.origin === 'https://www.torn.com' && url.pathname === '/trade.php'
+            && params.get('step') === 'view' && /^\d{1,12}$/.test(tradeId || '')) {
+          href += '#step=view&ID=' + tradeId;
+          break;
+        }
+      } catch {}
+    }
+    newest.set(id, { id:'tradeEvent:'+id, at, detectedAt:now, title:accepted?'Trade accepted':'New trade request',
+      detail:accepted?'The other player accepted. Open Torn to review the trade.':'Another player opened a trade with you.',
+      links:[['Open trade',href]] });
+  }
+  return [...newest.values()].sort((a,b)=>b.at-a.at);
+}
+
+function updateTradeEvents(previous, events, since, now) {
+  if (!since) return [];
+  const rows = new Map();
+  for (const row of [...(Array.isArray(previous) ? previous : []), ...tradeEventRows(events,since,now)]) {
+    if (!rows.has(row.id) && row.at > since && row.at >= now - 2 * 60 * 60_000) rows.set(row.id,row);
+  }
+  return [...rows.values()].sort((a,b)=>b.at-a.at).slice(0,100);
+}
+
 function alertRows(snapshot) {
 const body = snapshot?.body || {};
 const fetchedAt = Number(snapshot?.at) || 0;
@@ -691,6 +733,12 @@ const timerEnd = Number(dataState.settings.alerts.timer24EndsAt) || 0;
 const crimeProgress = crimeUniqueProgressRowsPda(({id})=>dataState.settings.alerts.enabledTypes?.[id]!==false);
 const crimeById = Object.fromEntries(crimeProgress.map(progress => [progress.id, progress]));
 const searchOpportunities = crimeById.searchCashUnique ? searchForCashOpportunitiesPda(crimeById.searchCashUnique.skill) : [];
+if (dataState.settings.alerts.enabledTypes?.tradeUpdates === true && Number(dataState.settings.alerts.tradeUpdatesSince) > 0) {
+for (const alert of snapshot?.tradeEvents || []) {
+if (alert.at > Number(dataState.settings.alerts.tradeUpdatesSince) && alert.detectedAt >= Date.now() - 15 * 60_000)
+add(alert.id,true,alert.title,alert.detail,alert.links);
+}
+}
 add('timer24', timerEnd > 0 && timerEnd <= Date.now(), '24-hour timer finished', 'Your countdown has finished. Dismiss it or start another timer.');
 add('drugCooldown', drug === 0, 'Drug cooldown is clear', 'You can take a drug now.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
 add('medicalCooldown', medical === 0, 'Medical cooldown is clear', 'Fill a blood bag or use medical supplies.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
@@ -962,12 +1010,23 @@ const selections = 'bars,cooldowns,travel,education,organizedcrime,refills,missi
 const day = utcDay();
 const reset = day * 86_400_000;
 const energyObservedAt = Date.now();
-const [body, cityResult] = await Promise.all([
-runMonitoredPdaRequest('alerts',tornJson,`/v2/user?selections=${selections}`, 'SLINK PDA efficiency alerts', {priority:'alerts'}),
+const tradeUpdates = dataState.settings.alerts.enabledTypes?.tradeUpdates === true;
+let tradeEventsUnavailable = false;
+const fetchAlerts = includeEvents => runMonitoredPdaRequest('alerts',tornJson,
+`/v2/user?selections=${selections}${includeEvents ? ',events' : ''}`, 'SLINK PDA efficiency alerts', {priority:'alerts'});
+const [combined, cityResult] = await Promise.all([
+fetchAlerts(tradeUpdates).catch(error=>{
+if (!tradeUpdates || ![4,16].includes(error.tornCode)) throw error;
+tradeEventsUnavailable = true;
+return fetchAlerts(false);
+}),
 runMonitoredPdaRequest('alerts',tornJson,'/v2/user/personalstats?stat=cityitemsbought', 'SLINK PDA city item total', {priority:'alerts'})
 .then(value => ({ value }))
 .catch(error => ({ error }))
 ]);
+const {events, ...body} = combined;
+const tradeEvents = updateTradeEvents(cached?.tradeEvents,events,
+tradeUpdates ? dataState.settings.alerts.tradeUpdatesSince : 0,energyObservedAt);
 let currentBought = finite(cached?.cityTotal);
 let resetBought = cached?.cityDay === day && Number(cached?.cityBaselineVersion) === 2 ? finite(cached.cityAtReset) : null;
 let cityError = cityResult.error ? errorMessage(cityResult.error) : '';
@@ -1001,7 +1060,7 @@ crimeCache.lastError = '';
 dataState.caches.crimeUniques = { ...(dataState.caches.crimeUniques || {}), lastError:errorMessage(crimeError), lastErrorAt:Date.now() };
 }
 current.data = dataState.caches.alerts = {
-at:Date.now(), energyObservedAt, body, stockCatalog,
+at:Date.now(), energyObservedAt, body, stockCatalog, tradeEvents,
 cityDay:cityError ? Number(cached?.cityDay) || day : day,
 cityBaselineVersion:2,
 cityTotal:currentBought,
@@ -1009,7 +1068,8 @@ cityAtReset:resetBought,
 cityBought:currentBought !== null && resetBought !== null ? Math.max(0, currentBought - resetBought) : finite(cached?.cityBought),
 cityShops
 };
-current.error = cityError ? `City item reminder: ${cityError}` : '';
+current.error = [cityError ? `City item reminder: ${cityError}` : '',
+tradeUpdates && (tradeEventsUnavailable || !events) ? 'Trade updates are unavailable. Personal events require a Limited or higher Torn API key.' : ''].filter(Boolean).join(' · ');
 endStackIfSpent(current.data);
 reconcileAlertNotifications(current.data);
 writeDataState();

@@ -1316,6 +1316,7 @@ const enabled = action === 'alerts-enable-all';
 const types = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
 for (const definition of PDA_ALERT_TYPES) if (isPdaCrimeAlert(definition.id) === (activeModuleName() === 'crimes')) types[definition.id] = enabled;
 dataState.settings.alerts.enabledTypes = types;
+dataState.settings.alerts.tradeUpdatesSince = types.tradeUpdates ? (dataState.settings.alerts.tradeUpdatesSince || Date.now()) : 0;
 reconcileAlertNotifications(moduleState.alerts.data);
 await savePdaChanges();
 renderAlerts();
@@ -1805,6 +1806,7 @@ const id = String(event.target.dataset.alertType || '');
 if (PDA_ALERT_TYPES.some(definition => definition.id === id)) {
 dataState.settings.alerts.enabledTypes = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
 dataState.settings.alerts.enabledTypes[id] = event.target.checked === true;
+if (id === 'tradeUpdates') dataState.settings.alerts.tradeUpdatesSince = event.target.checked ? Date.now() : 0;
 if (PDA_ALERT_TYPES.find(definition => definition.id === id)?.mode === 'live') {
 dataState.caches.crimeUniques = { ...(dataState.caches.crimeUniques || {}), nextLiveAt:0 };
 }

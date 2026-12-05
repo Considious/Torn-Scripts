@@ -123,6 +123,7 @@ const PDA_ALERT_TYPES = Object.freeze([
 { id:'raceOrFly', label:'Start a race or take a flight', group:'Travel & racing' },
 { id:'landing', label:'Landing soon', group:'Travel & racing' },
 { id:'missions', label:'Unfinished missions', group:'Daily activity' },
+{ id:'tradeUpdates', label:'Trade updates (Torn events)', group:'Daily activity', defaultEnabled:false },
 { id:'cityItems', label:'Buy 100 city items', group:'Daily activity' },
 { id:'organizedCrime', label:'Join an organized crime', group:'Daily activity' },
 { id:'education', label:'Start an education course', group:'Daily activity' },
@@ -1976,7 +1977,7 @@ if (!url.searchParams.has('comment')) url.searchParams.set('comment', comment);
 await reserveTornApi(url.pathname+url.search,{...options,script:options.script||comment});
 if(options.active && !options.active()) return null;
 const result = await requestJson(url.href, { headers:{ Authorization:`ApiKey ${key}` } });
-if (result?.error) throw new Error(result.error.message || result.error.error || 'Torn API request failed.');
+if (result?.error) throw Object.assign(new Error(result.error.message || result.error.error || 'Torn API request failed.'), { tornCode:Number(result.error.code) });
 return result;
 }
 
