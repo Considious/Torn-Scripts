@@ -1372,27 +1372,27 @@ const ff = finite(member?.fairFight ?? member?.fair_fight);
 const estimate = finite(member?.battleStatsEstimate ?? member?.battle_stats_estimate ?? member?.bs_estimate);
 const profile = profileUrl(id);
 const attack = attackUrl(id);
-const details = [attackLink(attack), `Status: ${escapeHtml(status)} / ${escapeHtml(activity)}`];
+const details = [attackLink(attack), `Status: ${escapeChatText(status)} / ${escapeChatText(activity)}`];
 if (/hospital/i.test(status) && warStatusSeconds(member)) {
 const readyAt = warTctTime(Number(member?.statusUntil ?? member?.status?.until));
 details.push(`Hospital: ${duration(warStatusSeconds(member))}${readyAt ? ` / ready ${readyAt} TCT` : ''}`);
 }
 const statusDescription = String(member?.statusDescription ?? member?.status?.description ?? '').trim();
-if (statusDescription && statusDescription.toLowerCase() !== status.toLowerCase()) details.push(`Status detail: ${escapeHtml(statusDescription)}`);
+if (statusDescription && statusDescription.toLowerCase() !== status.toLowerCase()) details.push(`Status detail: ${escapeChatText(statusDescription)}`);
 if (estimate !== null) details.push(`Estimated BS: ${number(estimate)}`);
 if (ff !== null) details.push(`FF: ${number(ff, 2)}`);
-const name = escapeHtml(member?.name || `Player ${id}`);
+const name = member?.name || `Player ${id}`;
 return `${chatLink(`${name} [${id}]`, profile)} - ${details.join(' - ')}`;
 }
 function warRetalCallout(retal) {
 const id = Number(retal?.attackerId) || 0;
 const name = String(retal?.attackerName || `Player ${id}`);
-const defender = escapeHtml(retal?.defenderName || `Player ${retal?.defenderId || '?'}`);
-const status = escapeHtml(retal?.attackerStatus || retal?.attackerActivity || 'Unknown');
+const defender = escapeChatText(retal?.defenderName || `Player ${retal?.defenderId || '?'}`);
+const status = escapeChatText(retal?.attackerStatus || retal?.attackerActivity || 'Unknown');
 const profile = profileUrl(id);
 const attack = attackUrl(id);
 const stats = [finite(retal?.fairFight) !== null ? `FF ${number(retal.fairFight, 2)}${retal.fairFightStale ? ' (cached estimate)' : ''}` : '', finite(retal?.battleStatsEstimate) !== null ? `~${number(retal.battleStatsEstimate)} total` : ''].filter(Boolean).join(' | ') || 'N/A';
-return `🚨 Retaliation: Please Hospitalize 🚨<br>⚫ ${chatLink(name, profile)} [${id}] - ${attackLink(attack)} - (Stats: ${escapeHtml(stats)})<br>Attacked: ${defender} • Status: ${status}`;
+return `🚨 Retaliation: Please Hospitalize 🚨<br>⚫ ${chatLink(name, profile)} [${id}] - ${attackLink(attack)} - (Stats: ${escapeChatText(stats)})<br>Attacked: ${defender} • Status: ${status}`;
 }
 function warInsideGate(targetId) {
 const data = moduleState.war.data || {};

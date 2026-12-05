@@ -202,11 +202,11 @@ const rows = [];
 const market = result.market?.listings?.[0];
 if (watch.marketEnabled && market && market.price <= watch.maxPrice) {
 const href = itemMarketUrl(watch.itemId, market.price);
-rows.push({ id:`market:${watch.uid}`, watchUid:watch.uid, source:'Item Market', itemId:watch.itemId, itemName:name, price:market.price, quantity:market.quantity, shopSellPrice:item.shopSellPrice || 0, href, detail:`${marketMoney(market.price)}${market.quantity ? ` × ${number(market.quantity)}` : ''} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Item Market | ${escapeHtml(name)} | ${marketMoney(market.price)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${sellText}` : ''} | ${chatLink('Open Item Market', href)}` });
+rows.push({ id:`market:${watch.uid}`, watchUid:watch.uid, source:'Item Market', itemId:watch.itemId, itemName:name, price:market.price, quantity:market.quantity, shopSellPrice:item.shopSellPrice || 0, href, detail:`${marketMoney(market.price)}${market.quantity ? ` × ${number(market.quantity)}` : ''} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Item Market | ${escapeChatText(name)} | ${marketMoney(market.price)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Item Market', href)}` });
 }
 const best = new Map();
 for (const listing of result.bazaar?.listings || []) if (!best.has(listing.sellerId) || listing.price < best.get(listing.sellerId).price) best.set(listing.sellerId, listing);
-if (watch.bazaarEnabled) for (const listing of [...best.values()].filter(row => row.price <= watch.maxPrice).slice(0, 5)) rows.push({ id:`bazaar:${watch.uid}:${listing.sellerId}`, watchUid:watch.uid, source:'Bazaar', itemId:watch.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Bazaar | ${escapeHtml(name)} | ${marketMoney(listing.price)} | ${escapeHtml(listing.sellerName)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${sellText}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
+if (watch.bazaarEnabled) for (const listing of [...best.values()].filter(row => row.price <= watch.maxPrice).slice(0, 5)) rows.push({ id:`bazaar:${watch.uid}:${listing.sellerId}`, watchUid:watch.uid, source:'Bazaar', itemId:watch.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Bazaar | ${escapeChatText(name)} | ${marketMoney(listing.price)} | ${escapeChatText(listing.sellerName)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
 return rows;
 });
 if (settings.weaverPricelistEnabled) for (const priceItem of weaverPricelistItems(runtime.weaverPricelist?.items || [])) {
@@ -219,7 +219,7 @@ for (const listing of result.bazaar?.listings || []) if (!best.has(listing.selle
 for (const listing of [...best.values()].slice(0, 5)) {
 const maxPrice = weaverPricelistTarget(priceItem, listing.quantity);
 if (!(maxPrice > 0) || listing.price > maxPrice) continue;
-rows.push({ id:`bazaar:weaver-pricelist:${priceItem.itemId}:${listing.sellerId}`, watchUid:'', source:'Weaver Pricelist', itemId:priceItem.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · Weaver target ${marketMoney(maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Weaver Pricelist | ${escapeHtml(name)} | ${marketMoney(listing.price)} | ${escapeHtml(listing.sellerName)} | target ${marketMoney(maxPrice)}${sellText ? ` | shop sell ${sellText}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
+rows.push({ id:`bazaar:weaver-pricelist:${priceItem.itemId}:${listing.sellerId}`, watchUid:'', source:'Weaver Pricelist', itemId:priceItem.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · Weaver target ${marketMoney(maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Weaver Pricelist | ${escapeChatText(name)} | ${marketMoney(listing.price)} | ${escapeChatText(listing.sellerName)} | target ${marketMoney(maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
 }
 }
 const unique = new Map();
@@ -703,8 +703,11 @@ if(backup.startsWith('SLINK Backup'))return (value===null?'N/A — unverified':n
 if (value === null) return 'N/A — unverified';
 return number(value, 2) + (row?.fairFightStale ? ' (cached estimate)' : '');
 }
+function escapeChatText(value) {
+return escapeHtml(value).replaceAll('&#39;', "'");
+}
 function chatLink(label, href) {
-return normalizeChatHtml(`<a href="${escapeHtml(href)}">${escapeHtml(label)}</a>`);
+return normalizeChatHtml(`<a href="${escapeHtml(href)}">${escapeChatText(label)}</a>`);
 }
 function attackLink(href) {
 return chatLink('【ATTACK】', href);
