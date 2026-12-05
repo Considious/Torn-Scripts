@@ -2330,6 +2330,18 @@ save:savePdaChanges,
 listen:listenPdaAction,
 hasScope,
 ensurePermission:ensurePermissionSession,
+quickWheel:Object.freeze({
+  themeRoot:()=>shadow,
+  loadCatalog:()=>requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/stickers/catalog.json',{timeout:8000}),
+  openModule(id){
+    const tab=id==='page-tools'?'pageTools':id;
+    if(!canAccessModule(tab))throw Error('This SLINK module is unavailable on your account.');
+    const page=tab==='war'?'combat':tab==='market'?'efficiency':'quality-of-life';
+    selectPage(page,false);
+    selectSubpage(page==='quality-of-life'?'qualityOfLife':page,tab);
+    openDashboard();
+  }
+}),
 loadStickerCatalog:()=>{
   if(!moduleMonitoringEnabled('chat')||!hasScope('slink.qol.chat'))throw Error('Chat permission is required to preview stickers.');
   return requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/stickers/catalog.json',{timeout:8000,timeoutMessage:'Slinkmotes catalog timed out. Retry Search.'});
