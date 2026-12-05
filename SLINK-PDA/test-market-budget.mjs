@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import {extractFunction,fragments,read} from './test-support/runtime.mjs';
 const core='src/00-runtime-core.part';
 test('PDA reserves active watch demand and gives alerts first priority',()=>{
- const now=Date.now(),c=vm.createContext({Date,API_LIMIT:60,CONTRIBUTION_CEILING:40,CONTRIBUTION_INTERACTIVE_RESERVE:10,validSession:()=>true,hasScope:()=>true,moduleIsActive:()=>true,marketWatchLimit:()=>5,marketSettings:()=>({enabled:true,listedItemsEnabled:true,watches:Array.from({length:5},()=>({enabled:true,maxPrice:100,marketEnabled:true}))})});
+ const now=Date.now(),c=vm.createContext({Date,API_LIMIT:60,CONTRIBUTION_CEILING:40,CONTRIBUTION_INTERACTIVE_RESERVE:10,apiPriorityOptions:()=>({preferred:0}),dataState:{settings:{monitoring:{}}},validSession:()=>true,hasScope:()=>true,moduleIsActive:()=>true,marketWatchLimit:()=>5,marketSettings:()=>({enabled:true,listedItemsEnabled:true,watches:Array.from({length:5},()=>({enabled:true,maxPrice:100,marketEnabled:true}))})});
  for(const n of ['foregroundApiDemand','protectedApiCapacity','contributionCapacity'])vm.runInContext(extractFunction(n,core),c);
  const ledger={events:[]};assert.equal(c.protectedApiCapacity(ledger,'normal'),15);assert.equal(c.protectedApiCapacity(ledger,'market'),5);assert.equal(c.protectedApiCapacity(ledger,'alerts'),0);assert.equal(c.contributionCapacity(ledger).available,35);
  ledger.events=Array.from({length:35},()=>({at:now,priority:'contribution'}));assert.equal(c.contributionCapacity(ledger).available,0);
@@ -23,6 +23,7 @@ test('PDA waiting reservations do not hold the queue against general alerts',asy
  c.readApiLedger=()=>c.ledger;c.writeApiLedger=x=>{c.ledger=x;};
  vm.runInContext(read('src/00-access-usage.part'),c);
  c.accessTelemetry=c.SLINK_ACCESS_USAGE;
+ c.apiPriorityOptions=()=>({limit:60,foreground:{market:10,alerts:5},priorities:{},preferred:0});
  c.noteAccessRequest=()=>{};
  vm.runInContext(extractFunction('reserveTornApi',core),c);
  const waiting=c.reserveTornApi('/normal');for(let i=0;i<20&&!wake;i++)await new Promise(setImmediate);assert.equal(typeof wake,'function');

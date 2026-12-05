@@ -4,9 +4,7 @@ function updateAccessUsage(){
  if(!dashboardOpen||!pdaDomActive()||activeModuleName()!=='access')return;
  const panel=moduleRoot('access')?.querySelector('[data-access-usage]');
  if(!panel)return;
- const expanded=panel.querySelector('details')?.open;
- const summary=accessTelemetry.html(accessUsageSnapshot());
- if(panel.accessSummary!==summary){panel.accessSummary=summary;panel.innerHTML=summary;if(expanded)panel.querySelector('details').open=true;}
+ accessTelemetry.render(panel,accessUsageSnapshot(),saveAccessPriority);
  accessUsageTimer=global.setTimeout(updateAccessUsage,10000);
 }
 document.addEventListener('visibilitychange',updateAccessUsage);
@@ -14,6 +12,7 @@ function renderAccess() {
 if (!shouldRenderPdaModule('access')) return;
 const root = moduleRoot('access');
 if (!root) return;
+const usagePanel=root.querySelector('[data-access-usage]');
 const permission = validSession('permission');
 const accepted = ['permission', 'leveling', 'war'].every(termsAccepted);
 root.innerHTML = `<div class="grid">
@@ -63,6 +62,7 @@ ${moduleState.access.notice ? moduleMessage(moduleState.access.notice, 'ready') 
 <article class="card wide"><div data-kal-settings></div></article>
 <article class="card wide" data-access-usage aria-label="Torn API usage"></article>
 </div>`;
+if(usagePanel)root.querySelector('[data-access-usage]').replaceWith(usagePanel);
 global.SLINK_PDA_KAL?.renderAccess(moduleRoot('access'));
 updateAccessUsage();
 applyPermissionGates();
