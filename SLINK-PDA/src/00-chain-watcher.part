@@ -1,0 +1,276 @@
+(function installChainWatcher(global) {
+  'use strict';
+  const endpoint = '/v2/faction/chain';
+  const interval = 30_000;
+  const maxAge = 90_000;
+  const nativeSelector = '#barChain,#chain-bar,[data-testid="chain-bar"],[class*="chain-bar__"],[class*="chainBar__"]';
+  const clamp = (value, fallback, min, max) => {
+    const number = value === '' || value == null ? NaN : Number(value);
+    return Number.isFinite(number) ? Math.max(min,Math.min(max,Math.floor(number))) : fallback;
+  };
+  function preferences(value) {
+    value ||= {};
+    return {
+      enabled:value.enabled===true, popout:value.popout!==false, siren:value.siren===true,
+      minHits:clamp(value.minHits,50,1,100_000), seconds:clamp(value.seconds,90,5,300)
+    };
+  }
+  function fromApi(payload, at=Date.now()) {
+    const value=payload?.chain??payload;
+    const count=value?.current??value?.hits??value?.length;
+    if(count==null||!Number.isFinite(Number(count)))throw Error('Torn did not return a chain snapshot.');
+    const current=clamp(count,0,0,100_000);
+    const secondsLeft=clamp(value.timeout??value.seconds_left??value.time_left,0,0,86_400);
+    return {id:String(value.id??value.chain_id??'').slice(0,30),current,
+      target:clamp(value.max??value.target,0,0,100_000),secondsLeft,at,
+      until:at+secondsLeft*1000,cooldownUntil:(Number(value.cooldown)||0)*1000,source:'api'};
+  }
+  function fromText(text, at=Date.now()) {
+    const count=String(text).match(/\b([\d,]+)\s*\/\s*([\d,]+)\b/);
+    const time=String(text).match(/\b(\d{1,2}):([0-5]\d)\b/);
+    if(!count||!time)return null;
+    const secondsLeft=Number(time[1])*60+Number(time[2]);
+    const current=Number(count[1].replaceAll(',','')),target=Number(count[2].replaceAll(',',''));
+    if(!Number.isSafeInteger(current)||!Number.isSafeInteger(target)||current>100_000||target>100_000||secondsLeft>300)return null;
+    return {current,target,secondsLeft,until:at+secondsLeft*1000,at,source:'dom'};
+  }
+  function liveDom(dom, now) {
+    // A visible idle bar stays at 00:00. An active timer should keep ticking.
+    return Boolean(dom && (dom.secondsLeft===0 || now-dom.at<=5_000));
+  }
+  function reading(api, dom, now=Date.now()) {
+    const value=liveDom(dom,now)?dom:api&&now-api.at<=maxAge?api:null;
+    if(!value)return null;
+    const remaining=value.cooldownUntil>now?0:Math.max(0,Math.ceil((value.until-now)/1000));
+    return {...value,remaining,active:remaining>0&&value.current>0};
+  }
+  function warning(value,prefs) {
+    return Boolean(value?.active&&value.current>=prefs.minHits&&value.remaining<=prefs.seconds);
+  }
+  function windowKey(value, previous, api) {
+    if(!value?.active)return '';
+    // Use the same identity when switching sources during the same hit window.
+    const id=/^\d+$/.test(String(value.id||api?.id||''))?(value.id||api.id):'live';
+    if(previous?.count===value.current&&Math.abs(previous.until-value.until)<=8_000)return previous.key;
+    return id+':'+value.current+':'+Math.round(value.until/10_000);
+  }
+  function createRead() {
+    let record;
+    return async (owner, request, now=Date.now())=>{
+      if(record?.owner!==owner)record={owner,requested:false};
+      const state=record;
+      if(state.pending)return state.pending;
+      if(state.requested&&now-state.requestedAt<interval){
+        if(state.problem)throw state.problem;
+        return state.value;
+      }
+      state.requested=true;
+      state.requestedAt=now;
+      state.pending=Promise.resolve().then(request).then(payload=>{
+        const value=fromApi(payload);
+        state.value=value;state.problem=null;return value;
+      }).catch(error=>{state.problem=error;throw error;}).finally(()=>{state.pending=null;});
+      return state.pending;
+    };
+  }
+
+  const styleText=`
+    .slink-chain-box{color:var(--slink-text,var(--s-text,#edf4fc));background:var(--slink-panel-bg,var(--s-panel,#121b25));
+      border:1px solid var(--slink-border,var(--s-border,#485d73));border-radius:10px;padding:10px;font:13px/1.3 system-ui,sans-serif}
+    .slink-chain-popout{position:fixed;inset:auto auto max(68px,calc(env(safe-area-inset-bottom) + 52px)) max(12px,env(safe-area-inset-left));
+      z-index:2147482999;width:min(205px,calc(100vw - 26px));box-sizing:border-box;box-shadow:0 4px 21px #0007}
+    .slink-chain-box[hidden]{display:none!important}
+    .slink-chain-box[data-danger="true"]{border-color:#ee764c;box-shadow:0 0 0 2px #ee764c55}
+    .slink-chain-header,.slink-chain-status{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .slink-chain-header strong{font-weight:650}.slink-chain-status{margin-block:4px;font-variant-numeric:tabular-nums;font-weight:650}
+    .slink-chain-box small{display:block;line-height:1.25}.slink-chain-box button{cursor:pointer;color:inherit}
+    .slink-chain-popout button{min-width:36px;min-height:38px;padding:3px 6px;border:1px solid var(--slink-border,var(--s-border,#485d73));
+      border-radius:6px;background:var(--slink-bg-control,var(--s-control,#223140))}
+    .slink-chain-fields{display:grid;gap:7px;margin:8px 0}.slink-chain-fields label{display:flex;gap:8px;align-items:center;justify-content:space-between}
+    .slink-chain-fields input[type=number]{width:7ch}.slink-chain-box p{margin:6px 0}
+  `;
+  function create(options) {
+    const doc=options.document||global.document;
+    let prefs=preferences(), api=null, dom=null, prior=null, announced='', problem='', loading=false;
+    let nextPoll=0, generation=0, panel, popout, mainView, popupControl, timer, activeToken;
+    let audio;
+    const element=(tag,text='',attrs={})=>{
+      const el=doc.createElement(tag);
+      el.textContent=text;
+      for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value);
+      return el;
+    };
+    function button(text,fn,attrs){
+      const el=element('button',text,{type:'button',...attrs});
+      el.addEventListener('click',event=>{if(event.isTrusted)void fn();});
+      return el;
+    }
+    function view(root,popup=false) {
+      const status=element('div','',{class:'slink-chain-status'});
+      const count=element('span'), clock=element('span'), source=element('small');
+      status.append(count,clock);
+      const header=element('div','',{class:'slink-chain-header'});
+      header.append(element('strong','Chain Watcher'));
+      if(popup)header.append(button('×',async()=>{
+        try{await save({...prefs,popout:false});if(popupControl)popupControl.checked=false;}
+        catch{source.textContent='Could not hide the watcher. Try again.';}
+      },{'aria-label':'Hide Chain Watcher pop-out'}));
+      root.append(header,status,source);
+      return {root,count,clock,source};
+    }
+    function fmt(seconds){return Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');}
+    function updateView(view,value,danger){
+      if(!view)return;
+      view.root.dataset.danger=String(danger);
+      const count=value?.current?value.current.toLocaleString()+(value.target?' / '+value.target.toLocaleString():''):'';
+      const cooldown=!value?.active&&value?.cooldownUntil>Date.now();
+      view.count.textContent=cooldown?'Cooldown':count||'—';
+      view.clock.textContent=value?.active?fmt(value.remaining):cooldown?fmt(Math.ceil((value.cooldownUntil-Date.now())/1000)):'—';
+      view.source.textContent=!prefs.enabled?'Monitoring off'
+        :!activeToken?'Verify War access or resume War in Access.'
+        :value?.active?(danger?'Chain at risk · ':'')+(value.source==='dom'?'Torn page timer':'API estimate · '+Math.max(0,Math.floor((Date.now()-value.at)/1000))+'s old')
+        :problem||(!value?'Waiting for fresh chain data':value.current&&value.secondsLeft>0?'Timer elapsed · awaiting Torn':'No active chain');
+    }
+    function play(){
+      if(options.play)return options.play();
+      if(!audio||audio.state!=='running')return;
+      const oscillator=audio.createOscillator(), gain=audio.createGain(), start=audio.currentTime;
+      oscillator.type='triangle';oscillator.connect(gain);gain.connect(audio.destination);
+      oscillator.frequency.setValueAtTime(470,start);
+      oscillator.frequency.linearRampToValueAtTime(850,start+.3);
+      oscillator.frequency.linearRampToValueAtTime(470,start+.65);
+      gain.gain.setValueAtTime(.09,start);
+      gain.gain.exponentialRampToValueAtTime(.001,start+.72);
+      oscillator.start();oscillator.stop(start+.75);
+    }
+    async function armAudio(){
+      if(options.play)return;
+      const Audio=global.AudioContext||global.webkitAudioContext;
+      if(!Audio)throw Error('Siren playback is unavailable in this WebView.');
+      audio ||=new Audio();
+      await audio.resume();
+    }
+    async function announce(key){
+      if(!prefs.siren||options.audible?.()===false||key===announced||(!options.play&&audio?.state!=='running'))return;
+      announced=key;
+      const ticket=generation;
+      try{
+        const allowed=!options.claim||await options.claim(key);
+        if(allowed&&ticket===generation&&prefs.enabled&&prefs.siren&&options.audible?.()!==false&&activeToken&&prior?.key===key)await play();
+      }catch{ /* Keep visual warnings available when audio fails. */ }
+    }
+    function observeDom(now) {
+      if(!options.focused()){dom=null;return;}
+      for(const node of doc.querySelectorAll(nativeSelector)){
+        if(!node.getClientRects().length)continue;
+        const count=node.querySelector('[class*="barValue___"]')?.textContent;
+        const time=node.querySelector('[class*="barTimeLeft___"]')?.textContent;
+        const lines=count!=null&&time!=null ? count+' '+time
+          : [node.getAttribute('aria-label'), ...Array.from(node.querySelectorAll('p'),el=>el.textContent),node.textContent].join(' ');
+        const value=fromText(lines,now);
+        if(!value)continue;
+        if(!dom||dom.current!==value.current||dom.target!==value.target||dom.secondsLeft!==value.secondsLeft)dom=value;
+        return;
+      }
+      dom=null;
+    }
+    function syncToken(){
+      const token=options.token();
+      if(token!==activeToken){
+        activeToken=token;generation++;api=null;dom=null;prior=null;announced='';problem='';nextPoll=0;loading=false;
+      }
+    }
+    function render(){
+      if(prefs.enabled&&activeToken&&prefs.popout&&!options.hidePopout()){
+        if(!popout){
+          const style=element('style',styleText);
+          const box=element('aside','',{class:'slink-chain-box slink-chain-popout','aria-label':'Chain Watcher pop-out'});
+          popout=view(box,true);popout.style=style;options.themeRoot.append(style,box);
+        }
+        popout.root.hidden=false;
+      }else if(popout)popout.root.hidden=true;
+      const now=Date.now();
+      if(prefs.enabled&&activeToken)observeDom(now);
+      const value=prefs.enabled&&activeToken?reading(api,dom,now):null;
+      const danger=warning(value,prefs);
+      const key=windowKey(value,prior,api);
+      prior=key?{key,count:value.current,until:value.until}:null;
+      if(danger&&key)void announce(key);
+      updateView(mainView,value,danger);
+      updateView(popout,value,danger);
+    }
+    async function tick() {
+      syncToken();render();
+      if(liveDom(dom,Date.now())){
+        nextPoll=0;
+        return;
+      }
+      if(!prefs.enabled||!activeToken||loading||Date.now()<nextPoll||!options.present())return;
+      const ticket=generation;
+      loading=true;
+      nextPoll=Date.now()+(options.focused()?interval:60_000);
+      try{const result=await options.read();if(ticket===generation){api=result;problem='';}}
+      catch{if(ticket===generation)problem='Torn chain API unavailable · check War access or API capacity.';}
+      finally{if(ticket===generation){loading=false;render();}}
+    }
+    function apply(value){
+      const next=preferences(value), enabling=next.enabled&&!prefs.enabled;
+      if(!next.enabled&&prefs.enabled){generation++;loading=false;api=null;dom=null;prior=null;announced='';problem='';}
+      prefs=next;
+      if(enabling)nextPoll=0;
+      if(prefs.enabled||panel)void tick();
+      else if(popout)popout.root.hidden=true;
+      if(!prefs.enabled&&timer){global.clearInterval(timer);timer=null;}
+      if(prefs.enabled&&!timer)timer=global.setInterval(()=>void tick(),1000);
+    }
+    async function save(value){
+      apply(await options.save(preferences(value)));
+    }
+    function mount(root){
+      panel=root;root.replaceChildren(element('style',styleText));
+      const box=element('div','',{class:'slink-chain-box'});
+      mainView=view(box);root.append(box);
+      const editor=element('div','',{class:'slink-chain-fields'});
+      const field=(text,type,value,limits={})=>{
+        const label=element('label',text),input=element('input','',{type,...limits});
+        if(type==='checkbox')input.checked=value;else input.value=String(value);
+        label.append(input);editor.append(label);return input;
+      };
+      const enabled=field('Monitor chain','checkbox',prefs.enabled);
+      const popup=field('Show compact pop-out','checkbox',prefs.popout);
+      popupControl=popup;
+      const siren=field('Play siren','checkbox',prefs.siren);
+      const hits=field('Minimum hits','number',prefs.minHits,{min:1,max:100000});
+      const seconds=field('Warn at seconds left','number',prefs.seconds,{min:5,max:300});
+      const editorStatus=element('p','',{role:'status'});
+      editor.append(button('Test siren',async()=>{
+        try{await armAudio();await play();editorStatus.textContent='Siren test played.';}
+        catch{editorStatus.textContent='Siren playback is unavailable.';}
+      }));
+      const applyButton=button('Save Chain Watcher',async()=>{
+        try{
+          applyButton.disabled=true;
+          // Resume the PDA audio context as part of the user gesture.
+          const audioReady=siren.checked?armAudio().then(()=>true,()=>false):Promise.resolve(true);
+          await save({enabled:enabled.checked,popout:popup.checked,siren:siren.checked,minHits:hits.value,seconds:seconds.value});
+          hits.value=String(prefs.minHits);seconds.value=String(prefs.seconds);
+          editorStatus.textContent=await audioReady?'Chain Watcher saved.':'Chain Watcher saved. Siren playback is unavailable.';
+        }catch{editorStatus.textContent='Could not save Chain Watcher settings. Try again.';}
+        finally{applyButton.disabled=false;}
+      });
+      box.append(editor,applyButton,editorStatus,element('small',options.note||
+        'API timers are estimates. Background tabs can update more slowly; monitoring ends when the Torn page closes.'));
+      syncToken();render();
+    }
+    const onWake=()=>{if(options.focused()&&nextPoll>Date.now()+interval)nextPoll=Date.now();void tick();};
+    doc.addEventListener('visibilitychange',onWake);
+    global.addEventListener('focus',onWake);
+    global.addEventListener('pageshow',onWake);
+    return {apply,mount,sync:()=>{syncToken();render();},stop(){
+      generation++;global.clearInterval(timer);popout?.root.remove();popout?.style.remove();
+      doc.removeEventListener('visibilitychange',onWake);global.removeEventListener('focus',onWake);global.removeEventListener('pageshow',onWake);
+      if(audio)void audio.close().catch(()=>{});
+    }};
+  }
+  global.SLINK_CHAIN_WATCHER=Object.freeze({endpoint,interval,preferences,fromApi,fromText,reading,warning,createRead,create});
+})(globalThis);
