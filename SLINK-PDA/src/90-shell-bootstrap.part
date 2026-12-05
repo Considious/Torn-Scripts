@@ -2242,7 +2242,7 @@ inlineStatus:()=>{
   return {owner:session.userId,expiresAt:session.expiresAt,canVirus:hasScope('slink.adhd.alerts'),canCompany:hasScope('slink.qol.company'),canWar:hasScope('slink.war'),
     alerts:hasScope('slink.adhd.alerts')&&user===Number(session.userId)?a:null,
     company:hasScope('slink.qol.company')&&c?.userId===Number(session.userId)?c:null,
-    war:hasScope('slink.war')&&String(w?.activeWar?.warId).startsWith('rw_'+Number(session.factionId)+'_')?{...w.activeWar,detectedAt:w.at}:null};
+    war:hasScope('slink.war')&&Number(session.factionId)>0&&String(w?.activeWar?.warId).startsWith('rw_'+Number(session.factionId)+'_')?{...w.activeWar,detectedAt:w.at}:null};
 },
 accountId:()=>sessionAccountId(validSession('permission')),
 clientVersion:global.__SLINK_PDA_BOOTSTRAP__?.clientVersion||'',
