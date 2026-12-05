@@ -733,6 +733,84 @@
     });
   }
 
+  // The wheel shares the native chat adapter, but queues outside the composer.
+  const wheelChats = {
+    buttons() {
+      if (!enabled || !activity.eligible()) return [];
+      return macros.filter(macro => macro.enabled && scopeUsesChat(macro.scope))
+        .map(({id, label}) => ({id, label}));
+    },
+    focused(composer) {
+      if (!enabled || !activity.eligible() || !composer?.matches?.('#chatRoot textarea')) return null;
+      const root = chatContextFor(composer);
+      if (!root?.isConnected || !root.closest('#chatRoot') || isNewsletterRoot(root)
+          || !chatHeader(root) || contextComposer(root) !== composer || composer.disabled || composer.readOnly
+          || composer.closest('[hidden], [aria-hidden="true"]') || !composer.getClientRects().length
+          || getComputedStyle(composer).visibility !== 'visible') return null;
+      const id = contextId(root), nativeTitle = contextTitle(root);
+      const title = contextType(root) === 'company' && nativeTitle === 'Private chat' ? 'Company' : nativeTitle;
+      if (!title || title === 'Private chat') return null;
+      return {root, composer, id, title, nativeTitle};
+    },
+    targets(id) {
+      if (!this.buttons().some(button => button.id === id)) return [];
+      const targets = [...document.querySelectorAll('#chatRoot textarea')].map(composer => this.focused(composer))
+        .filter(chat => chat && eligibleMacros(chat.root).some(macro => macro.id === id));
+      // A generic or duplicated name is insufficient to identify a recipient.
+      if (new Set(targets.map(chat => chat.title)).size !== targets.length)
+        throw Error('More than one chat has the same name. Close the extra chat and try again.');
+      return targets;
+    },
+    prepare(id, target) {
+      const current = this.focused(target.composer);
+      if (!current || current.root !== target.root || current.id !== target.id || current.title !== target.title)
+        throw Error('This chat changed. Choose a chat again.');
+      const macro = eligibleMacros(target.root).find(macro => macro.id === id);
+      if (!macro) throw Error('This saved chat button is unavailable here.');
+      const raw = normalizeAnchorHrefs(expandMessageTemplate(macro.message));
+      const message = globalThis.SLINK_NORMALIZE_CHAT_HTML(raw).replace(/\r\n?/g, '\n');
+      if (profileTokenPresent(message)) throw Error('Open the player profile and try again.');
+      if (playerBazaarTokenPresent(message)) throw Error('Open the player bazaar and try again.');
+      if (!message.trim()) throw Error('This saved chat button has no message.');
+      return {...current, macroId:id, message, url:location.href};
+    },
+    valid(ticket) {
+      if (location.href !== ticket.url) return false;
+      try { return this.prepare(ticket.macroId, ticket).message === ticket.message; }
+      catch { return false; }
+    },
+    async send(ticket, current, event) {
+      if (!event?.isTrusted || !current() || !this.valid(ticket))
+        throw Error('The chat or message changed. Queue it again.');
+      if (sending) throw Error('A chat message is already sending.');
+      const {root, composer, message} = ticket;
+      if (contextContent(root, composer)) throw Error('This chat has a draft. Send or clear it before using the wheel.');
+      const button = contextSendButton(root, composer);
+      const label = button?.getAttribute('aria-label') || button?.getAttribute('title') || button?.textContent;
+      if (!button?.isConnected || !root.contains(button) || !(/^send(?: message)?$/i.test(label?.trim() || '')
+          || button.matches('[type="submit"], [class*="sendButton___"]') || button.querySelector('svg[viewBox="0 0 18 18"]')))
+        throw Error('Torn’s Send button is unavailable.');
+      sending = true;
+      try {
+        setComposerContent(composer, message);
+        const ready = await waitForEnabledSend(button);
+        if (!ready || !current() || !this.valid(ticket) || contextSendButton(root, composer) !== button
+            || !button.isConnected || button.disabled || button.getAttribute('aria-disabled') === 'true'
+            || contextContent(root, composer) !== message)
+          throw Error('The chat changed, confirmation expired, or Torn’s Send button is unavailable.');
+        button.click();
+      } catch (error) {
+        if (composer.isConnected && chatContextFor(composer) === root && contextId(root) === ticket.id
+            && contextTitle(root) === ticket.nativeTitle && contextContent(root, composer) === message)
+          setComposerContent(composer, '');
+        throw error;
+      } finally {
+        sending = false;
+      }
+    }
+  };
+  globalThis.SLINK_WHEEL_CHAT = Object.freeze(wheelChats);
+
   function armMacro(macro, root, composer) {
     clearArmed();
     const rawMessage = normalizeAnchorHrefs(expandMessageTemplate(macro.message));

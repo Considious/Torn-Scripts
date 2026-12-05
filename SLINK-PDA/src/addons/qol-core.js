@@ -42,7 +42,7 @@
       const name=text(raw.name,40),icon=nested?'':wheelIcon(raw.icon),type=raw.type;
       if(type==='wheel'&&!nested)return {type,name:name||'Links',icon,slots:six(raw.slots,true)};
       if(type==='module'&&Object.hasOwn(wheelModules,raw.target))return {type,name,icon,target:raw.target};
-      if(type==='saved'&&text(raw.target,80))return {type,name,icon,target:text(raw.target,80)};
+      if((type==='saved'||type==='chat')&&text(raw.target,80))return {type,name,icon,target:text(raw.target,80)};
       if(type==='link'&&typeof raw.target==='string'&&raw.target.trim()){
         const target=safeUrl(raw.target.trim());
         if(target)return {type,name,icon,target};
