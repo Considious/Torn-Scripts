@@ -15,6 +15,43 @@
     return (d==='O'||d===r||r==='AB')&&(donor.endsWith('-')||recipient.endsWith('+'));
   }
   function safeUrl(value){try{const u=new URL(String(value||''),'https://www.torn.com');return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}}
+  const wheelModules = Object.freeze({
+    'page-tools':'Page tools', war:'War', market:'Market', racing:'Racing',
+    museums:'Museums', company:'Company', chat:'Chat'
+  });
+  const wheelLocations = Object.freeze({
+    '/index.php':'Home', '/item.php':'Items', '/city.php':'City', '/properties.php':'Properties',
+    '/factions.php':'Faction', '/travelagency.php':'Travel Agency', '/imarket.php':'Item Market',
+    '/shops.php?step=bitsnbobs':"Bits 'n' Bobs", '/shops.php?step=pharmacy':'Pharmacy',
+    '/shops.php?step=bigals':'Big Al’s', '/shops.php?step=jewelry':'Jewelry'
+  });
+  function wheelIcon(value){
+    return typeof value==='string'&&/^assets\/stickers\/(?:gobfather|jack-o-slink)\/[a-z0-9-]+\.[a-f0-9]{64}\.(?:png|gif|webp)$/.test(value)?value:'';
+  }
+  function wheelHotkey(value){
+    const key=typeof value?.key==='string'?value.key.toLowerCase():'';
+    const {ctrl=false,alt=false,shift=false,meta=false}=value||{};
+    if(!/^[a-z0-9]$/.test(key)||![ctrl,alt,shift,meta].every(x=>typeof x==='boolean')||!(ctrl||alt||meta))return null;
+    // PDA's existing dashboard shortcut is shared across both clients for consistent bindings.
+    return key==='s'&&alt&&shift&&!ctrl&&!meta?null:{key,ctrl,alt,shift,meta};
+  }
+  function normalizeWheel(input){
+    const text=(value,max)=>String(value??'').trim().slice(0,max);
+    function slot(raw, nested=false){
+      if(!raw)return null;
+      const name=text(raw.name,40),icon=nested?'':wheelIcon(raw.icon),type=raw.type;
+      if(type==='wheel'&&!nested)return {type,name:name||'Links',icon,slots:six(raw.slots,true)};
+      if(type==='module'&&Object.hasOwn(wheelModules,raw.target))return {type,name,icon,target:raw.target};
+      if(type==='saved'&&text(raw.target,80))return {type,name,icon,target:text(raw.target,80)};
+      if(type==='link'&&typeof raw.target==='string'&&raw.target.trim()){
+        const target=safeUrl(raw.target.trim());
+        if(target)return {type,name,icon,target};
+      }
+      return null;
+    }
+    const six=(list,nested=false)=>Array.from({length:6},(_,index)=>slot(list?.[index],nested));
+    return {enabled:input?.enabled===true,hotkey:wheelHotkey(input?.hotkey),slots:six(input?.slots)};
+  }
   function normalize(input={}){
     const favorites=[];const seen=new Set();
     for(const row of Array.isArray(input.favorites)?input.favorites:[]){
@@ -29,7 +66,7 @@
       links.push({id,href,name:String(row.name||'Link').slice(0,60),newTab:row.newTab===true});if(links.length>=30)break;
     }
     return {enabled:input.enabled!==false,timers:input.timers!==false,hideBazaarDescription:input.hideBazaarDescription===true,quickItems:input.quickItems!==false,customLinks:input.customLinks!==false,effects:input.effects!==false,values:input.values!==false,
-      bloodType:blood(input.bloodType),favorites,links,version:1};
+      bloodType:blood(input.bloodType),favorites,links,wheel:normalizeWheel(input.wheel),version:1};
   }
   function favoriteKey(row){return row.source+':'+row.id;}
   function addFavorite(settings,row){const next=normalize(settings);if(!next.favorites.some(x=>favoriteKey(x)===favoriteKey(row)))next.favorites.push(row);return normalize(next);}
@@ -105,5 +142,5 @@
   }
   function catalog(body){const raw=body?.items;const rows=Array.isArray(raw)?raw:Object.entries(raw||{}).map(([id,row])=>({...row,id:row.id||id}));return rows.filter(x=>x&&Number(x.id)>0).map(x=>({id:String(x.id),name:String(x.name||''),type:String(x.type||''),effect:(Array.isArray(x.effect)?perkText(x.effect).join(' '):String(x.effect||x.description||'')).slice(0,1400),price:finite(x.value?.market_price??x.market_value??x.marketPrice??x.price),shopSellPrice:finite(x.shopSellPrice)}));}
   function versionCompare(a,b){const parse=v=>/^\d+(?:\.\d+){1,3}$/.test(String(v||''))?String(v).split('.').map(Number):null;const x=parse(a),y=parse(b);if(!x||!y)return null;for(let i=0;i<4;i++){const n=(x[i]||0)-(y[i]||0);if(n)return Math.sign(n);}return 0;}
-  global.SLINK_QOL=Object.freeze({BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
+  global.SLINK_QOL=Object.freeze({BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
 })(globalThis);

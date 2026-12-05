@@ -2,7 +2,112 @@
  'use strict';
  const G=60_000,H=60*G,MAX=6000;
  const names={access:'Access',alerts:'Efficiency alerts',market:'Market Watch',mugging:'Mugging',leveling:'Leveling',war:'War',bounties:'Bounties',targets:'Target List',merits:'Merits',faction:'Faction tools',travel:'Travel tools',racing:'Racing',company:'Company',crimes:'Crime helpers',stats:'Player Stats',intelligence:'Player intelligence',qol:'Page Tools',money:'Money & Property',stocks:'Stocks',bank:'Bank',missions:'Mission Rewards',events:'Events',museums:'Museums',officers:'Faction Officers',rooms:'Faction Rooms',shared:'Shared data',maintenance:'SLINK Maintenance',legacy:'Earlier client version',external:'Other scripts'};
- const priorities={high:'Direct / urgent',alerts:'Critical alerts',market:'Market checks',normal:'Normal',low:'Background',contribution:'Shared maintenance'};
+ const priorities={high:'Direct / urgent',alerts:'Critical alerts',market:'Market checks',normal:'Normal',low:'Background',preferred:'Preferred',deferred:'Deferred',contribution:'Shared maintenance'};
+ const preferenceNames={preferred:'Prefer',normal:'Normal',deferred:'Defer'};
+ const selectable=Object.keys(names).filter(key=>!['access','alerts','market','maintenance','external','legacy','shared'].includes(key));
+ const providerHosts={'ffscouter.com':'FFScouter','weav3r.dev':'Weaver','yata.yt':'YATA','prombot.co.uk':'Prombot','torn-intel.com':'Torn Intel','droqsdb.com':'DROQS','api.kalends.dev':'KAL','api.giphy.com':'GIPHY','chatsticker.com':'ChatSticker'};
+ const providerNames=new Set(Object.values(providerHosts));
+ function provider(host){return Object.hasOwn(providerHosts,host)?providerHosts[host]:null;}
+ function providerPrune(history,now=Date.now()){
+  return (Array.isArray(history)?history:[]).filter(e=>e?.at>now-H&&e.at<=now&&providerNames.has(e.provider)).slice(-MAX);
+ }
+ function normalizePriorities(value){
+  return Object.fromEntries(selectable.flatMap(module=>{
+   const priority=Object.hasOwn(value??{},module)?value[module]:null;
+   return priority==='normal'||priority==='preferred'||priority==='deferred'?[[module,priority]]:[];
+  }));
+ }
+ function patchPriority(current,{module,priority}={}){
+  if(!selectable.includes(module)||(!Object.hasOwn(preferenceNames,priority)&&priority!=='auto'))throw Error('Choose a module and a supported priority.');
+  const next=normalizePriorities(current);
+  if(priority==='auto')delete next[module];else next[module]=priority;
+  return next;
+ }
+ function effectivePriority(module, baseline, preferences={}){
+  // Preserve explicit urgent, reserved and contribution calls.
+  if(baseline==='preferred'||baseline==='deferred')baseline='normal';
+  if(!['normal','low'].includes(baseline))return baseline;
+  return selectable.includes(module)&&Object.hasOwn(preferenceNames,preferences[module])?preferences[module]:baseline;
+ }
+ function plannedDemand(history,settings,now){
+  const demand={};
+  for(const e of history){
+   if(e.at<=now-5*G||e.module==='external')continue;
+   const p=effectivePriority(e.module,e.priority,settings);
+   const row=demand[e.module]??={};
+   row[p]=(row[p]||0)+1;
+  }
+  return Object.fromEntries(Object.entries(demand).map(([module,rows])=>[module,Object.fromEntries(
+   Object.entries(rows).map(([p,count])=>[p,Math.ceil(count/5)]))]));
+ }
+ function preferredTarget(history,settings,now){
+  // Only reserve for preferred modules with recently observed work.
+  let recent=0;
+  for(const e of history)if(e.at>now-5*G&&settings[e.module]==='preferred'&&['normal','low','preferred','deferred'].includes(e.priority))recent++;
+  return Math.min(6,Math.ceil(recent/5));
+ }
+ function criticalHeadroom(events,foreground,priority){
+  const alerts=Math.max(0,(foreground.alerts||0)-events.filter(e=>e.priority==='alerts').length);
+  const market=Math.max(0,(foreground.market||0)-events.filter(e=>e.priority==='market'||/^\/v2\/market(?:\/|\?|$)/.test(e.endpoint)).length);
+  return priority==='alerts'?0:priority==='market'?alerts:alerts+market;
+ }
+ function slots(events,priority,info){
+  const {limit,foreground={},preferred=0,interactive=10,ceiling=40}=info;
+  let reserved=criticalHeadroom(events,foreground,priority);
+  if(priority==='normal'||priority==='low'||priority==='deferred'||priority==='contribution'){
+   reserved+=Math.max(0,preferred-events.filter(e=>e.priority==='preferred').length);
+  }
+  if(priority==='deferred')reserved+=4;
+  if(priority==='contribution'){
+   if(info.adminExcluded)return 0;
+   return Math.max(0,Math.min(limit-events.length-reserved-interactive,ceiling-events.filter(e=>e.priority==='contribution').length));
+  }
+  return Math.max(0,limit-events.length-reserved);
+ }
+ function forecast(events,history,info,now){
+  const configured=normalizePriorities(info.priorities);
+  const demand=plannedDemand(history,configured,now);
+  // Current protected demand supplements the recent baseline even before the first call.
+  const options={...info,preferred:preferredTarget(history,configured,now),adminExcluded:info.maintenance?.adminExcluded===true};
+  const order=['alerts','market','high','preferred','normal','low','deferred','contribution'];
+  const pending={...demand};
+  for(const module of ['alerts','market']){
+   const priority=module;
+   const already=events.filter(e=>e.priority===priority||(priority==='market'&&/^\/v2\/market(?:\/|\?|$)/.test(e.endpoint))).length;
+   const remaining=Math.max(0,(info.foreground?.[module]||0)-already);
+   if(remaining)pending[module]={...pending[module],[priority]:Math.max(remaining,pending[module]?.[priority]||0)};
+  }
+  function simulate(initial){
+   const sample=initial.slice(),rows={};
+   for(const priority of order)for(const [module,counts] of Object.entries(pending)){
+    const expected=counts[priority]||0;
+    if(!expected)continue;
+    const admitted=info.cooldownUntil>now?0:Math.min(expected,slots(sample,priority,options));
+    for(let n=0;n<admitted;n++)sample.push({priority,endpoint:''});
+    const row=rows[module]??={expected:0,admitted:0};
+    row.expected+=expected;row.admitted+=admitted;
+   }
+   return rows;
+  }
+  const pressure=events.slice(), stressAt=Math.ceil(info.limit*.9);
+  while(pressure.length<stressAt)pressure.push({priority:'external',endpoint:''});
+  const rows=simulate(events), stressed=simulate(pressure);
+  for(const [module,row] of Object.entries(rows))row.stressedDelayed=row.expected-stressed[module].admitted;
+  return {rows,preferredReserved:Math.max(0,options.preferred-events.filter(e=>e.priority==='preferred').length),
+   protectedReserved:criticalHeadroom(events,info.foreground||{},'normal'),
+   maintenanceAvailable:info.cooldownUntil>now?0:slots(events,'contribution',options),
+   cooldownMs:Math.max(0,(info.cooldownUntil||0)-now),configured};
+ }
+ function summarizeProviders(observed,tornMinute,tornFive,now){
+  const rows={'Torn':{minute:tornMinute,estimate:Math.round(tornFive/5*10)/10,limited:0}};
+  for(const name of providerNames)rows[name]={minute:0,estimate:0,limited:0};
+  for(const e of providerPrune(observed,now)){
+   if(e.at>now-G){rows[e.provider].minute++;if(e.limited===true)rows[e.provider].limited++;}
+   if(e.at>now-5*G)rows[e.provider].estimate++;
+  }
+  for(const [name,row] of Object.entries(rows))if(name!=='Torn')row.estimate=Math.round(row.estimate/5*10)/10;
+  return rows;
+ }
  function safeEndpoint(value){
   const raw=String(value||''),s=raw.split(/[?#]/,1)[0].replace(/^https:\/\/api\.torn\.com/i,'');
   const safeSegments=new Set('user faction market torn key company property racing basic profile personalstats battlestats bars cooldowns events education organizedcrime organizedcrimes travel stocks skills crimes bounties awards medals honors inventory workstats perks merits weaponexp attacks attacksfull revives members wars rankedwars rankedwarreport warfareranked news armory armoury items itemmarket pointsmarket bazaar timestamp lookup info races racingrecords refills reports calendar jobpoints ammo itemmods money bank properties property gym gyms icons job positions employees stocktransactions enlistedcars networth factions chains chain logs donator organizedcrime'.split(' '));
@@ -58,7 +163,9 @@
    op.calls++;op.lastAt=Math.max(op.lastAt,e.at);
   }
   for(const e of shared)(breakdown[e.module]??={minute:0,hour:0,lastAt:0,operations:{}}).minute++;
-  return {minute:shared.length,last5:local.filter(e=>e.at>now-5*G).length,lastHour:local.length,
+  const last5=local.filter(e=>e.at>now-5*G).length;
+  return {minute:shared.length,last5,lastHour:local.length,
+   plan:forecast(recent||[],local,info,now),providers:summarizeProviders(info.providers,shared.length,last5,now),
    limit:info.limit,constrained:info.cooldownUntil>now||shared.length>=info.limit,foreground:info.foreground||{},maintenance:info.maintenance||{},breakdown};
  }
  const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -74,8 +181,63 @@
    (lead?'<p>Largest identified user module: '+esc(names[lead[0]])+' · '+lead[1].minute+'/min</p>':'')+
    '<div style="overflow:auto"><table style="width:100%"><thead><tr><th>Module</th><th>Last minute</th><th>Local hour</th></tr></thead><tbody>'+(rows.map(([k,v])=>line(k,v)).join('')||'<tr><td colspan="3">No recent requests observed.</td></tr>')+'</tbody></table></div>'+
    '<p>Forecast capacity: Alerts '+Number(demand.alerts||0)+' · Market Watch '+Number(demand.market||0)+' requests/min. These estimates change with enabled watches and activity.</p>'+
+   forecastHtml(data)+
    '<details><summary>Priority and advanced diagnostics</summary><p>Alerts and Market Watch have protected capacity. Direct and normal work can proceed ahead of waiting maintenance.</p>'+
    (details.length?'<ul>'+details.map(([k,op,v])=>'<li>'+esc(names[k])+' → '+esc(op)+' · '+v.calls+' · '+esc(priorities[v.priority]||'Normal')+' · last '+esc(new Date(v.lastAt).toLocaleTimeString())+'</li>').join('')+'</ul>':'<p>No local operation history yet.</p>')+'</details>';
  }
- g.SLINK_ACCESS_USAGE=Object.freeze({event,prune,snapshot,html,endpoint:safeEndpoint});
+ function forecastHtml(data){
+  const plan=data.plan;
+  if(!plan)return '';
+  const rows=Object.entries(plan.rows).sort((a,b)=>(b[1].expected-b[1].admitted)-(a[1].expected-a[1].admitted)||b[1].expected-a[1].expected);
+  const providers=Object.entries(data.providers||{}).sort((a,b)=>(b[1].estimate-a[1].estimate));
+  const reason=plan.cooldownMs?'Torn cooldown · '+Math.ceil(plan.cooldownMs/1000)+'s. Requests wait until it ends.':
+   rows.some(([,row])=>row.admitted<row.expected)?'A burst at current usage would delay the work listed below.':'Forecast work fits in current capacity.';
+  return '<h3>Next-burst forecast</h3><p>'+reason+'</p><p>Protected slots ahead of ordinary work: '+plan.protectedReserved+
+   ' · Preferred slots: '+plan.preferredReserved+' · Maintenance slots available now: '+plan.maintenanceAvailable+'</p>'+
+   '<p>Estimated from the last 5 minutes and upcoming protected demand. The 90% scenario adds hypothetical traffic if current usage is lower. Delayed calls can wait or retry on the module’s next cycle.</p>'+
+   '<div style="overflow:auto"><table style="width:100%"><thead><tr><th>Module</th><th>Priority</th><th>Expected</th><th>Fits now</th><th>Delayed now</th><th>Delayed at 90%</th></tr></thead><tbody>'+
+   (rows.map(([k,v])=>'<tr><th scope="row">'+esc(names[k])+'</th><td>'+esc(k==='maintenance'?'Spare only':k==='alerts'||k==='market'?'Protected':preferenceNames[plan.configured[k]]||'Default')+'</td><td>'+v.expected+'</td><td>'+v.admitted+'</td><td>'+(v.expected-v.admitted)+'</td><td>'+v.stressedDelayed+'</td></tr>').join('')||'<tr><td colspan="6">Waiting for recent module activity.</td></tr>')+
+   '</tbody></table></div><h3>Provider demand</h3><p>The Torn minute includes compatible scripts. Five-minute rates and other providers show requests observed on this client. A dash means no traffic was observed. Third-party quotas are separate.</p>'+
+   '<div style="overflow:auto"><table style="width:100%"><thead><tr><th>Provider</th><th>Last minute</th><th>Estimated / min</th><th>Rate-limited / min</th></tr></thead><tbody>'+
+   providers.map(([name,row])=>'<tr><th scope="row">'+esc(name)+'</th><td>'+(row.minute||'—')+'</td><td>'+(row.estimate||'—')+'</td><td>'+(name==='Torn'?(plan.cooldownMs?'Cooldown':'—'):(row.limited||'—'))+'</td></tr>').join('')+'</tbody></table></div>';
+ }
+ const panels=new WeakMap();
+ function render(root,data,save){
+  let state=panels.get(root);
+  if(!state||!state.summary.isConnected){
+   const doc=root.ownerDocument;
+   const summary=doc.createElement('div'), form=doc.createElement('div');
+   form.dataset.uiExplicitCommit='true';
+   form.innerHTML='<h3>Module priorities</h3><p>Prefer sets aside capacity for recently active modules. Defer leaves four additional calls for other work. Alerts, Market Watch and direct urgent requests keep their protections.</p>'+
+    '<label>Module <select aria-label="Module priority target" data-ui-autosave="true">'+selectable.map(key=>'<option value="'+key+'">'+esc(names[key])+'</option>').join('')+'</select></label> '+
+    '<label>Priority <select aria-label="Module priority" data-ui-autosave="true"><option value="auto">Default</option>'+
+    Object.entries(preferenceNames).map(([k,v])=>'<option value="'+k+'">'+v+'</option>').join('')+'</select></label> <span role="status"></span>';
+   const [module,priority]=form.querySelectorAll('select'),status=form.querySelector('[role=status]');
+   state={summary,form,module,priority,status,config:{},saving:false};
+   const apply=()=>{priority.value=state.config[module.value]||'auto';};
+   module.addEventListener('change',apply);
+   priority.addEventListener('change',async event=>{
+    if(!event.isTrusted||state.saving)return;
+    state.saving=true;module.disabled=priority.disabled=true;
+    try{
+     const next=await save({module:module.value,priority:priority.value});
+     state.config=normalizePriorities(next);status.textContent='Saved.';
+    }catch{status.textContent='Priority could not be saved. Try again.';}
+    finally{state.saving=false;module.disabled=priority.disabled=false;apply();}
+   });
+   root.replaceChildren(form,summary);
+   panels.set(root,state);
+  }
+  if(!state.saving){
+   state.config=normalizePriorities(data.plan?.configured);
+   state.priority.value=state.config[state.module.value]||'auto';
+  }
+  const text=html(data);
+  if(state.text===text)return;
+  const open=state.summary.querySelector('details')?.open;
+  state.summary.innerHTML=text;
+  if(open)state.summary.querySelector('details').open=true;
+  state.text=text;
+ }
+ g.SLINK_ACCESS_USAGE=Object.freeze({event,prune,snapshot,html,render,provider,providerPrune,patchPriority,normalizePriorities,effectivePriority,preferredTarget,slots,endpoint:safeEndpoint});
 })(globalThis);

@@ -12,6 +12,7 @@
   }
   const bazaarQuote=global.SLINK_BAZAAR_PRICING.create(path=>api.tornJson(path,'SLINK Bazaar pricing', { priority:'high' }));
   const controller=global.SLINK_QOL_UI.create({
+    wheel:api.quickWheel,
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
     save:value=>{const task=queue.then(async()=>{const old={...settings()};Object.assign(settings(),value);try{await api.save();}catch(error){Object.assign(settings(),old);throw error;}});queue=task.catch(()=>{});return task;},
     bindMuggingScoreSwitch(input,onError){
