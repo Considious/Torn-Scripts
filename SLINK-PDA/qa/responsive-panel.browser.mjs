@@ -18,13 +18,51 @@ try{
  await page.addScriptTag({content:runtime});for(const addon of manifest.startupAddons)await page.addScriptTag({content:fs.readFileSync(new URL(addon.source,base),'utf8')});
  const host=page.locator('#slink-pda-dashboard-host');await page.evaluate(()=>SLINK_PDA_DASHBOARD.open());await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout);
  const chooser=host.locator('[data-panel-layout]');const menu=host.locator('[data-layout-selector]');if(await menu.isVisible()&&await menu.getAttribute('aria-expanded')==='false')await menu.click();await host.locator('[data-page="access"]').click();await page.waitForTimeout(50);assert.equal(await chooser.inputValue(),'automatic');
+ async function menuGeometry(){
+  return host.evaluate(element=>{
+   const root=element.shadowRoot;
+   const part=selector=>root.querySelector(selector);
+   const active=part('[data-page-panel]:not([hidden])');
+   const menu=part('[data-layout-selector]');
+   const mainNav=part('.primary-nav');
+   const tabs=active.querySelector('.subnav');
+   const heading=active.querySelector('.page-head');
+   const box=element=>element.getBoundingClientRect();
+   const tab=tabs.querySelector('button:not([hidden])');
+   const hit=box(tab);
+   return {selectorBottom:box(menu).bottom,mainTop:box(mainNav).top,mainBottom:box(mainNav).bottom,
+    tabsTop:box(tabs).top,tabsBottom:box(tabs).bottom,headingTop:box(heading).top,
+    hitOwnsTab:root.elementFromPoint(hit.x+hit.width/2,hit.y+hit.height/2)?.closest('button')===tab};
+  });
+ }
  async function choose(value){await chooser.selectOption(value);await page.waitForFunction(value=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout===(value==='automatic'?'standard':value),value);}
  async function openCombat(){const nav=host.locator('[data-layout-selector]');if(await nav.isVisible()&&await nav.getAttribute('aria-expanded')==='false')await nav.click();await host.locator('[data-page="combat"]').click();await host.locator('[data-combat-tab="leveling"]').click();await page.waitForTimeout(60);}
  await choose('standard');await page.setViewportSize({width:1366,height:768});await openCombat();await page.screenshot({path:`${output}/slink-layout-standard-1366x768.png`});
- await page.setViewportSize({width:1280,height:720});await host.locator('[data-page="access"]').click();await choose('compact');await openCombat();await page.screenshot({path:`${output}/slink-layout-compact-1280x720.png`});
+ await page.setViewportSize({width:1280,height:720});await host.locator('[data-page="access"]').click();await choose('compact');await openCombat();
+ const compact=await menuGeometry();
+ assert.ok(compact.headingTop>=compact.mainBottom-1,'Compact navigation consumes its own space above the dashboard');
+ await page.screenshot({path:`${output}/slink-layout-compact-1280x720.png`});
  await host.locator('[data-page="access"]').click();await choose('super-compact');await page.setViewportSize({width:390,height:600});await openCombat();
  await page.evaluate(()=>{window.fixtureAlerts=[{id:'fixtureAlerts:one',title:'Fixture alert',detail:'Active',links:[]}];SLINK_PDA_PLUGIN_API.register({id:'fixtureAlerts',title:'Fixture Alerts',alerts:()=>fixtureAlerts,render(){}});SLINK_PDA_PLUGIN_API.alertsChanged();});
  const selector=host.locator('[data-layout-selector]');assert.ok(Number(await selector.locator('[data-alert-count="all"]').textContent())>=1);assert.equal(await selector.getAttribute('aria-expanded'),'false');await page.screenshot({path:`${output}/slink-layout-super-compact-390x600.png`});
+ for(const theme of ['standard','gothic','artwork']){
+  await host.evaluate((element,theme)=>{
+   element.toggleAttribute('data-theme-ornament',theme==='gothic');
+   if(theme==='gothic')element.dataset.themeOrnament='gothic';
+   if(theme==='artwork')element.dataset.themeImage='true';
+  },theme);
+  const collapsed=await menuGeometry();
+  await selector.click();
+  assert.equal(await selector.getAttribute('aria-expanded'),'true');
+  const expanded=await menuGeometry();
+  assert.ok(expanded.mainTop>=expanded.selectorBottom-1,theme+' category buttons follow the selector');
+  assert.ok(expanded.tabsTop>=expanded.mainBottom-1,theme+' module buttons follow the category buttons');
+  assert.ok(expanded.headingTop>=expanded.tabsBottom-1,theme+' moves the entire dashboard below navigation');
+  assert.ok(expanded.headingTop>collapsed.headingTop,theme+' dropdown pushes the heading down');
+  assert.equal(expanded.hitOwnsTab,true,theme+' module button owns the hit target');
+  await selector.click();
+ }
+ await host.evaluate(element=>{element.removeAttribute('data-theme-ornament');element.removeAttribute('data-theme-image');});
  await selector.click();assert.equal(await selector.getAttribute('aria-expanded'),'true');assert.equal(await host.locator('[data-alert-count="category:quality-of-life"]').textContent(),'1');await host.locator('[data-page="quality-of-life"]').click();const pluginTab=host.locator('[data-quality-of-life-tab="fixtureAlerts"]');assert.equal(await pluginTab.locator('.nav-badge').textContent(),'1');await pluginTab.click();assert.equal(await selector.getAttribute('aria-expanded'),'false');
  assert.equal(await page.evaluate(()=>fixtureStore.get('slink-pda-dashboard:data:v1').settings.appearance.panelLayout),'super-compact');await selector.click();await host.locator('[data-page="access"]').click();await chooser.selectOption('automatic');await page.setViewportSize({width:1366,height:950});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='standard');
  await page.setViewportSize({width:1024,height:768});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='compact');
