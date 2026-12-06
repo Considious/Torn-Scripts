@@ -228,3 +228,63 @@ console.log('GMforPDA formats, stale and unreadable authorities, optional browse
  assert.deepEqual(events.slice().sort(),['in-flight cache','waiting cache','user record','second WebView record'].sort());
 }
 console.log('Native bridge calls serialize across WebViews sharing Web Locks and prioritize queued user data over cache work.');
+
+{
+ const nodes=new Map();
+ const makeNode=()=>({style:{},setAttribute(){},addEventListener(){},appendChild(){},remove(){nodes.delete(this.id);}});
+ const document={
+  visibilityState:'visible',
+  getElementById:id=>nodes.get(id),
+  createElement:makeNode,
+  body:{appendChild:node=>nodes.set(node.id,node)}
+ };
+ const timerReady=Promise.withResolvers(),timers=new Map();
+ let now=100_000,timerId=0,evaluateCalls=0,bundleSource;
+ let bootstrapCalls=0;
+ const context=vm.createContext({
+  a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
+  console:{error(){}},startupMark(){},collectBootstrap:async()=>{bootstrapCalls++;return {};},nativeStorage:()=>null,
+  Date:class extends Date{static now(){return now;}},
+  setTimeout(callback,delay){
+   timers.set(++timerId,{callback,delay});
+   if(delay===100)timerReady.resolve();
+   return timerId;
+  },
+  clearTimeout:id=>timers.delete(id),
+  PDA_evaluateJavascript:async source=>{evaluateCalls++;bundleSource=source;}
+ });
+ vm.runInContext(
+  launcher.slice(launcher.indexOf('function distSanitize(error)'),launcher.indexOf('function isRecord(value)'))+
+  launcher.slice(launcher.indexOf('async function waitUntilReady()'),launcher.indexOf('async function executeBrowserSource('))+
+  launcher.slice(launcher.indexOf('async function executeBundle('),launcher.indexOf('const updateHint=')),context);
+ const bundle={revision:'late-readiness',runtimeSource:"document.getElementById('host').dataset.slinkReady='true';",addonSources:[]};
+ const host={dataset:{}};
+ nodes.set('host',host);
+ const start=context.executeBundle(bundle).catch(error=>{
+  assert.equal(error.code,'SLINK_STARTUP_RUNTIME_READINESS_FAILED');
+  context.showFailure(error);
+ });
+ await timerReady.promise;
+ const [pollId,poll]=[...timers].find(([,timer])=>timer.delay===100);
+ now+=20_001;
+ timers.delete(pollId);
+ poll.callback();
+ await start;
+ const banner=nodes.get('error');
+ assert.ok(banner,'A genuine missing readiness signal still shows a banner');
+ host.dataset.slinkAddonsReady='true';
+ context.showFailure(Error('The runtime is still incomplete'));
+ assert.ok(nodes.get('error'),'Add-on readiness alone is insufficient');
+
+ vm.runInContext(bundleSource,context);
+ assert.equal(nodes.has('error'),false,'The late injected completion clears the existing banner');
+ context.showFailure(Error('A startup timeout raced with successful completion'));
+ assert.equal(nodes.has('error'),false,'A caught timeout must not recreate the banner after readiness');
+
+ nodes.set('error',banner);
+ await context.executeBundle(bundle);
+ assert.equal(nodes.has('error'),false,'An already-ready startup also clears a stale banner');
+ assert.equal(bootstrapCalls,1);
+ assert.equal(evaluateCalls,1,'Cleanup must not re-evaluate an already-ready runtime');
+}
+console.log('Readiness deadlines preserve genuine failures and clear stale errors when the runtime recovers.');
