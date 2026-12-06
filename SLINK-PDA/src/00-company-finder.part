@@ -1,0 +1,177 @@
+(function installCompanyFinder(global) {
+  'use strict';
+
+  const origin = 'https://www.torn.com';
+  const pageSize = 20;
+  const typeIndex = directory => new Map(directory.types.map(type => [type.id,type]));
+  const vacant = company => Math.max(0, company.capacity - company.hired);
+
+  function filterCompanies(directory, filters = {}) {
+    const types = typeIndex(directory);
+    const perk = String(filters.perk || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const qualifying = new Map();
+    if (perk.length) {
+      for (const [id,type] of types) {
+        const matches = type.perks.filter(special => perk.every(word => (special.name+' '+special.effect).toLowerCase().includes(word)));
+        if (matches.length) qualifying.set(id, Math.min(...matches.map(special => special.rating)));
+      }
+    }
+    return directory.companies.filter(company =>
+      (!filters.type || company.type === filters.type) && company.rating >= (filters.rating || 0)
+      && (!perk.length || qualifying.has(company.type) && company.rating >= qualifying.get(company.type))
+      && (!filters.recruiting || company.recruiting) && (!filters.open || vacant(company) > 0));
+  }
+
+  function mount(host, { load, active = () => true }) {
+    const doc = host.ownerDocument;
+    const el = (tag,text) => {
+      const node = doc.createElement(tag);
+      if (text) node.textContent = text;
+      return node;
+    };
+    const button = (text,action) => {
+      const node = el('button',text);
+      node.type = 'button';
+      node.addEventListener('click',action);
+      return node;
+    };
+    const link = (text,path) => {
+      const node = el('a',text);
+      node.href = origin + path;
+      node.target = '_blank';
+      node.rel = 'noopener noreferrer';
+      return node;
+    };
+    const label = (text,node) => {
+      const field = el('label');
+      field.append(text,node);
+      return field;
+    };
+    const checkbox = text => {
+      const input = el('input');
+      input.type = 'checkbox';
+      const field = el('label');
+      field.append(input,text);
+      return {input,field};
+    };
+    const option = (text,value) => {
+      const node = el('option',text);
+      node.value = value;
+      return node;
+    };
+    const details = el('details');
+    const summary = el('summary','Company Finder');
+    const filters = el('div');
+    filters.className = 'slink-company-finder-filters';
+    const css = el('style',`
+      .slink-company-finder{padding:10px;border:1px solid var(--slink-border,var(--s-border,#667287));border-radius:8px;margin-block:10px}
+      .slink-company-finder summary{cursor:pointer;font-weight:600}
+      .slink-company-finder :is(.slink-company-finder-filters,footer){display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin-block:8px}
+      .slink-company-finder-filters[hidden],.slink-company-finder footer[hidden]{display:none}
+      .slink-company-finder-filters label{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+      .slink-company-finder input[type=search]{width:min(150px,100%)}
+      .slink-company-finder ul{display:grid;gap:6px;margin:8px 0;padding:0;list-style:none}
+      .slink-company-finder li{padding:8px;border:1px solid var(--slink-border,var(--s-border,#667287));border-radius:6px;overflow-wrap:anywhere}
+      .slink-company-finder li small{display:block}
+      .slink-company-finder li div{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:4px}
+    `);
+    details.className = 'slink-company-finder';
+    const status = el('p');
+    status.setAttribute('role','status');
+    const types = el('select');
+    const perk = el('input');
+    perk.type = 'search';
+    perk.maxLength = 100;
+    perk.placeholder = 'e.g. energy';
+    const rating = el('select');
+    rating.append(option('Any',''), ...Array.from({length:10},(_,i)=>option((i+1)+'★ and up',i+1)));
+    const recruiting = checkbox('Recruiting');
+    const open = checkbox('Open spot');
+    filters.hidden = true;
+    filters.append(label('Company type',types),label('Perk',perk),label('Minimum rating',rating),recruiting.field,open.field);
+    const list = el('ul');
+    const footer = el('footer');
+    const previous = button('Previous',()=>{page--;renderRows();});
+    const next = button('Next',()=>{page++;renderRows();});
+    footer.hidden = true;
+    footer.append(previous,next);
+    const retry = button('Retry',()=>void refresh());
+    retry.hidden = true;
+    details.append(css,summary,filters,status,retry,list,footer);
+    host.append(details);
+
+    let directory, names, busy = false, checkedAt = 0, page = 0, matches = [];
+    function renderRows() {
+      const from = page*pageSize;
+      const date = new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'UTC'}).format(directory.fetchedAt);
+      status.textContent = matches.length
+        ? `Showing ${from+1}–${Math.min(from+pageSize,matches.length)} of ${matches.length.toLocaleString()} · Snapshot fetched ${date} TCT`
+        : `No companies match these filters · Snapshot fetched ${date} TCT`;
+      previous.disabled = page === 0;
+      next.disabled = from+pageSize >= matches.length;
+      footer.hidden = matches.length <= pageSize;
+      list.replaceChildren(...matches.slice(from,from+pageSize).map(company => {
+        const row = el('li');
+        const name = link(company.name,'/joblist.php#/p=corpinfo&ID='+company.id);
+        const meta = el('small',`${names.get(company.type)?.name || 'Type '+company.type} · ${company.rating}★ · ${vacant(company)} open · ${company.recruiting?'Recruiting':'Recruiting off'}`);
+        const actions = el('div');
+        if (company.director) {
+          const profile = '/profiles.php?XID='+company.director;
+          const chat = link('Chat with director',profile);
+          chat.addEventListener('click',event=>{
+            if (!event.isTrusted || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+                || global.location?.origin !== origin || !doc.getElementById('chatRoot')) return;
+            try {
+              const detail = {userId:String(company.director)};
+              global.dispatchEvent(new global.CustomEvent('chat.openChannel',{
+                detail:typeof global.cloneInto === 'function' ? global.cloneInto(detail,global) : detail
+              }));
+              event.preventDefault();
+            } catch {}
+          });
+          actions.append(chat,link('Mail director','/messages.php#/p=compose&XID='+company.director));
+        }
+        row.append(name,meta,actions);
+        return row;
+      }));
+    }
+    function applyFilters() {
+      if (!directory) return;
+      matches = filterCompanies(directory,{
+        type:Number(types.value), perk:perk.value, rating:Number(rating.value),
+        recruiting:recruiting.input.checked, open:open.input.checked
+      });
+      page = 0;
+      renderRows();
+    }
+    async function refresh() {
+      if (busy || !active() || Date.now() - checkedAt < 300_000) return;
+      busy = true;
+      retry.hidden = true;
+      if (!directory) status.textContent = 'Loading company snapshot…';
+      try {
+        const value = await load();
+        if (!active() || !host.isConnected) return;
+        if (value?.schema !== 1 || !Number.isFinite(value.fetchedAt)
+            || !Array.isArray(value.types) || !Array.isArray(value.companies)) throw Error('The company snapshot could not be read.');
+        const previousType = types.value;
+        directory = value;
+        names = typeIndex(value);
+        types.replaceChildren(option('All types',''), ...[...value.types].sort((a,b)=>a.name.localeCompare(b.name)).map(type=>option(type.name,type.id)));
+        if (names.has(Number(previousType))) types.value = previousType;
+        filters.hidden = false;
+        checkedAt = Date.now();
+        applyFilters();
+      } catch (error) {
+        if (!active() || !host.isConnected) return;
+        status.textContent = error?.message || 'Company Finder could not load the shared snapshot.';
+        retry.hidden = false;
+      } finally { busy = false; }
+    }
+    details.addEventListener('toggle',()=>{if (details.open) void refresh();});
+    filters.addEventListener('change',event=>{if (event.target !== perk) applyFilters();});
+    perk.addEventListener('input',applyFilters);
+  }
+
+  global.SLINK_COMPANY_FINDER = Object.freeze({ filterCompanies, mount });
+})(globalThis);

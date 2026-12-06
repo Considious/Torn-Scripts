@@ -149,12 +149,26 @@ return travelSafetyParseDurationMs(time.getAttribute('datetime') || time.querySe
 }
 function renderCompany() {
 if (!shouldRenderPdaModule('company')) return;
-const root = moduleRoot('company');
-if (!root) return;
-if(dataState.settings.monitoring.company===false){root.innerHTML=moduleMessage('Company is paused. Resume it in Access.');return;}
+const panel = moduleRoot('company');
+if (!panel) return;
+if(dataState.settings.monitoring.company===false){panel.innerHTML=moduleMessage('Company is paused. Resume it in Access.');return;}
 if (!hasScope(COMPANY_SCOPE)) {
-root.innerHTML = lockedModule(COMPANY_SCOPE, 'Company & Job Points');
+panel.innerHTML = lockedModule(COMPANY_SCOPE, 'Company & Job Points');
 return;
+}
+let root = panel.querySelector('[data-company-current]');
+if (!root) {
+const directory = document.createElement('div');
+root = document.createElement('div');
+root.dataset.companyCurrent = '';
+panel.replaceChildren(directory,root);
+global.SLINK_COMPANY_FINDER.mount(directory,{
+active:()=>directory.isConnected && dataState.settings.monitoring.company!==false && hasScope(COMPANY_SCOPE),
+load:async()=>{
+await ensurePermissionSession(false);
+if (dataState.settings.monitoring.company===false || !hasScope(COMPANY_SCOPE)) throw Error('Company access is required.');
+return requestJson(URLS.permission+'/api/company-directory',{headers:{Authorization:`Bearer ${dataState.sessions.permission.token}`}});
+}});
 }
 const current = moduleState.company;
 const snapshot = current.data?.snapshot || dataState.caches.company?.snapshot;
