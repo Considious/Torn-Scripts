@@ -600,7 +600,7 @@ loadArtwork:typeof global.createImageBitmap==='function'&&global.crypto?.subtle?
   const config=(pack==='saint-slick'?global.SLINK_SAINT_SLICK?.sprites:pack==='gobfather'?global.SLINK_GOBFATHER_ARTWORK:global.SLINK_JACK_ARTWORK)?.[id],session=validSession('permission',0);
   if(!config)throw new Error('This companion artwork version is unavailable.');
   if(!session?.token)throw new Error('Open SLINK Access and refresh permissions to load the companion artwork.');
-  const result=await requestJsonRaw(URLS.permission+'/api/graphics/companions/'+pack+'/'+config.key.split('/').at(-1)+'?encoding=base64',{
+  const result=await requestJsonRaw('https://assets.sharedliveintelligencenetwork.app/api/graphics/companions/'+pack+'/'+config.key.split('/').at(-1)+'?encoding=base64',{
     headers:{Authorization:'Bearer '+session.token},timeout:15000
   });
   if(typeof result?.image!=='string'||result.image.length!==4*Math.ceil(config.size/3))throw new Error('The companion artwork arrived with the wrong size.');
