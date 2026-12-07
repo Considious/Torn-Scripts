@@ -1,4 +1,4 @@
-# PDA launcher 0.4.309 reliability acceptance
+# PDA launcher reliability acceptance
 
 The installed launcher moves executable caching out of native storage. Use the existing installer’s in-place update so Torn PDA retains its per-script namespace. The compiled runtime, storage protocol, native settings engine and branded distribution routes remain compatible.
 
@@ -21,11 +21,9 @@ Upstream’s latest published release at investigation time was Torn PDA v4.0.1 
 
 ## Executable trust and publication
 
-`build-distribution.mjs` embeds the compiled revision, supported storage protocol, client version and trusted bundle descriptors in the installed script. CacheStorage holds the release identity, descriptor copy and content. A page can replace every value in CacheStorage. The launcher reconstructs executable fields from bytes verified against the **installed descriptor or a fresh manifest from the configured Cloudflare channel**. A checksum supplied by the cache cannot authorize code.
+Launcher 0.4.310 trusts the Cloudflare manifest metadata retained with a successfully initialized runtime. The loader validates the cached manifest structure, bundle byte lengths, individual SHA-256 hashes, and assembled revision before execution. This deliberately accepts that code with write access to the browser cache can replace both the runtime and its expected hashes.
 
-`findWorkingRuntime` and `readWorkingRuntime` verify lengths, individual hashes and assembled revision. `publishWorkingRuntime` runs after successful runtime and add-on initialization. Under the existing cache-only Web Lock it checks the originally observed active release, writes the complete candidate body and verifies the body by reading it back. A single cache put publishes the active/previous index. Readback precedes pruning. An initialized copy matching the installer is retained for offline fallback. The cache lock remains held until an underlying publication settles even if the optional deadline expires. A WebView without Web Locks can publish its installer-authorized revision in one atomic per-revision entry.
-
-A runtime-only release newer than the installed descriptor can run from verified cached bytes after the channel manifest authenticates it again. When that manifest cannot be reached, a retained installer-authorized copy can run offline. A device that has only newer, unpinned bytes needs connectivity or a matching installer. The Worker’s current public manifest has no portable publisher signature. The release ID is assigned after hashing the finished launcher. The existing publish API and Workflow require no changes. [Assets Worker build](https://github.com/Considious/SLINK-Cloudflare-Services/blob/8e48e0fbe8b5a1ee3aac3b7f4c20efb15b96a32d/workers/agent-assets/pda-build.mjs)
+The launcher checks for updates after cached startup on its existing five-minute session cooldown. A successful check can stage changed bundles and record the candidate manifest for the next navigation. Candidate activation uses those descriptors and reuses matching cached bundles. Once initialization and publication succeed, the existing cache lock protects the active pointer update, and the launcher prunes superseded working copies. WebViews without Web Locks replace one complete cache entry atomically. There is no permanent installer revision or native runtime cache dependency.
 
 `distStart`, `launcherVisible`, `loadRuntime` and `stageUpdate` defer hidden initialization and avoid duplicate work on overlapping events. `readPersistedData`, `collectBootstrap` and `showFailure` keep recovery controls independent of the contested settings lock. The recovery shell exposes classification, a sanitized report, Retry and restart guidance. No normal modules, migrations on an unread authority, or background contributions start from an unverified mirror. Existing verified native checkpoint repair still runs under native coordination when the record becomes accessible.
 
@@ -70,7 +68,7 @@ Headless Chromium 156 exercised real CacheStorage and Web Locks with a simulated
 - **Native settings unavailable.** Recovery holds writes and user-state-dependent actions. Retry must reconcile native data before normal operation. An already open healthy view can retain pending changes and use its existing Access recovery options when their prerequisites are met.
 - **Native HTTP unavailable.** A supported independent browser transport may recover. Torn CSP can block fetch. The diagnostics preserve both causes and the outcome of verified fallback.
 - **Older launcher in another WebView.** Its queued or active native cache work can still contend for the shared native bridge. Open views retain their installed code until updated and reopened. Locks held by other contexts are respected.
-- **Failed update.** A failed download, initialization or body verification cannot select a partial candidate. The stored working copy survives. Offline selection follows the trust rules above.
+- **Failed update.** A failed download, initialization or body verification cannot select a partial candidate. The stored working copy survives. The published revision can start offline using its retained metadata.
 - **Navigation during a save.** The native mutation can outlive a JavaScript deadline. Its live context keeps its lock until settlement. Destruction of the WebView can lose unacknowledged in-memory intent. After returning, verify the setting from authoritative storage. A timeout provides no successful acknowledgement.
 
 Production promotion requires review of the exact candidate and its acceptance results. An installed launcher update is required for the new behavior. Keep the historical production checkpoint intact.

@@ -24,7 +24,7 @@ function updatedRelease(label){
   return release;
 }
 const second=updatedRelease('candidate');
-const runUpdate=(release,options)=>startLauncher(release,{installed:first.manifest,updateHint:'fetch:'+release.manifest.revision,...options});
+const runUpdate=(release,options)=>startLauncher(release,{updateHint:JSON.stringify({from:first.manifest.revision,manifest:release.manifest}),...options});
 const index=cache=>JSON.parse(cache.get(indexKey));
 const session=()=>new Map([[sessionKey+':checked',String(Date.now())]]);
 
@@ -34,8 +34,8 @@ test('bridge calls per startup and update, including completed cache maintenance
   const cold=await startLauncher(first,{source,cacheRecords,session:session()});
   const reuse={source,initialSaved:cold.saved};
   const warm=await startLauncher(first,{...reuse,cacheRecords:new Map(cacheRecords),session:session()});
-  const update=await runUpdate(second,{...reuse,cacheRecords:new Map(cacheRecords)});
-  const failed=await runUpdate(second,{...reuse,cacheRecords:new Map(cacheRecords),failManifest:true});
+  const update=await runUpdate(second,{...reuse,cacheRecords:new Map(cacheRecords),...(source?{updateHint:"fetch:"+second.manifest.revision}:{})});
+  const failed=await startLauncher(second,{...reuse,cacheRecords:new Map(cacheRecords),failManifest:true});
   const unavailable=await startLauncher(first,{source,cacheEnabled:false});
   for(const [scenario,tab] of Object.entries({warm,cold,update,failed,unavailable})){
     assert.equal(tab.executions.length,1,scenario);
@@ -54,7 +54,7 @@ test('failed initialization and interrupted publication preserve the working run
     assert.equal(candidate.executions.length,1);
     assert.equal(index(cacheRecords).active,first.manifest.releaseId);
     assert.equal(candidate.session.has(sessionKey+':rejected'),false);
-    const offline=await startLauncher(second,{installed:first.manifest,cacheRecords,session:session(),failManifest:true});
+    const offline=await startLauncher(second,{cacheRecords,session:session(),failManifest:true});
     assert.equal(offline.requests.length,0);
     assert(offline.executions[0].includes(first.manifest.revision));
   }
@@ -64,14 +64,16 @@ test('slower WebView cannot publish across an intervening successful update',asy
   let entered,release;
   const started=new Promise(resolve=>{entered=resolve;});
   const blocked=new Promise(resolve=>{release=resolve;});
-  const slow=runUpdate(updatedRelease('slow'),{cacheRecords:records,onManifest:()=>{entered();return blocked;}});
+  const slow=runUpdate(updatedRelease('slow'),{cacheRecords:records,onEvaluate:()=>{entered();return blocked;}});
   await started;
   try{await runUpdate(second,{cacheRecords:records});}finally{release();}
   await slow;
   assert.equal(index(records).active,second.manifest.releaseId);
-  assert.equal(index(records).previous,first.manifest.releaseId);
-  const offline=await startLauncher(second,{installed:first.manifest,cacheRecords:records,failManifest:true});
-  assert(offline.executions[0].includes(first.manifest.revision));
+  assert.equal(index(records).previous,undefined);
+  assert.ok(![...records.keys()].some(key=>key.endsWith('slink-code='+first.manifest.releaseId)));
+  const offline=await startLauncher(second,{cacheRecords:records,session:session(),failManifest:true});
+  assert.equal(offline.requests.length,0);
+  assert(offline.executions[0].includes(second.manifest.revision));
 });
 test('eviction uses bounded foreground downloads and cache failure stops cache attempts',async()=>{
   const retained=await startLauncher(first);
@@ -93,7 +95,7 @@ test('automatic activation skips an explicitly rejected release and Retry can re
   assert.equal(state.has(sessionKey+':rejected'),false);
 });
 
-test('WebViews without Web Locks can retain the installed release in one atomic browser entry',async()=>{
+test('WebViews without Web Locks can retain the active release in one atomic browser entry',async()=>{
   const cacheRecords=new Map();
   const cold=await startLauncher(first,{cacheRecords,lockManager:{}});
   assert.equal(cold.executions.length,1);
@@ -115,4 +117,24 @@ test('invalid candidate download retains the active runtime and its index',async
   assert.equal(records.get(indexKey),before);
   assert.equal(tab.executions.length,1);
   assert(tab.executions[0].includes(first.manifest.revision));
+});
+
+test('warm startup checks for updates after execution and activates staged bytes without a manifest request',async()=>{
+  const cacheRecords=new Map();
+  await startLauncher(first,{cacheRecords});
+  const state=new Map();
+  let running=false;
+  const warm=await startLauncher(second,{cacheRecords,session:state,
+    onEvaluate:()=>{running=true;},onManifest:()=>assert.equal(running,true)});
+  assert(warm.executions[0].includes(first.manifest.revision));
+  assert.deepEqual(warm.requests.map(url=>new URL(url).pathname),[
+    '/pda/manifest.json','/pda/releases/'+second.manifest.releaseId+'/'+second.manifest.bundles.at(-1).path,
+  ]);
+  assert.equal(index(cacheRecords).active,first.manifest.releaseId);
+  const switched=await startLauncher(second,{cacheRecords,session:state,failManifest:true});
+  assert.deepEqual(switched.requests,[]);
+  assert(switched.executions[0].includes(second.manifest.revision));
+  const revisited=await startLauncher(second,{cacheRecords,session:state,failManifest:true});
+  assert.deepEqual(revisited.requests,[]);
+  assert(revisited.executions[0].includes(second.manifest.revision));
 });

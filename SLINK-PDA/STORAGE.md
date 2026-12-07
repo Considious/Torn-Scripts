@@ -17,7 +17,7 @@ Target add/update/remove APIs now return a Promise and wait for both the append-
 
 ## Runtime startup on Torn PDA
 
-Launcher 0.4.309 keeps runtime bytes, metadata and the working-release index in browser CacheStorage. The installed build supplies trusted bundle descriptors for offline verification. Newer runtime-only updates use the branded channel manifest. Ordinary discovery, staging, publication and cleanup perform zero native runtime storage operations. Existing native runtime rows remain in their original namespace.
+Launcher 0.4.310 keeps runtime bytes, metadata and the working-release index in browser CacheStorage. A successfully initialized release retains its Cloudflare manifest metadata for later offline verification. Update checks follow the existing five-minute cooldown. Ordinary discovery, staging, publication and cleanup perform zero native runtime storage operations. Existing native runtime rows remain in their original namespace.
 
 User settings, checkpoints, target journals and acknowledged writes retain their native coordination. If authoritative settings cannot be read, Retry and diagnostics remain available in the launcher. Normal modules wait for successful reconciliation. [Launcher repair acceptance and limitations](LAUNCHER-REPAIR-ACCEPTANCE.md)
 
