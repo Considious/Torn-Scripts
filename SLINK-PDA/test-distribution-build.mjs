@@ -83,25 +83,25 @@ test('bundle transport accepts fast, 15 second and 25 second responses, then tim
   await timedRequest(30_001);
 });
 
-test('a hung or rejected public fetch leaves time for native fallback', async () => {
+test('a hung or rejected native GET leaves time for independent browser fallback', async () => {
   for (const rejection of [false, true]) {
     const clock = fakeClock();
     const requests = [];
     const context = {
       COMPILED_MANIFEST_URL: origin + '/pda/manifest.json', setTimeout: clock.setTimeout,
       clearTimeout: clock.clearTimeout, URL, TextEncoder, Date: { now: () => clock.now },
-      fetch: () => {
-        requests.push('fetch');
+      PDA_httpGet: () => {
+        requests.push('PDA_httpGet');
         return rejection ? Promise.reject(new TypeError('fixture')) : new Promise(() => {});
       },
-      PDA_httpGet: async () => { requests.push('PDA_httpGet'); return { data: 'manifest' }; },
+      fetch: async () => { requests.push('fetch'); return new Response('manifest'); },
       GM_xmlhttpRequest: () => assert.fail('PDA GM HTTP aliases native GET'),
     };
     runInNewContext(compiledLoader + '\nglobalThis.testDistFetch=distFetch;', context);
     const result = context.testDistFetch(context.COMPILED_MANIFEST_URL);
     await clock.advance(6000);
     assert.equal(await result, 'manifest');
-    assert.deepEqual(requests, ['fetch', 'PDA_httpGet']);
+    assert.deepEqual(requests, ['PDA_httpGet', 'fetch']);
   }
 });
 
@@ -214,14 +214,14 @@ test('Cloudflare launcher checks a complete compiled release before a single Web
   assert.equal(result.banner, undefined);
 });
 
-test('Cloudflare launcher prefers independent browser fetch and retains verified bundle cache', async () => {
+test('Cloudflare launcher uses browser fallback after a native rejection and retains verified bundle cache', async () => {
   const release = await buildDistribution(original);
   const failedPath = release.manifest.bundles[0].path;
   const cacheRecords = new Map();
   const result = await startLauncher(release, { failPdaPath: failedPath, cacheRecords });
   const path = '/pda/releases/' + release.manifest.releaseId + '/' + failedPath;
-  assert.equal(result.requests.filter(url => new URL(url).pathname === path).length, 1,
-    'CORS-compatible fetch should download the public bundle without entering the PDA bridge');
+  assert.equal(result.requests.filter(url => new URL(url).pathname === path).length, 2,
+    'Fetch should recover the bundle after the native request fails');
   assert.equal(result.requests.some(url => new URL(url).pathname === path && new URL(url).origin === 'https://pda.test'), false,
     'CORS-compatible fetch should not enter the PDA bridge when it succeeds');
   assert.equal(result.executions.length, 1, 'Only checksum-verified bundles are executed');
@@ -330,7 +330,7 @@ test('Cloudflare launcher rejects unexpected bundle paths before downloading the
   assert.equal(result.requests.length, 1);
   assert.equal(result.executions.length, 0);
   assert.match(result.banner.textContent, /invalid bundle entry/);
-  assert.match(result.banner.textContent, /fetch · \d+ ms · HTTP 200/);
+  assert.match(result.banner.textContent, /PDA_httpGet · \d+ ms · HTTP 200/);
   await result.copyButton.click();
   const diagnostic=JSON.parse(result.copiedDiagnostics());
   assert.equal(diagnostic.code,'SLINK_DIST_MANIFEST_INVALID');
@@ -374,7 +374,7 @@ test('a fresh offline install reports the real path and recovers after the conne
   assert.equal(diagnosis.cachedRuntimeAvailable,false);
   assert.equal(diagnosis.cachedRuntimeRecoveryAttempted,false);
   assert.deepEqual(diagnosis.transportAttempts.map(x=>[x.transport,x.httpStatus,x.underlyingError]),[
-    ['fetch',null,'fixture fetch failure'],['PDA_httpGet',null,'fixture native failure'],
+    ['PDA_httpGet',null,'fixture native failure'],['fetch',null,'fixture fetch failure'],
   ]);
   assert.match(result.banner.textContent,/Cloudflare manifest · native HTTP · \d+ ms · HTTP 200/);
   assert.equal(diagnosis.cloudflareManifestCheck.httpStatus,200);
@@ -404,10 +404,10 @@ test('manifest diagnostics attach real HTTP status, distinguish known transport 
     runInNewContext(compiledLoader+'\nglobalThis.read=readSourceManifest;',context);
     await assert.rejects(context.read(),error=>{
       const d=error.diagnostic;
-      assert.equal(d.transportAttempts[0].networkHint,hint);
-      assert.equal(d.transportAttempts[0].httpStatus,null);
-      assert.equal(d.transportAttempts[1].httpStatus,503);
-      assert.match(d.transportAttempts[1].underlyingError,/Native request failed/);
+      assert.equal(d.transportAttempts[1].networkHint,hint);
+      assert.equal(d.transportAttempts[1].httpStatus,null);
+      assert.equal(d.transportAttempts[0].httpStatus,503);
+      assert.match(d.transportAttempts[0].underlyingError,/Native request failed/);
       assert.doesNotMatch(JSON.stringify(d),/SECRET_TEST_VALUE_XYZ/);
       return true;
     });
@@ -437,6 +437,7 @@ test('native rejection can fall back to fetch and a resumed document observes fr
   events.get('pageshow')({persisted:true});
   context.document.visibilityState='visible';
   context.__tornpda.tab.state.isActiveTab=true;
+  context.__tornpda.tab.state.isWebViewVisible=true;
   context.__PDA_platformReadyPromise=Promise.resolve();
   context.flutter_inappwebview={callHandler(){},_platformReady:true};
   context.snapshot();await new Promise(resolve=>setImmediate(resolve));
@@ -474,4 +475,24 @@ test('verified browser runtime starts offline without touching the legacy native
   assert.deepEqual(offline.saved.get(legacyKey),legacy);
   assert.ok(!offline.reads.includes(legacyKey));
   assert.equal(offline.writes.length,0);
+});
+
+test('hidden startup resumes once in the visible split-screen panel and keeps the running instance',async()=>{
+  const release=await buildDistribution(original),cacheOpens=[];
+  const tab=await startLauncher(release,{documentState:{visibilityState:'hidden',hasFocus:()=>false},
+    tabState:{isActiveTab:false,isWebViewVisible:false,isOnScreen:false},onCacheOpen:name=>cacheOpens.push(name)});
+  assert.equal(tab.context.__SLINK_PDA_STARTUP_DIAGNOSTIC__.startupPhase,'deferred');
+  assert.deepEqual([tab.requests.length,tab.reads.length,tab.executions.length,cacheOpens.length],[0,0,0,0]);
+  assert.equal(tab.banner,undefined);
+  tab.context.document.visibilityState='visible';
+  await tab.callbacks.get('visibilitychange')();
+  assert.equal(tab.requests.length,0);
+  const run=tab.callbacks.get('tornpda:tabState')({detail:{isActiveTab:false,isWebViewVisible:true,isOnScreen:true}});
+  tab.callbacks.get('pageshow')({persisted:true});
+  await run;
+  assert.equal(tab.executions.length,1);
+  tab.callbacks.get('pagehide')({});
+  tab.callbacks.get('pageshow')({persisted:true});
+  assert.equal(tab.requests.length,11);
+  assert.equal(tab.executions.length,1);
 });
