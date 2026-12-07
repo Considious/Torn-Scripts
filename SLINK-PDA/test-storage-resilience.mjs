@@ -15,7 +15,7 @@ assert(core.includes('function storedRecordSavedAt(value)'), 'Durable records mu
 assert(core.includes('if (PDA_BOOTSTRAP.storageBackend && bootstrapped) return memory || bootstrapped;'), 'The loader-selected primary must win against a stale browser copy.');
 assert(!core.includes('global.localStorage.removeItem(DATA_STORAGE_KEY);'), 'Startup must never erase the legacy recovery copy.');
 assert(loader.includes('browserRecord(s)'), 'The startup loader must recover from the mirror before bootstrapping the runtime.');
-assert(loader.includes('source-manifest.json')&&loader.includes('await executeBundle(cached);void stageUpdate(cached)'), 'The startup loader must use the cached runtime before checking for updates.');
+assert(loader.includes('/pda/manifest.json')&&loader.includes('else void stageUpdate(selected)'), 'The startup loader must use the cached runtime before checking for updates.');
 assert(loader.includes('slink-pda-dashboard:runtime-cache:v1'), 'The startup loader must retain a last-known-working runtime.');
 assert(!loader.includes('SLINK_PDA_Runtime.js?v='), 'The startup loader must not depend on a generated runtime bundle.');
 assert(loader.includes('await gmWrite(n,mirror,null)'), 'Only the browser backend can backfill an optional browser mirror.');

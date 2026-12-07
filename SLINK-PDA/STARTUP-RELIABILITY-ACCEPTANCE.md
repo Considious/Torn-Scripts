@@ -1,5 +1,7 @@
 # SLINK PDA storage and runtime repair
 
+For launcher 0.4.309, see the [December 7 acceptance results](LAUNCHER-REPAIR-ACCEPTANCE.md). The sections below record the earlier native-cache repair.
+
 The candidate updates the direct launcher to **0.4.293** and the generated Cloudflare launcher to **0.4.294**. The app compatibility reference is Torn PDA **v4.0.1**. The repair keeps the storage namespace, logical keys, recovery selectors, and runtime storage protocol. Production device acceptance is pending.
 
 ## Confirmed and reproduced

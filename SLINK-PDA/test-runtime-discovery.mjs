@@ -3,7 +3,7 @@ import vm from 'node:vm';
 import { manifest, launcher, runtime, fragments, extractFunction, assertVersionConsistency } from './test-support/runtime.mjs';
 
 assertVersionConsistency();
-assert.ok(launcher.includes('source-manifest.json'), 'Launcher must load the source manifest');
+assert.ok(launcher.includes('/pda/manifest.json'), 'Launcher must load the compiled Cloudflare manifest');
 assert.ok(fragments.size === manifest.fragments.length && fragments.size > 1, 'All manifest fragments must be discovered');
 assert.equal(runtime, manifest.fragments.map(path => fragments.get(path)).join(''), 'Discovery must preserve loader order and source bytes');
 assert.throws(() => extractFunction('missingFunctionForDiscoveryTest'), /Missing runtime function/);

@@ -9,7 +9,7 @@ function fixture(stalledKey,{indexedDB}={}){
  const held=new Promise(resolve=>{release=resolve;});
  if(stalledKey==='lock')queues.set('slink-pda-recovered-settings-v2',held);
  const get=async(key,fallback=null)=>{active++;maxActive=Math.max(active,maxActive);try{if(key===stalledKey){reads++;await held;}await new Promise(resolve=>setImmediate(resolve));return saved.get(key)??fallback;}finally{active--;}};
- const context=vm.createContext({console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
   n:'data',s:'mirror',i:'stats',l:'ui',c:'snoozes',u:'targets',m:'write',a:'host',o:'error',r:'',f:'runtime-cache',indexedDB,
   navigator:{locks:{
    query:async()=>({held:stalledKey==='lock'?[{name:'slink-pda-recovered-settings-v2',clientId:'other-webview'}]:[]}),
@@ -116,7 +116,7 @@ const uiKey='slink-pda-dashboard:ui:v1';
 function browserFixture(records,{discard=false,native=null,expectsNative=false,mirrorQuota=false}={}){
  const raw=new Map(records),nativeWrites=[];
  const get=(key,fallback)=>raw.get(key)?.startsWith('GMV2_')?JSON.parse(raw.get(key).slice(5)):raw.get(key)??fallback;
- const context=vm.createContext({console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
   n:settingsKey,s:mirrorKey,i:'stats',l:uiKey,c:'snoozes',u:'targets',m:'write',
   d:new Set([settingsKey,uiKey,'stats','snoozes','targets']),
   localStorage:{getItem:key=>raw.get(key)??null,setItem:(key,value)=>{
@@ -158,9 +158,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{native:new Error('fixture bridge error')});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only');
- assert.equal(result[settingsKey].settings.theme,'verified');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.deepEqual(f.nativeWrites,[]);
 }
 {
@@ -181,8 +180,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{expectsNative:true});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only','Missing PDA capabilities do not make the browser authoritative');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.equal(f.raw.has(settingsKey),false);
 }
 {
@@ -215,19 +214,19 @@ console.log('GMforPDA formats, stale and unreadable authorities, optional browse
   return f.context.nativeStorage();
  };
  const first=makeView(),second=makeView();
- const active=first.runtimeCache.get('in-flight cache');
+ const active=first.get('in-flight cache',null);
  await start;
- const optional=first.runtimeCache.get('waiting cache');
+ const optional=first.get('waiting read',null);
  const durable=first.get('user record',null);
  const other=second.get('second WebView record',null);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(events,['in-flight cache'],'No document starts a second native operation while a call is held');
  release();
  await Promise.all([active,optional,durable,other]);
- assert(events.indexOf('user record')<events.indexOf('waiting cache'),'A queued durable read takes priority over queued cache work');
- assert.deepEqual(events.slice().sort(),['in-flight cache','waiting cache','user record','second WebView record'].sort());
+ assert(events.indexOf('waiting read')<events.indexOf('user record'),'Queued durable reads preserve their order');
+ assert.deepEqual(events.slice().sort(),['in-flight cache','waiting read','user record','second WebView record'].sort());
 }
-console.log('Native bridge calls serialize across WebViews sharing Web Locks and prioritize queued user data over cache work.');
+console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
 
 {
  const nodes=new Map();
@@ -241,7 +240,7 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks and
  const timerReady=Promise.withResolvers(),timers=new Map();
  let now=100_000,timerId=0,evaluateCalls=0,bundleSource;
  let bootstrapCalls=0;
- const context=vm.createContext({
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',
   a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
   console:{error(){}},startupMark(){},collectBootstrap:async()=>{bootstrapCalls++;return {};},nativeStorage:()=>null,
   Date:class extends Date{static now(){return now;}},

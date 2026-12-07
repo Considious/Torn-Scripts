@@ -23,13 +23,13 @@ await assert.rejects(adapter.set('data',{settings:{}}),error=>{
 const perScript=(await adapter.diagnose()).lastQuotaFailure;
 assert.equal(perScript.scope,'script');assert.equal(perScript.operation,'native write');assert.equal(perScript.used,11010048);
 writeFault=Object.assign(Error('GlobalQuotaExceeded: private bridge details'),{code:'GlobalQuotaExceeded',quota:262144000});
-await assert.rejects(adapter.runtimeCache.setMany({segment:'fixture'}),error=>{
+await assert.rejects(adapter.set('ui',{fixture:true}),error=>{
  assert.equal(error.code,'GlobalQuotaExceeded');assert.equal(error.used,undefined);assert.equal(error.quota,262144000);
  assert.match(error.message,/shared userscript storage.*250.00 MiB limit.*SLINK_STORAGE_GLOBAL_FULL/);
  assert.doesNotMatch(error.message,/Increase SLINK|private bridge details|MiB attempted/);return true;
 });
 const globalReport=(await adapter.diagnose()).lastQuotaFailure;
-assert.equal(globalReport.scope,'global');assert.equal(globalReport.operation,'runtime cache segment write');
+assert.equal(globalReport.scope,'global');assert.equal(globalReport.operation,'native write');
 assert.equal(globalReport.code,'GlobalQuotaExceeded');assert.equal(globalReport.quota,262144000);
 assert.equal(Object.hasOwn(globalReport,'used'),false);assert(!JSON.stringify(globalReport).includes('private bridge details'));
 assert(launcher.includes("match(/\\[SLINK_NATIVE_(?:READ|RECOVERY):[^\\]]*\\]/g)"),'Paused messages must retain the read-only recovery outcome');

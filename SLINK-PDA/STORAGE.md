@@ -17,11 +17,9 @@ Target add/update/remove APIs now return a Promise and wait for both the append-
 
 ## Runtime startup on Torn PDA
 
-A verified cached runtime can start before the launcher checks for source updates. The launcher stages updates in the background when CacheStorage is available. It verifies cached bytes against SHA-256 metadata in native storage and keeps the last working version until the replacement starts successfully and its native index is saved.
+Launcher 0.4.310 keeps runtime bytes, metadata and the working-release index in browser CacheStorage. A successfully initialized release retains its Cloudflare manifest metadata for later offline verification. Update checks follow the existing five-minute cooldown. Ordinary discovery, staging, publication and cleanup perform zero native runtime storage operations. Existing native runtime rows remain in their original namespace.
 
-The launcher also stores the verified active and previous runtimes in small native segments. If Torn PDA clears or evicts CacheStorage, SLINK can start offline from those segments on a Torn page that is already available to the WebView. If both verified local copies are unavailable, the launcher needs a connection to download the runtime. Saving the segmented fallback requires Web Locks, Web Crypto and native batch storage. With insufficient quota, the last committed fallback remains available while the current page can continue running.
-
-The launcher retires the old oversized runtime record only after a later successful boot verifies the active native segments independently of CacheStorage. Real-device acceptance covers an app restart, WebView cache clearing, offline startup and storage quota on Android and iOS.
+User settings, checkpoints, target journals and acknowledged writes retain their native coordination. If authoritative settings cannot be read, Retry and diagnostics remain available in the launcher. Normal modules wait for successful reconciliation. [Launcher repair acceptance and limitations](LAUNCHER-REPAIR-ACCEPTANCE.md)
 
 ## Acceptance boundary
 
