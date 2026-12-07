@@ -119,12 +119,17 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   };
   context.Response = Response;
   const hang = () => new Promise(() => {});
-  if(cacheEnabled)context.caches = { open: async name => {onCacheOpen?.(name);return hangCache === 'open' ? hang() : ({
+  if(cacheEnabled)context.caches = { open: async name => {
+    onCacheOpen?.(name);
+    if(hangCache==='open')return hang();
+    const belongs=url=>name==='slink-pda-distribution-v1'?url.includes('/releases/'):url.includes('?slink-');
+    return {
     match: async key => hangCache === 'match' ? hang() : cacheRecords.has(typeof key === 'string' ? key : key.url) ? new Response(cacheRecords.get(typeof key === 'string' ? key : key.url)) : null,
     put: async (key,response)=>{await onCachePut?.(String(key));if(hangCache==='put')return hang();cacheRecords.set(String(key),await response.text());},
-    keys: async () => [...cacheRecords.keys()].map(url => ({ url })),
+    keys: async () => [...cacheRecords.keys()].filter(belongs).map(url => ({ url })),
     delete: async key => cacheRecords.delete(typeof key === 'string' ? key : key.url),
-  });} };
+    };
+  } };
   context.navigator.locks = lockManager || {request: (_name,options,callback)=>(callback||options)()};
   if (native) {
     context.PDA_storage = {
@@ -137,9 +142,23 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   context.window = context;
   context.__pdaStorageFactory = () => context.PDA_storage;
   const counts={runtimeReads:0,runtimeWrites:0,settings:0};
-  context.traceBridge=(priority,method)=>{counts[priority==='cache'?(['set','setMany','delete'].includes(method)?'runtimeWrites':'runtimeReads'):'settings']++;};
-  const launcher=buildCloudflareLauncher(source,origin,installed).replaceAll('job.started=Date.now();','globalThis.traceBridge(job.priority,job.method);job.started=Date.now();');
-  const installedLauncher = wrapInstalledUserscript(launcher.replace(
+  let bridgePriority;
+  if (native) for (const [method,implementation] of Object.entries(context.PDA_storage)){
+    context.PDA_storage[method]=(...args)=>{
+      if(bridgePriority==='cache')counts[['set','setMany','delete'].includes(method)?'runtimeWrites':'runtimeReads']++;
+      else counts.settings++;
+      return implementation(...args);
+    };
+  }
+  context.traceBridge=priority=>{bridgePriority=priority;};
+  const launcher=buildCloudflareLauncher(source,origin,installed).replaceAll('job.started=Date.now();','globalThis.traceBridge(job.priority);job.started=Date.now();');
+  const background=[];
+  context.trackBackground=work=>{background.push(work);return work;};
+  const observable=launcher
+    .replace('void retireLegacyRuntime(store,observed.entry)', 'void globalThis.trackBackground(retireLegacyRuntime(store,observed.entry))')
+    .replace('void persistNativeRuntime(store,cached,observed)', 'void globalThis.trackBackground(persistNativeRuntime(store,cached,observed))')
+    .replace('void publishWorkingRuntime(selected,index);','globalThis.testPublication=publishWorkingRuntime(selected,index);');
+  const installedLauncher = wrapInstalledUserscript(observable.replace(
     "\n(async()=>{'use strict';", "\nglobalThis.testStartup=(async()=>{'use strict';"));
   const start = () => {
     runInNewContext(installedLauncher,context);
@@ -148,6 +167,8 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   };
   if(duplicate)await Promise.all([start(),start()]);
   else await start();
+  await context.testPublication;
+  await Promise.allSettled(background);
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');

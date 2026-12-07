@@ -23,6 +23,8 @@ A push to `main` that changes this directory triggers stable publication.
 Check the manifest's `sourceCommit` against the pushed revision.
 The launcher downloads changed bundles and keeps a verified working fallback.
 
+Launcher 0.4.309 defers hidden startup and keeps runtime code in browser CacheStorage. An offline page can use a retained copy verified by the installed launcher. Native settings remain protected while storage is unavailable. [Repair acceptance](LAUNCHER-REPAIR-ACCEPTANCE.md)
+
 ### Bazaar Seller Assistant
 
 With Page tools enabled, focus an item price on Bazaar **Add** or **Manage**

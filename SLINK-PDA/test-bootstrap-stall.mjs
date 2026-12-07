@@ -9,7 +9,7 @@ function fixture(stalledKey,{indexedDB}={}){
  const held=new Promise(resolve=>{release=resolve;});
  if(stalledKey==='lock')queues.set('slink-pda-recovered-settings-v2',held);
  const get=async(key,fallback=null)=>{active++;maxActive=Math.max(active,maxActive);try{if(key===stalledKey){reads++;await held;}await new Promise(resolve=>setImmediate(resolve));return saved.get(key)??fallback;}finally{active--;}};
- const context=vm.createContext({waitForForeground(){},console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
   n:'data',s:'mirror',i:'stats',l:'ui',c:'snoozes',u:'targets',m:'write',a:'host',o:'error',r:'',f:'runtime-cache',indexedDB,
   navigator:{locks:{
    query:async()=>({held:stalledKey==='lock'?[{name:'slink-pda-recovered-settings-v2',clientId:'other-webview'}]:[]}),
@@ -116,7 +116,7 @@ const uiKey='slink-pda-dashboard:ui:v1';
 function browserFixture(records,{discard=false,native=null,expectsNative=false,mirrorQuota=false}={}){
  const raw=new Map(records),nativeWrites=[];
  const get=(key,fallback)=>raw.get(key)?.startsWith('GMV2_')?JSON.parse(raw.get(key).slice(5)):raw.get(key)??fallback;
- const context=vm.createContext({waitForForeground(){},console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
   n:settingsKey,s:mirrorKey,i:'stats',l:uiKey,c:'snoozes',u:'targets',m:'write',
   d:new Set([settingsKey,uiKey,'stats','snoozes','targets']),
   localStorage:{getItem:key=>raw.get(key)??null,setItem:(key,value)=>{
@@ -240,7 +240,7 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  const timerReady=Promise.withResolvers(),timers=new Map();
  let now=100_000,timerId=0,evaluateCalls=0,bundleSource;
  let bootstrapCalls=0;
- const context=vm.createContext({waitForForeground(){},
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',
   a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
   console:{error(){}},startupMark(){},collectBootstrap:async()=>{bootstrapCalls++;return {};},nativeStorage:()=>null,
   Date:class extends Date{static now(){return now;}},

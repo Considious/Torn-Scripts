@@ -6,7 +6,7 @@ function fixture({coordination=true,nKey='data'}={}){
  const get=async key=>{calls.push(['get',key]);const kind=faults.get(key);if(kind){const message=kind==='row'?'Row too big to fit into CursorWindow':kind==='cast'?"type 'Null' is not a subtype of type 'String' in type cast":kind;throw Object.assign(Error(message),{code:kind==='cast'?message:kind});}return copy(records.get(key)??null);};
  const set=async(key,value)=>{calls.push(['set',key]);if(quota&&key.includes(':part:')){quota=false;throw Object.assign(Error('QuotaExceeded'),{code:'QuotaExceeded'});}if(dropRestore&&/:record:[^:]+$/.test(key)){dropRestore=false;return;}records.set(key,copy(value));};
  const store={get,set,getMany:async keys=>Object.fromEntries(await Promise.all(keys.map(async key=>[key,await get(key)]))),setMany:async values=>{for(const [key,value]of Object.entries(values))await set(key,value);},list:async()=>[...records.keys()],usage:async()=>({used:1,quota:10485760}),delete:async key=>{calls.push(['delete',key]);if(!dropDelete){records.delete(key);faults.delete(key);}}};
- const locks={request:(name,run)=>{const queue=queues.get(name)||Promise.resolve();const result=queue.catch(()=>{}).then(run);queues.set(name,result.catch(()=>{}));return result;}};
+ const locks={request:(name,options,callback)=>{const run=callback||options;const queue=queues.get(name)||Promise.resolve();const result=queue.catch(()=>{}).then(run);queues.set(name,result.catch(()=>{}));return result;}};
  const fresh=()=>{const global={crypto:webcrypto,navigator:coordination?{locks}:{},setTimeout,clearTimeout,localStorage:{getItem:()=>JSON.stringify(data)}};const c=vm.createContext({PDA_storage:store,n:nKey,i:'stats',l:'ui',c:'snoozes',isRecord:v=>!!v&&typeof v==='object'&&!Array.isArray(v),TextEncoder,globalThis:global});vm.runInContext(source,c);return c.nativeStorage();};
  const root=()=>records.get(nKey+':manual-recovery:v2').record;
  return {records,faults,calls,fresh,root,store,locks,set dropDelete(v){dropDelete=v;},set dropRestore(v){dropRestore=v;},set quota(v){quota=v;}};
@@ -44,13 +44,18 @@ const unsupported=fixture({coordination:false});unsupported.faults.set('data','r
 // Exercise the complete installed launcher, bootstrap, save queue, acknowledgements
 // and a fresh-document reload, not just extracted adapter methods.
 const nativeKey='slink-pda-dashboard:data:v1',live=fixture({nKey:nativeKey});await live.fresh().set(nativeKey,data);live.faults.set(live.root(),'row');
+const {buildDistribution}=await import('./build-distribution.mjs');
+const release=await buildDistribution(JSON.parse(fs.readFileSync(new URL('./source-manifest.json',import.meta.url),'utf8')));
 async function boot(){
  const events=new EventTarget(),local=new Map(),gm=new Map();let host=null,bootstrap=null;
  const document={addEventListener:events.addEventListener.bind(events),removeEventListener:events.removeEventListener.bind(events),dispatchEvent:events.dispatchEvent.bind(events),getElementById:id=>id==='slink-pda-dashboard-host'?host:null,createElement:()=>({style:{},addEventListener(){},remove(){}}),body:{appendChild(){throw Error('Unexpected startup failure banner');}}};
  const memory={getItem:key=>local.get(key)??null,setItem:(key,value)=>local.set(key,String(value)),removeItem:key=>local.delete(key)};
  const context=vm.createContext({console,URL,Date,Promise,JSON,TextEncoder,setTimeout,clearTimeout,CustomEvent,crypto:webcrypto,navigator:{locks:live.locks},document,PDA_storage:live.store,localStorage:memory,sessionStorage:memory,
   GM_getValue:async(key,fallback)=>gm.get(key)??fallback,GM_setValue:async(key,value)=>gm.set(key,value),
-  PDA_httpGet:async url=>({status:200,data:url.includes('source-manifest.json')?JSON.stringify({schema:3,mode:'direct-source',revision:'synthetic-auto-recovery',storageProtocol:3,fragments:['src/one.part'],startupAddons:[]}):'/*'+'.'.repeat(1200)+'*/'}),
+  PDA_httpGet:async url=>{
+   const path=new URL(url).pathname;
+   return {status:200,data:path.endsWith('manifest.json')?JSON.stringify(release.manifest):release.files.get(path.split('/').pop())};
+  },
   PDA_evaluateJavascript:async code=>{const match=code.match(/globalThis\.__SLINK_PDA_BOOTSTRAP__=(.+);\n/);if(match)bootstrap=JSON.parse(match[1]);host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}
  });
  await vm.runInContext(loader,context);assert.ok(bootstrap,'Launcher must supply its real bootstrap');return {context,bootstrap,document};
@@ -129,3 +134,11 @@ assert.deepEqual(copy(recovered.caches.targetList),durable.caches.targetList,'Re
 assert.deepEqual(copy(recovered.caches.plugins['crime-recipes']),durable.caches.plugins['crime-recipes']);
 assert.deepEqual(copy(recovered.caches),durable.caches,'Recovery preserves the full prior verified bank, including pending submissions');
 console.log('Recovery retains the complete verified fallback bank without background compaction.');
+
+const missing=fixture();
+await missing.fresh().set('data',data);
+const selected=missing.root();
+missing.records.delete(selected);
+for(const bank of ['a','b'])missing.records.delete(selected+':checkpoint:'+bank);
+await assert.rejects(missing.fresh().get('data',null),/selected native settings record is missing/);
+assert.equal(missing.root(),selected);

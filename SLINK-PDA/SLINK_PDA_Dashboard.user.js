@@ -98,7 +98,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.309',distributionChannel:'main',
+  launcherVersion:'0.4.309',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -651,6 +651,7 @@ async function collectBootstrap(){
   if(allowAutomatic&&keys.length===1&&keys[0]===n&&values[selected]==null&&await automaticallyRecoverLocked(selected))return getManyLocked(keys,false);
   const out={};for(let index=0;index<keys.length;index++){
    const value=values[physical[index]];
+   if(keys[index]===n&&selected!==n&&value==null)throw Error('The selected native settings record is missing.');
    if(keys[index]===n&&segmented(value)){
     try{
      if(!webLocks?.request)throw coordinationUnavailable();
@@ -1372,7 +1373,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();
@@ -1436,16 +1437,18 @@ const releasePattern=/^sha256-[a-f0-9]{64}$/;
 async function readRuntimeIndex(cache){
  const response=await cache.match(runtimeIndexUrl);
  if(!response)return {};
- const value=JSON.parse(await response.text());
+ const text=await response.text();
+ let value;
+ try{value=JSON.parse(text);}catch{return {};}
  return Object.fromEntries(['active','previous','installed'].filter(key=>releasePattern.test(value?.[key])).map(key=>[key,value[key]]));
 }
-async function readWorkingRuntime(cache,release,authority){
- if(!authority||!releasePattern.test(release))return null;
- const response=await cache.match(runtimeBodyUrl(release));
+async function readWorkingRuntime(cache,release,authority,bodyUrl=runtimeBodyUrl(release)){
+ if(!authority)return null;
+ const response=await cache.match(bodyUrl);
  if(!response)return null;
  let entry;
  try{entry=JSON.parse(await response.text());}catch{return null;}
- if(entry?.releaseId!==release||entry.revision!==authority.revision||!Array.isArray(entry.parts)||
+ if(!releasePattern.test(entry?.releaseId)||release&&entry.releaseId!==release||entry.revision!==authority.revision||!Array.isArray(entry.parts)||
     entry.parts.length!==authority.bundles.length)return null;
  const encoder=new TextEncoder(),runtime=[],addons=[];
  for(const [index,descriptor] of authority.bundles.entries()){
@@ -1456,7 +1459,7 @@ async function readWorkingRuntime(cache,release,authority){
  }
  const runtimeSource=runtime.join(''),signature=await stageDigest([runtimeSource,...addons].join('\n;\n'));
  if('sha256-'+signature!==authority.revision)return null;
- const bundle={schema:1,manifest:{...authority,releaseId:release},revision:authority.revision,
+ const bundle={schema:1,manifest:{...authority,releaseId:entry.releaseId},revision:authority.revision,
   storageProtocol:authority.storageProtocol,clientVersion:authority.clientVersion,signature,runtimeSource,addonSources:addons};
  return validBundle(bundle)?bundle:null;
 }
@@ -1464,31 +1467,53 @@ async function findWorkingRuntime(index,authority){
  return cacheOperation(async()=>{
   const cache=await workingCache();
   for(const release of new Set([index.active,index.previous,index.installed])){
+   if(!releasePattern.test(release))continue;
    const bundle=await readWorkingRuntime(cache,release,authority);
    if(bundle)return bundle;
+  }
+  if(authority===installedRuntime&&!globalThis.navigator?.locks?.request){
+   return readWorkingRuntime(cache,null,authority,runtimeBodyUrl(authority.revision));
   }
   return null;
  },2000);
 }
 async function publishWorkingRuntime(bundle,observed){
  const lock=globalThis.navigator?.locks;
- if(!lock?.request||cacheUnavailable||!globalThis.caches)return;
+ if(cacheUnavailable||!globalThis.caches)return;
+ const manifest=bundle.manifest,release=manifest.releaseId;
+ const parts=cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
+ const entry={releaseId:release,revision:manifest.revision,manifest,parts};
+ if(!lock?.request){
+  if(manifest.revision!==installedRuntime?.revision)return;
+  // One atomic entry per installed revision. Competing writers can only publish identical verified code.
+  const url=runtimeBodyUrl(installedRuntime.revision);
+  await cacheOperation(async()=>{
+   const cache=await workingCache();
+   if(!cacheUnavailable)await cache.put(url,new Response(JSON.stringify(entry)));
+   await readWorkingRuntime(cache,null,installedRuntime,url);
+  },2500);
+  return;
+ }
  // Reuse the existing cache-only lock. A timed-out put keeps this lock until it settles.
  await cacheOperation(()=>lock.request('slink-pda-runtime-cache-v1',async()=>{
   if(cacheUnavailable||!launcherVisible())return;
   const cache=await workingCache(),current=await readRuntimeIndex(cache);
   if(cacheUnavailable||current.active!==observed.active)return;
-  const manifest=bundle.manifest,release=manifest.releaseId;
-  const parts=cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
-  const entry={releaseId:release,revision:manifest.revision,manifest,parts};
+  if(current.active===release&&await readWorkingRuntime(cache,release,manifest))return;
+  if(cacheUnavailable)return;
   await cache.put(runtimeBodyUrl(release),new Response(JSON.stringify(entry)));
   if(cacheUnavailable||!await readWorkingRuntime(cache,release,manifest)||cacheUnavailable)return;
   const next={active:release,previous:current.active===release?current.previous:current.active,
    installed:manifest.revision===installedRuntime?.revision?release:current.installed};
   await cache.put(runtimeIndexUrl,new Response(JSON.stringify(next)));
   if((await readRuntimeIndex(cache)).active!==release)return;
-  const keep=new Set(Object.values(next));
-  for(const old of new Set(Object.values(current)))if(!keep.has(old))await cache.delete(runtimeBodyUrl(old));
+  const keep=new Set(Object.values(next).filter(Boolean).map(runtimeBodyUrl));
+  const prefix=runtimeBodyUrl('');
+  for(const request of await cache.keys()){
+   if(request.url.startsWith(prefix)&&releasePattern.test(request.url.slice(prefix.length))&&!keep.has(request.url)){
+    await cache.delete(request.url);
+   }
+  }
  }),2500);
 }
 async function stageUpdate(current){
@@ -1506,6 +1531,7 @@ async function stageUpdate(current){
 let retryBundle;
 function loadRuntime(force=false){
  if(w)return w;
+ if(clearStartupFailureIfReady())return;
  if(!launcherVisible()){
   deferredStart=true;deferredForce||=force;
   globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={launcherVersion:DIST_LAUNCHER_VERSION,startupPhase:'deferred',...distSnapshot()};
@@ -1513,15 +1539,16 @@ function loadRuntime(force=false){
  }
  const startupAttemptId=globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random();
  w=(async()=>{
-  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:'main',startupPhase:'cache-read'};
+  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',startupPhase:'cache-read'};
   const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
   const recovering=Boolean(retryBundle);
-  const cached=retryBundle||await findWorkingRuntime(index,installedRuntime);
+  let cached=retryBundle||await findWorkingRuntime(index,installedRuntime);
+  if(!force&&cached?.revision===sessionGet(rejectedRevision))cached=null;
   const hint=sessionGet(updateHint),retry=sessionGet(g);
   const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
   let selected=cached,downloadError;
   if(retry)sessionSet(g,'');
-  if(!retryBundle&&(!cached||!retry&&(force||index.active!==cached.manifest.releaseId||hint&&hint!=='fetch:'+cached.revision))){
+  if(!retryBundle&&(!cached||!retry&&(force||index.active&&index.active!==cached.manifest.releaseId||hint&&hint!=='fetch:'+cached.revision))){
    try{
     await waitForForeground();
     const manifest=await readSourceManifest();
@@ -1542,6 +1569,7 @@ function loadRuntime(force=false){
    await executeBundle(selected);
   }catch(error){
    if(error.startupPhase==='bootstrap')retryBundle=selected;
+   else if(cached&&cached.revision!==selected.revision){sessionSet(updateHint,'');sessionSet(updateCheck,String(Date.now()));}
    if(downloadError)distRecovery(downloadError,cached,cacheCheck,'failed',error);
    if(cached&&cached.revision!==selected.revision&&error.confirmedRuntimeDefect===true){
     sessionSet(rejectedRevision,selected.revision);sessionSet(updateHint,'');sessionSet(g,'1');
@@ -1553,9 +1581,9 @@ function loadRuntime(force=false){
   sessionSet(updateHint,'');
   if(force&&selected.revision===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
   if(downloadError){distRecovery(downloadError,cached,cacheCheck,'succeeded');return;}
-  if(recovering||selected!==cached||!index.active){
+  if(recovering||selected!==cached){
    sessionSet(updateCheck,String(Date.now()));
-   await publishWorkingRuntime(selected,index);
+   void publishWorkingRuntime(selected,index);
   }else void stageUpdate(selected);
  })().finally(()=>{w=null;if(deferredStart&&launcherVisible())resumeLauncher();});
  return w;

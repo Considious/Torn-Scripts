@@ -526,3 +526,16 @@ test('unreadable settings start only the recovery shell',async()=>{
   assert.deepEqual(tab.writes,[]);
   assert.ok(tab.retryButton&&tab.copyButton);
 });
+
+test('a confirmed CSP block suppresses later browser attempts in the same document',async()=>{
+  let browserCalls=0,nativeCalls=0;
+  const context={URL,Date,setTimeout,clearTimeout,document:{visibilityState:'visible'},
+    fetch:async()=>{browserCalls++;throw new TypeError('Content Security Policy blocked connect-src');},
+    PDA_httpGet:async()=>{nativeCalls++;throw new Error('Native unavailable');},
+    GM_xmlhttpRequest:()=>assert.fail('Alias must not be tried')};
+  runInNewContext(compiledLoader+'\nglobalThis.download=distFetch;',context);
+  await assert.rejects(context.download(origin+'/pda/manifest.json'));
+  await assert.rejects(context.download(origin+'/pda/manifest.json'));
+  assert.equal(browserCalls,1);
+  assert.equal(nativeCalls,3);
+});
