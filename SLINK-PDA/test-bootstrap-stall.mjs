@@ -9,7 +9,7 @@ function fixture(stalledKey,{indexedDB}={}){
  const held=new Promise(resolve=>{release=resolve;});
  if(stalledKey==='lock')queues.set('slink-pda-recovered-settings-v2',held);
  const get=async(key,fallback=null)=>{active++;maxActive=Math.max(active,maxActive);try{if(key===stalledKey){reads++;await held;}await new Promise(resolve=>setImmediate(resolve));return saved.get(key)??fallback;}finally{active--;}};
- const context=vm.createContext({console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,AbortController,setTimeout:(fn,ms)=>setTimeout(fn,ms/100),clearTimeout,
   n:'data',s:'mirror',i:'stats',l:'ui',c:'snoozes',u:'targets',m:'write',a:'host',o:'error',r:'',f:'runtime-cache',indexedDB,
   navigator:{locks:{
    query:async()=>({held:stalledKey==='lock'?[{name:'slink-pda-recovered-settings-v2',clientId:'other-webview'}]:[]}),
@@ -116,7 +116,7 @@ const uiKey='slink-pda-dashboard:ui:v1';
 function browserFixture(records,{discard=false,native=null,expectsNative=false,mirrorQuota=false}={}){
  const raw=new Map(records),nativeWrites=[];
  const get=(key,fallback)=>raw.get(key)?.startsWith('GMV2_')?JSON.parse(raw.get(key).slice(5)):raw.get(key)??fallback;
- const context=vm.createContext({console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',console,TextEncoder,setTimeout:(run,ms)=>setTimeout(run,ms/20),clearTimeout,
   n:settingsKey,s:mirrorKey,i:'stats',l:uiKey,c:'snoozes',u:'targets',m:'write',
   d:new Set([settingsKey,uiKey,'stats','snoozes','targets']),
   localStorage:{getItem:key=>raw.get(key)??null,setItem:(key,value)=>{
@@ -158,9 +158,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{native:new Error('fixture bridge error')});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only');
- assert.equal(result[settingsKey].settings.theme,'verified');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.deepEqual(f.nativeWrites,[]);
 }
 {
@@ -181,8 +180,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{expectsNative:true});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only','Missing PDA capabilities do not make the browser authoritative');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.equal(f.raw.has(settingsKey),false);
 }
 {
@@ -215,16 +214,76 @@ console.log('GMforPDA formats, stale and unreadable authorities, optional browse
   return f.context.nativeStorage();
  };
  const first=makeView(),second=makeView();
- const active=first.runtimeCache.get('in-flight cache');
+ const active=first.get('in-flight cache',null);
  await start;
- const optional=first.runtimeCache.get('waiting cache');
+ const optional=first.get('waiting read',null);
  const durable=first.get('user record',null);
  const other=second.get('second WebView record',null);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(events,['in-flight cache'],'No document starts a second native operation while a call is held');
  release();
  await Promise.all([active,optional,durable,other]);
- assert(events.indexOf('user record')<events.indexOf('waiting cache'),'A queued durable read takes priority over queued cache work');
- assert.deepEqual(events.slice().sort(),['in-flight cache','waiting cache','user record','second WebView record'].sort());
+ assert(events.indexOf('waiting read')<events.indexOf('user record'),'Queued durable reads preserve their order');
+ assert.deepEqual(events.slice().sort(),['in-flight cache','waiting read','user record','second WebView record'].sort());
 }
-console.log('Native bridge calls serialize across WebViews sharing Web Locks and prioritize queued user data over cache work.');
+console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
+
+{
+ const nodes=new Map();
+ const makeNode=()=>({style:{},setAttribute(){},addEventListener(){},appendChild(){},remove(){nodes.delete(this.id);}});
+ const document={
+  visibilityState:'visible',
+  getElementById:id=>nodes.get(id),
+  createElement:makeNode,
+  body:{appendChild:node=>nodes.set(node.id,node)}
+ };
+ const timerReady=Promise.withResolvers(),timers=new Map();
+ let now=100_000,timerId=0,evaluateCalls=0,bundleSource;
+ let bootstrapCalls=0;
+ const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',
+  a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
+  console:{error(){}},startupMark(){},collectBootstrap:async()=>{bootstrapCalls++;return {};},nativeStorage:()=>null,
+  Date:class extends Date{static now(){return now;}},
+  setTimeout(callback,delay){
+   timers.set(++timerId,{callback,delay});
+   if(delay===100)timerReady.resolve();
+   return timerId;
+  },
+  clearTimeout:id=>timers.delete(id),
+  PDA_evaluateJavascript:async source=>{evaluateCalls++;bundleSource=source;}
+ });
+ vm.runInContext(
+  launcher.slice(launcher.indexOf('function distSanitize(error)'),launcher.indexOf('function isRecord(value)'))+
+  launcher.slice(launcher.indexOf('async function waitUntilReady()'),launcher.indexOf('async function executeBrowserSource('))+
+  launcher.slice(launcher.indexOf('async function executeBundle('),launcher.indexOf('const updateHint=')),context);
+ const bundle={revision:'late-readiness',runtimeSource:"document.getElementById('host').dataset.slinkReady='true';",addonSources:[]};
+ const host={dataset:{}};
+ nodes.set('host',host);
+ const start=context.executeBundle(bundle).catch(error=>{
+  assert.equal(error.code,'SLINK_STARTUP_RUNTIME_READINESS_FAILED');
+  context.showFailure(error);
+ });
+ await timerReady.promise;
+ const [pollId,poll]=[...timers].find(([,timer])=>timer.delay===100);
+ now+=20_001;
+ timers.delete(pollId);
+ poll.callback();
+ await start;
+ const banner=nodes.get('error');
+ assert.ok(banner,'A genuine missing readiness signal still shows a banner');
+ host.dataset.slinkAddonsReady='true';
+ context.showFailure(Error('The runtime is still incomplete'));
+ assert.ok(nodes.get('error'),'Add-on readiness alone is insufficient');
+
+ vm.runInContext(bundleSource,context);
+ assert.equal(nodes.has('error'),false,'The late injected completion clears the existing banner');
+ context.showFailure(Error('A startup timeout raced with successful completion'));
+ assert.equal(nodes.has('error'),false,'A caught timeout must not recreate the banner after readiness');
+
+ nodes.set('error',banner);
+ await context.executeBundle(bundle);
+ assert.equal(nodes.has('error'),false,'An already-ready startup also clears a stale banner');
+ assert.equal(bootstrapCalls,1);
+ assert.equal(evaluateCalls,1,'Cleanup must not re-evaluate an already-ready runtime');
+}
+console.log('Readiness deadlines preserve genuine failures and clear stale errors when the runtime recovers.');

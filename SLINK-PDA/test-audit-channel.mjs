@@ -1,38 +1,18 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import vm from 'node:vm';
+import { readFile } from 'node:fs/promises';
+import { buildDistribution } from './build-distribution.mjs';
+import { origin, startLauncher } from './test-support/distribution.mjs';
 
-const read=path=>fs.readFileSync(new URL(path,import.meta.url),'utf8');
-const loader=read('./SLINK_PDA_Dashboard.user.js');
-const root='https://raw.githubusercontent.com/Considious/Torn-Scripts/main/SLINK-PDA/';
-assert.ok(loader.includes(root),'PDA source downloads must follow the installable main branch rather than a pinned historical commit.');
-assert.doesNotMatch(loader,/Torn-Scripts\/[a-f0-9]{40}\/SLINK-PDA\//,'Runtime loading must not remain pinned to a historical source commit.');
-assert.ok(loader.includes('/main/SLINK-PDA/SLINK_PDA_Dashboard.user.js'),'Userscript updates must stay on the main branch.');
-const cacheKey='slink-pda-dashboard:runtime-cache:v1';
-assert.equal(cacheKey,'slink-pda-dashboard:runtime-cache:v1');
-const requests=[],native=new Map(),local=new Map();
-let host=null,injected='';
-const sandbox={console,URL,TextEncoder,setTimeout,clearTimeout,crypto:{randomUUID:()=> 'test'},
- document:{getElementById:id=>id==='slink-pda-dashboard-host'?host:null,addEventListener(){}},
- localStorage:{getItem:key=>local.get(key)||null,setItem:(key,value)=>local.set(key,value)},
- sessionStorage:{getItem:()=>null,removeItem(){}},
- GM_getValue:async(key,fallback)=>native.get(key)||fallback,
- GM_setValue:async(key,value)=>native.set(key,value),
- PDA_httpGet:async url=>{
-   requests.push(url);assert.ok(url.startsWith(root),'Runtime downloads must stay inside the selected main branch.');
-   const path=url.slice(root.length).split('?')[0];
-   return {status:200,data:read('./'+path)};
- },
- PDA_evaluateJavascript:async source=>{injected=source;host={dataset:{slinkReady:'true',slinkAddonsReady:'true'}};}
-};
-sandbox.globalThis=sandbox;
-await vm.runInNewContext(loader,sandbox);
-const manifest=JSON.parse(read('./source-manifest.json'));
-assert.equal(requests.length,1+manifest.fragments.length+manifest.startupAddons.length,'The manifest and every startup file must load from the current branch at startup.');
-const authoredBuild=read('./src/00-runtime-core.part').match(/^const BUILD = (.+);/m)?.[1];
-assert.ok(authoredBuild?.includes('sourceRevision'), 'Runtime build identity must be derived from the live source manifest.');
-assert.ok(injected.includes(`const BUILD = ${authoredBuild};`));
-assert.ok(injected.includes('SLINK_PDA_Direct_Addon_4.js'));
-assert.ok(native.get(cacheKey)?.runtimeSource.includes("const CLIENT_VERSION = 'pda-' + String(global.__SLINK_PDA_BOOTSTRAP__?.sourceRevision"));
-assert.equal(native.has('slink-pda-dashboard:runtime-cache:audit-test:v1'),false,'The separate tester runtime cache must remain untouched.');
-console.log('PDA release loader follows the live branch, evaluates all startup files and isolates its runtime cache.');
+const manifest=JSON.parse(await readFile(new URL('source-manifest.json',import.meta.url)));
+const release=await buildDistribution(manifest);
+const testerKey='slink-pda-dashboard:runtime-cache:audit-test:v1';
+const isolated={revision:'tester-only'};
+const tab=await startLauncher(release,{initialSaved:[[testerKey,isolated]]});
+assert.deepEqual(tab.requests.map(url=>new URL(url).origin),Array(1+release.manifest.bundles.length).fill(origin));
+assert.equal(new URL(tab.requests[0]).pathname,'/pda/manifest.json');
+assert(tab.requests.slice(1).every(url=>url.startsWith(origin+'/pda/releases/'+release.manifest.releaseId+'/')));
+assert(tab.executions[0].includes(release.manifest.revision));
+assert(tab.executions[0].includes('SLINK_PDA_Direct_Addon_4.js'));
+assert.deepEqual(tab.saved.get(testerKey),isolated);
+assert.equal(tab.counts.runtimeReads+tab.counts.runtimeWrites,0);
+console.log('Compiled channel, immutable release URLs, execution revision and tester isolation passed.');

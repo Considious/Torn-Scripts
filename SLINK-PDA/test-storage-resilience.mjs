@@ -9,17 +9,16 @@ const loader = fs.readFileSync(new URL('./SLINK_PDA_Dashboard.user.js', import.m
 
 assert(core.includes("const DATA_MIRROR_KEY = 'slink-pda-dashboard:data:mirror:v1'"), 'PDA runtime must maintain an independent local data mirror.');
 assert(core.includes('function writeDataMirror(value)'), 'Every primary data write must also update the local mirror.');
-assert(core.includes('if (key === DATA_STORAGE_KEY) writeDataMirror(snapshot)'), 'The captured mirror must be written before the bridge.');
+assert(!core.includes('setItem(DATA_STORAGE_KEY,'), 'A raw mirror must not replace the GM-managed data value.');
 assert(core.includes('return newestStoredRecord([memory, bootstrapped, storedRecord(gmValue), mirror, legacy]'), 'Storage recovery must compare the loader-vetted primary, persistent fallbacks and latest page-local intent when browser mirrors cannot be written.');
 assert(core.includes('function storedRecordSavedAt(value)'), 'Durable records must carry freshness metadata.');
-assert(loader.includes('let selected=hasData(primary)?primary:mirror||{}'), 'The PDA primary record must win when legacy copies have no freshness metadata.');
-assert(loader.includes('savedAt(mirror)>savedAt(selected)'), 'A mirror may only replace primary data when it proves it is newer.');
+assert(core.includes('if (PDA_BOOTSTRAP.storageBackend && bootstrapped) return memory || bootstrapped;'), 'The loader-selected primary must win against a stale browser copy.');
 assert(!core.includes('global.localStorage.removeItem(DATA_STORAGE_KEY);'), 'Startup must never erase the legacy recovery copy.');
-assert(loader.includes('localStorage?.getItem(s)'), 'The startup loader must recover from the mirror before bootstrapping the runtime.');
-assert(loader.includes('source-manifest.json')&&loader.includes('await executeBundle(cached);void stageUpdate(cached)'), 'The startup loader must use the cached runtime before checking for updates.');
+assert(loader.includes('browserRecord(s)'), 'The startup loader must recover from the mirror before bootstrapping the runtime.');
+assert(loader.includes('/pda/manifest.json')&&loader.includes('else void stageUpdate(selected)'), 'The startup loader must use the cached runtime before checking for updates.');
 assert(loader.includes('slink-pda-dashboard:runtime-cache:v1'), 'The startup loader must retain a last-known-working runtime.');
 assert(!loader.includes('SLINK_PDA_Runtime.js?v='), 'The startup loader must not depend on a generated runtime bundle.');
-assert(loader.includes('primaryFailed')&&loader.includes('await gmWrite(n,selected)'), 'Mirror repair must not overwrite primary storage after a failed primary read, and must repair the primary when safe.');
+assert(loader.includes('await gmWrite(n,mirror,null)'), 'Only the browser backend can backfill an optional browser mirror.');
 assert(core.includes('function portableBackupPayload()'), 'PDA must generate a restricted portable backup.');
 const backupFunction=core.slice(core.indexOf('function cloudBackupSecretField('),core.indexOf('async function restorePortableBackup'));
 const backupContext=vm.createContext({dataState:{apiKey:'torn-secret',sessions:{token:'secret'},settings:{ordinary:42,plugins:{chat:{giphy:{enabled:true,apiKey:'giphy-secret'}}}},caches:{targetList:{one:{note:'keep'}}}},state:{page:'qualityOfLife',qualityOfLifeTab:'chat'}});
