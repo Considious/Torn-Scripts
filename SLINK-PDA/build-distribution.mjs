@@ -18,7 +18,7 @@ const boundary = '\n;\n';
 const sha256 = source => createHash('sha256').update(source, 'utf8').digest('hex');
 const stableDistributionOrigin = 'https://assets.sharedliveintelligencenetwork.app';
 
-export function buildCloudflareLauncher(source, origin) {
+export function buildCloudflareLauncher(source, origin, manifest) {
   const url = new URL(origin);
   if (url.protocol !== 'https:' || url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash) {
     throw Error('PDA distribution origin must be an HTTPS hostname without a path, credentials, or port.');
@@ -35,6 +35,12 @@ export function buildCloudflareLauncher(source, origin) {
     .replace(stableDistributionOrigin + '/pda/manifest.json', new URL('/pda/manifest.json', url).href);
   if (!launcher.split('\n').some(line => line.trim().split(/\s+/).slice(1).join(' ') === '@connect ' + url.hostname)) {
     launcher = launcher.replace(/^\/\/ ==\/UserScript==[ \t]*$/m, '// @connect      ' + url.hostname + '\n$&');
+  }
+  if (manifest) {
+    // The publisher assigns the final releaseId after hashing the launcher.
+    const { revision, storageProtocol, clientVersion, bundles } = manifest;
+    launcher = launcher.replace(/^const installedRuntime = .*;$/m,
+      () => 'const installedRuntime = ' + JSON.stringify({ revision, storageProtocol, clientVersion, bundles }) + ';');
   }
   new Script(launcher, { filename: 'dashboard.user.js' });
   checkInstalledUserscript(launcher, 'dashboard.user.js');
@@ -155,7 +161,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const bundleCount = files.size;
   if (origin) {
     const source = await readFile(resolve(root, sourceManifest.output), 'utf8');
-    const launcher = buildCloudflareLauncher(source, origin);
+    const launcher = buildCloudflareLauncher(source, origin, manifest);
     files.set('dashboard.user.js', launcher);
     manifest.releaseId = 'sha256-' + sha256(manifest.releaseId + '\n' + sha256(launcher));
   }

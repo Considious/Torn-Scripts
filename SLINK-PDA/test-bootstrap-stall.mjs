@@ -215,19 +215,19 @@ console.log('GMforPDA formats, stale and unreadable authorities, optional browse
   return f.context.nativeStorage();
  };
  const first=makeView(),second=makeView();
- const active=first.runtimeCache.get('in-flight cache');
+ const active=first.get('in-flight cache',null);
  await start;
- const optional=first.runtimeCache.get('waiting cache');
+ const optional=first.get('waiting read',null);
  const durable=first.get('user record',null);
  const other=second.get('second WebView record',null);
  await new Promise(resolve=>setImmediate(resolve));
  assert.deepEqual(events,['in-flight cache'],'No document starts a second native operation while a call is held');
  release();
  await Promise.all([active,optional,durable,other]);
- assert(events.indexOf('user record')<events.indexOf('waiting cache'),'A queued durable read takes priority over queued cache work');
- assert.deepEqual(events.slice().sort(),['in-flight cache','waiting cache','user record','second WebView record'].sort());
+ assert(events.indexOf('waiting read')<events.indexOf('user record'),'Queued durable reads preserve their order');
+ assert.deepEqual(events.slice().sort(),['in-flight cache','waiting read','user record','second WebView record'].sort());
 }
-console.log('Native bridge calls serialize across WebViews sharing Web Locks and prioritize queued user data over cache work.');
+console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
 
 {
  const nodes=new Map();

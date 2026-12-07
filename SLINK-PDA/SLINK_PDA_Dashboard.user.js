@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.308
+// @version      0.4.309
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -98,7 +98,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.308',distributionChannel:'main',
+  launcherVersion:'0.4.309',distributionChannel:'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -129,7 +129,7 @@ function showFailure(error){
  }
  if(distribution.cacheCheck){
   const cacheLabels={'verified':'verified','unavailable':'no verified copy','verification-failed':'verification failed',
-   'native-metadata-unavailable':'native metadata could not be read'};
+   'browser-cache-unavailable':'browser cache unavailable'};
   const recoveryLabels={'succeeded':'fallback started','failed':'fallback failed','already-running':'runtime already running',
    'unavailable':'fallback could not start'};
   lines.push('Cached runtime: '+(cacheLabels[distribution.cacheCheck]||'unknown')+
@@ -299,15 +299,14 @@ async function collectBootstrap(){
  const injected=typeof PDA_storage==='undefined'?null:PDA_storage;
  const bridge=[injected,globalThis.PDA_storage].find(supported);
  if(!bridge)return null;
- const bridgeState=nativeStorage.bridgeState||={durable:[],cache:[],active:null};
+ const bridgeState=nativeStorage.bridgeState||={durable:[],active:null};
  const bridgeLocks=globalThis.navigator?.locks;
  function pumpBridge(){
   if(bridgeState.active)return;
-  const job=bridgeState.durable.shift()||bridgeState.cache.shift();
+  const job=bridgeState.durable.shift();
   if(!job)return;
   bridgeState.active=job;
   const run=()=>{
-   if(job.priority==='cache'&&globalThis.document?.visibilityState==='hidden')throw Error('Optional native runtime work deferred.');
    const ready=globalThis.__PDA_platformReadyPromise;
    if(!ready){
     job.started=Date.now();
@@ -326,18 +325,14 @@ async function collectBootstrap(){
    pumpBridge();
   });
  }
- function bridgeCall(priority,method,args){
-  if(priority==='cache'&&(globalThis.document?.visibilityState==='hidden'||bridgeState.cache.length)){
-   return Promise.reject(Error('Optional native runtime work deferred.'));
-  }
+ function bridgeCall(method,args){
   return new Promise((resolve,reject)=>{
-   bridgeState[priority].push({method,priority,args,bridge,resolve,reject});
+   bridgeState.durable.push({method,args,bridge,resolve,reject});
    pumpBridge();
   });
  }
  const methods=['get','getMany','loadAll','list','usage','set','setMany','delete'].filter(method=>typeof bridge[method]==='function');
- const adapter=priority=>Object.fromEntries(methods.map(method=>[method,(...args)=>bridgeCall(priority,method,args)]));
- const store=adapter('durable'),cacheStore=adapter('cache');
+ const store=Object.fromEntries(methods.map(method=>[method,(...args)=>bridgeCall(method,args)]));
  const key=value=>{if(typeof value!=='string'||!value)throw Error('SLINK storage requires a non-empty key.');return value};
  const castError=error=>/type ['"]Null['"] is not a subtype of type ['"]String['"]/i.test(String(error?.code||error?.message||error));
  const rowTooBig=error=>/Row too big to fit into CursorWindow|SQLiteBlobTooBigException/i.test([error?.code,error?.message,String(error)].join(' '));
@@ -721,17 +716,6 @@ async function collectBootstrap(){
   getMany:keys=>keys.includes(n)?transaction(()=>scoped.getMany(keys)):scoped.getMany(keys),
   set:(k,value)=>{key(k);return setMany({[k]:value});},
   setMany,recoverSettings,resetSettings,
-   runtimeCache:{
-    get:k=>cacheStore.get(k,null),
-    getMany:typeof cacheStore.getMany==='function'?keys=>cacheStore.getMany(keys):null,
-    set:(k,value)=>withNativeQuota('runtime cache metadata write',()=>cacheStore.set(k,value)),
-    setMany:typeof cacheStore.setMany==='function'?values=>withNativeQuota('runtime cache segment write',()=>cacheStore.setMany(values)):null,
-    list:typeof cacheStore.list==='function'?()=>cacheStore.list():null,
-    usage:typeof cacheStore.usage==='function'?()=>cacheStore.usage():null,
-    delete:typeof cacheStore.delete==='function'?k=>cacheStore.delete(k):null,
-    // Keep cache metadata transactions separate from settings. Bridge calls still serialize.
-    lock:globalThis.navigator?.locks?.request?run=>globalThis.navigator.locks.request('slink-pda-runtime-cache-v1',run):null
-   },
   async diagnose(){
    function diagnosticRead(run){
     let timer;
@@ -930,7 +914,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.308';
+const DIST_LAUNCHER_VERSION='0.4.309';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1091,13 +1075,14 @@ async function distFetch(url,timeoutMs=12000,verify,onSuccess){
  lastError.code='SLINK_DIST_RETRIES_EXHAUSTED';
  throw lastError;
 }
-let distCacheOpen;
+let distCacheOpen, cacheUnavailable=false;
+async function cacheOperation(run,ms=DIST_CACHE_TIMEOUT_MS){
+ if(cacheUnavailable||!globalThis.caches)return null;
+ try{return await boundStartup(run(),ms);}
+ catch{cacheUnavailable=true;return null;}
+}
 function distCache(){
- if(!globalThis.caches)return null;
- return distCacheOpen||=(Promise.resolve().then(()=>globalThis.caches.open(DIST_CACHE_NAME)).catch(()=>{
-  distCacheOpen=null;
-  return null;
- }));
+ return distCacheOpen||=globalThis.caches.open(DIST_CACHE_NAME);
 }
 async function distCached(url,bundle){
  const cache=await distCache();if(!cache)return null;
@@ -1113,22 +1098,22 @@ async function distCached(url,bundle){
  for(const key of await cache.keys()){
   if(key.url===url||!new URL(key.url).pathname.endsWith('/'+filename))continue;
   const source=await valid(key);
-  if(source!==null){void boundStartup(distSave(url,source),DIST_CACHE_TIMEOUT_MS).catch(()=>{});return source;}
+  if(source!==null){void cacheOperation(()=>distSave(url,source));return source;}
  }
  return null;
 }
-async function distSave(url,source){const cache=await distCache();if(!cache)return;try{await cache.put(url,new Response(source,{headers:{'Content-Type':'text/plain;charset=utf-8'}}));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-DIST_MAX_CACHE_ENTRIES)))await cache.delete(key);}catch{}}
+async function distSave(url,source){const cache=await distCache();if(!cache)return;await cache.put(url,new Response(source,{headers:{'Content-Type':'text/plain;charset=utf-8'}}));const keys=await cache.keys();for(const key of keys.slice(0,Math.max(0,keys.length-DIST_MAX_CACHE_ENTRIES)))await cache.delete(key);}
 async function distDownload(url,bundle){
  if(distInFlight.has(url))return distInFlight.get(url);
  const task=(async()=>{
-  const prior=await boundStartup(distCached(url,bundle),DIST_CACHE_TIMEOUT_MS).catch(()=>null);
+  const prior=await cacheOperation(()=>distCached(url,bundle));
   if(prior!==null)return prior;
   const source=await distFetch(url,DIST_DOWNLOAD_TIMEOUT_MS,async(source,transport)=>{
    const size=new TextEncoder().encode(source).byteLength;
    if(size!==bundle.bytes)throw distError('SLINK_DIST_SIZE_MISMATCH','Bundle size did not match the manifest.',{transport,expected:bundle.bytes,actual:size});
    if(await stageDigest(source)!==bundle.sha256)throw distError('SLINK_DIST_CHECKSUM_MISMATCH','Bundle SHA-256 did not match the manifest.',{transport});
   });
-  void boundStartup(distSave(url,source),DIST_CACHE_TIMEOUT_MS).catch(()=>{});
+  void cacheOperation(()=>distSave(url,source));
   return source;
  })().finally(()=>distInFlight.delete(url));
  distInFlight.set(url,task);
@@ -1277,7 +1262,7 @@ async function fetchBundle(manifest,cached){
  const addonSources=sources.slice(runtimeCount);
  const signature=await stageDigest([runtimeSource,...addonSources].join('\n;\n'));
  if(manifest.revision!=='sha256-'+signature)throw Error('SLINK distribution '+manifest.releaseId+' did not match its assembled SHA-256 revision.');
- const bundle={schema:1,storageProtocol:manifest.storageProtocol,revision:manifest.revision,
+ const bundle={schema:1,manifest,storageProtocol:manifest.storageProtocol,revision:manifest.revision,
   clientVersion:manifest.clientVersion,signature,runtimeSource,addonSources,savedAt:Date.now()};
  if(!validBundle(bundle))throw Error('SLINK distribution '+manifest.releaseId+' did not contain a complete runtime.');
  return bundle;
@@ -1351,7 +1336,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.308',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();
@@ -1383,7 +1368,7 @@ async function startupPhase(name,run,timeoutMs){
    storageLockWaitMs:status?.lockStarted?Date.now()-status.lockStarted:status?.lockWaitMs??null,nativeOperationElapsedMs:Date.now()-(name==='bootstrap'&&status?.started||started),
    lockAcquisitionStatus:status?.lockState,lockOwnerInstance:status?.lockOwner?.instance,lockOwnerCategory:status?.lockOwner?.category,
    lockOperationId:status?.lockOwner?.id,lockClientId:status?.lockClientId,
-   pendingStorageOperationCount:(nativeStorage.bridgeState?.durable.length||0)+(nativeStorage.bridgeState?.cache.length||0),
+   pendingStorageOperationCount:nativeStorage.bridgeState?.durable.length||0,
    nativeBridgeMethod:nativeStorage.bridgeState?.active?.method,
    nativeBridgeOperationElapsedMs:nativeStorage.bridgeState?.active?.started?Date.now()-nativeStorage.bridgeState.active.started:null,
    storageBackend:collectBootstrap.backend, pageVisibility:globalThis.document?.visibilityState,
@@ -1394,8 +1379,8 @@ async function startupPhase(name,run,timeoutMs){
  }finally{globalThis.clearTimeout(timer);}
 }
 function startupMark(phase){try{globalThis.performance?.mark?.('slink-pda:'+phase);}catch{}}
-const updateHint=f+':pending',updateCheck=f+':checked',rejectedRevision=f+':rejected',stageMeta=f+':stage';
-const stageCacheName='slink-pda-public-runtime',stageUrl=compiledManifestUrl+'?slink-staged=1';
+const updateHint=f+':pending',updateCheck=f+':checked',rejectedRevision=f+':rejected';
+
 const sessionGet=k=>{try{return globalThis.sessionStorage?.getItem(k)||'';}catch{return '';}};
 const sessionSet=(k,v)=>{try{if(v)globalThis.sessionStorage?.setItem(k,v);else globalThis.sessionStorage?.removeItem(k);}catch{}};
 function boundStartup(task,ms){let timer;return Promise.race([task,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Optional startup cache timed out.')),ms);})]).finally(()=>clearTimeout(timer));}
@@ -1403,339 +1388,126 @@ async function stageDigest(text){
  const bytes=await globalThis.crypto.subtle.digest('SHA-256',new TextEncoder().encode(text));
  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 }
-const runtimeMetaKey=f+':verified:v1',runtimePartPrefix=runtimeMetaKey+':part:';
-const runtimePartLength=48000,runtimeMaxParts=160;
 const runtimeDigestPattern=/^[a-f0-9]{64}$/;
-const runtimeCacheUrl=digest=>t+'?slink-runtime='+digest;
-const runtimePartKey=(digest,index)=>runtimePartPrefix+digest+':'+index;
-function nativeRuntimeText(bundle){
- const {savedAt,...verified}=bundle;
- return JSON.stringify(verified);
+// Replaced by the distribution build. Page storage cannot authorize executable code.
+const installedRuntime = {"revision":"sha256-884aff4895192f685d27590fadb34fee548748810dd47f1b2ad74436a2cca039","storageProtocol":3,"clientVersion":"0.4.309","bundles":[{"path":"runtime-1.min.js.part","kind":"runtime","bytes":272521,"sha256":"dbd314087e85733f33b78ef8c0899532163250b2a46346927e186487b9317636"},{"path":"runtime-2.min.js.part","kind":"runtime","bytes":272520,"sha256":"0c45b50d7bd9e79f188aefd326b8efbb6d10b41db700835d931f4886c6bb069b"},{"path":"runtime-3.min.js.part","kind":"runtime","bytes":272523,"sha256":"302ec546ba351cdad8c9159d1878f6c2c7a67985954e046ab09634acf5fad5da"},{"path":"runtime-4.min.js.part","kind":"runtime","bytes":272522,"sha256":"7aa135e7a6480329e2f09ad11aea3bd37272598ac77ae1090e14efd29aee438a"},{"path":"addons-1.min.js","kind":"addon","bytes":214710,"sha256":"ef3e10dce2c131c636c5010b7406b64b481fb67c83fd8a0cda9e2f4a8e013620"},{"path":"addons-2.min.js","kind":"addon","bytes":154467,"sha256":"63d5cd296a067d81c521b6166e80a60d12a8d2d674f974765790fa0fa00826e5"},{"path":"addons-3.min.js","kind":"addon","bytes":75981,"sha256":"b515c9890727c9d81b75c7c1572da03ebe1cdd3a41f0b9da40f809d030834b46"},{"path":"addons-4.min.js","kind":"addon","bytes":144462,"sha256":"f9b86c62b5ba93436558705384f0d13832b40c3b1cffdaa8b5487e5837d25c03"},{"path":"addons-5.min.js","kind":"addon","bytes":75095,"sha256":"b2e6f630cad04358f48b33538775fe811063e92adf9a3ea01fdd01e556bc4929"},{"path":"addons-6.min.js","kind":"addon","bytes":54667,"sha256":"c21b064c1b4310622a4eccbfc2451067dff35fd3a1922856656eb3b108d62626"}]};
+const runtimeIndexUrl=compiledManifestUrl+'?slink-working=2';
+const runtimeBodyUrl=release=>compiledManifestUrl+'?slink-code='+release;
+const browserRuntimeCache='slink-pda-working-runtimes-v2';
+let workingCacheOpen;
+const workingCache=()=>workingCacheOpen||=globalThis.caches.open(browserRuntimeCache);
+const releasePattern=/^sha256-[a-f0-9]{64}$/;
+async function readRuntimeIndex(cache){
+ const response=await cache.match(runtimeIndexUrl);
+ if(!response)return {};
+ const value=JSON.parse(await response.text());
+ return Object.fromEntries(['active','previous','installed'].filter(key=>releasePattern.test(value?.[key])).map(key=>[key,value[key]]));
 }
-function validRuntimeEntry(entry){
- return isRecord(entry)&&runtimeDigestPattern.test(entry.digest)&&typeof entry.revision==='string'&&
-  (entry.webOnly===undefined||entry.webOnly===true)&&
-  [2,3].includes(entry.storageProtocol)&&Number.isSafeInteger(entry.length)&&entry.length>0&&
-  Math.ceil(entry.length/runtimePartLength)<=runtimeMaxParts;
-}
-async function readRuntimeMetadata(store){
- const meta=await store.get(runtimeMetaKey);
- if(meta===null||meta===undefined)return null;
- if(meta.schema!==1||!validRuntimeEntry(meta.active)||meta.previous!==null&&!validRuntimeEntry(meta.previous)){
-  throw Error('SLINK runtime cache metadata is invalid.');
+async function readWorkingRuntime(cache,release,authority){
+ if(!authority||!releasePattern.test(release))return null;
+ const response=await cache.match(runtimeBodyUrl(release));
+ if(!response)return null;
+ let entry;
+ try{entry=JSON.parse(await response.text());}catch{return null;}
+ if(entry?.releaseId!==release||entry.revision!==authority.revision||!Array.isArray(entry.parts)||
+    entry.parts.length!==authority.bundles.length)return null;
+ const encoder=new TextEncoder(),runtime=[],addons=[];
+ for(const [index,descriptor] of authority.bundles.entries()){
+  const source=entry.parts[index];
+  if(typeof source!=='string'||encoder.encode(source).byteLength!==descriptor.bytes||
+     await stageDigest(source)!==descriptor.sha256)return null;
+  (descriptor.kind==='runtime'?runtime:addons).push(source);
  }
- return meta;
+ const runtimeSource=runtime.join(''),signature=await stageDigest([runtimeSource,...addons].join('\n;\n'));
+ if('sha256-'+signature!==authority.revision)return null;
+ const bundle={schema:1,manifest:{...authority,releaseId:release},revision:authority.revision,
+  storageProtocol:authority.storageProtocol,clientVersion:authority.clientVersion,signature,runtimeSource,addonSources:addons};
+ return validBundle(bundle)?bundle:null;
 }
-async function verifyNativeRuntime(bundle,{legacy=false}={}){
- if(!validBundle(bundle)||!globalThis.crypto?.subtle)throw Error('SLINK runtime cannot be verified.');
- const digest=await stageDigest([bundle.runtimeSource,...bundle.addonSources].join('\n;\n'));
- // Older direct-source manifests used opaque revision labels.
- if(bundle.signature!==digest||!legacy&&bundle.revision.startsWith('sha256-')&&bundle.revision!=='sha256-'+digest){
-  throw Error('SLINK runtime did not match its SHA-256 revision.');
- }
- return bundle;
-}
-async function readRuntimeWebCache(entry){
- if(!globalThis.caches)return null;
- const cache=await globalThis.caches.open(stageCacheName);
- const response=await cache.match(runtimeCacheUrl(entry.digest));
- return response?await response.text():null;
-}
-async function writeRuntimeWebCache(text,digest){
- if(!globalThis.caches||typeof Response!=='function')return;
- const cache=await globalThis.caches.open(stageCacheName);
- await cache.put(runtimeCacheUrl(digest),new Response(text));
-}
-async function readRuntimeParts(store,entry){
- if(!store.getMany)return null;
- const count=Math.ceil(entry.length/runtimePartLength),parts=[];
- for(let offset=0;offset<count;offset+=4){
-  const keys=Array.from({length:Math.min(4,count-offset)},(_,index)=>runtimePartKey(entry.digest,offset+index));
-  const values=await store.getMany(keys);
-  for(let index=0;index<keys.length;index++){
-   const part=values?.[keys[index]],remaining=entry.length-(offset+index)*runtimePartLength;
-   if(typeof part!=='string'||part.length!==Math.min(runtimePartLength,remaining))return null;
-   parts.push(part);
+async function findWorkingRuntime(index,authority){
+ return cacheOperation(async()=>{
+  const cache=await workingCache();
+  for(const release of new Set([index.active,index.previous,index.installed])){
+   const bundle=await readWorkingRuntime(cache,release,authority);
+   if(bundle)return bundle;
   }
- }
- return parts.join('');
+  return null;
+ },2000);
 }
-async function verifyRuntimeEntry(text,entry){
- if(typeof text!=='string'||text.length!==entry.length||await stageDigest(text)!==entry.digest)return null;
- const bundle=JSON.parse(text);
- return validBundle(bundle)&&bundle.revision===entry.revision&&bundle.storageProtocol===entry.storageProtocol?bundle:null;
-}
-async function readNativeRuntime(store){
- if(!globalThis.crypto?.subtle)return{bundle:null,entry:null,meta:undefined};
- const meta=await boundStartup(readRuntimeMetadata(store),2000).catch(()=>undefined);
- if(meta===undefined)return{bundle:null,entry:null,meta};
- const rejected=sessionGet(rejectedRevision);
- if(meta){
-  for(const entry of [meta.active,meta.previous]){
-   if(!entry||entry.revision===rejected)continue;
-   const bundle=await boundStartup((async()=>{
-    const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
-    return verifyRuntimeEntry(text,entry);
-   })(),entry.webOnly?1200:6500).catch(()=>null);
-   if(bundle)return{bundle,entry,meta};
-  }
-  return{bundle:null,entry:null,meta};
- }
- const legacy=await boundStartup((async()=>{
-  const bundle=await store.get(f);
-  if(!validBundle(bundle)||bundle.revision===rejected)return null;
-  return verifyNativeRuntime(bundle,{legacy:true});
- })(),2500).catch(()=>null);
- return{bundle:legacy,entry:null,meta};
-}
-async function removeUnreferencedRuntimeParts(store,keep){
- if(!store.list||!store.delete)return;
- const keys=await store.list();
- if(!Array.isArray(keys))return;
- for(const key of keys){
-  if(typeof key!=='string'||!key.startsWith(runtimePartPrefix))continue;
-  const match=/^([a-f0-9]{64}):\d+$/.exec(key.slice(runtimePartPrefix.length));
-  if(match&&!keep.has(match[1]))await store.delete(key);
- }
-}
-async function persistNativeRuntime(store,bundle,observed){
- if(!store.lock||!store.getMany||!store.setMany||observed?.meta===undefined)return false;
- const text=nativeRuntimeText(bundle),digest=await stageDigest(text);
- const entry={revision:bundle.revision,storageProtocol:bundle.storageProtocol,digest,length:text.length};
- if(!validRuntimeEntry(entry))return false;
- const usage=store.usage?await boundStartup(store.usage(),300).catch(()=>null):null;
- if(Number.isSafeInteger(usage?.quota)&&usage.quota>0&&Number.isSafeInteger(usage?.used)&&usage.used>=0&&
-    new TextEncoder().encode(text).byteLength>usage.quota-usage.used){
-  return persistRuntimeWebOnly(store,text,entry,observed);
- }
- return store.lock(async()=>{
-  const current=await readRuntimeMetadata(store);
-  // A slower page cannot replace a runtime published after that page read the index.
-  if(current?.active.digest!==observed.meta?.active.digest)return false;
-  if(current?.active.digest===digest&&await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))return true;
-  const keep=new Set([digest,current?.active.digest,current?.previous?.digest]);
-  await removeUnreferencedRuntimeParts(store,keep);
-  const count=Math.ceil(text.length/runtimePartLength);
-  for(let offset=0;offset<count;offset+=4){
-   const parts=Object.fromEntries(Array.from({length:Math.min(4,count-offset)},(_,index)=>{
-    const part=offset+index;
-    return [runtimePartKey(digest,part),text.slice(part*runtimePartLength,(part+1)*runtimePartLength)];
-   }));
-   await store.setMany(parts);
-  }
-  if(!await verifyRuntimeEntry(await readRuntimeParts(store,entry),entry))throw Error('PDA did not retain the verified SLINK runtime.');
-  await commitRuntimeIndex(store,entry,current);
-  return true;
- }).catch(error=>{
-  if(error?.nativeQuota)return persistRuntimeWebOnly(store,text,entry,observed);
-  throw error;
- });
-}
-async function persistRuntimeWebOnly(store,text,entry,observed){
- if(!globalThis.caches||typeof Response!=='function')return false;
- // Verify the browser copy before choosing it in the native index. Keep the
- // last native-backed runtime available if the WebView evicts the browser copy.
- await boundStartup(writeRuntimeWebCache(text,entry.digest),1500);
- if(!await boundStartup((async()=>verifyRuntimeEntry(await readRuntimeWebCache(entry),entry))(),1500))return false;
- return store.lock(async()=>{
-  const current=await readRuntimeMetadata(store);
-  if(current?.active.digest!==observed.meta?.active.digest)return false;
-  await commitRuntimeIndex(store,{...entry,webOnly:true},current);
-  return true;
- });
-}
-async function commitRuntimeIndex(store,entry,current){
- const previous=entry.webOnly?[current?.active,current?.previous].find(candidate=>candidate&&!candidate.webOnly&&candidate.digest!==entry.digest)||null:null;
- await store.set(runtimeMetaKey,{schema:1,active:entry,previous,legacyRetired:false});
- const saved=await readRuntimeMetadata(store);
- if(saved?.active.digest!==entry.digest||Boolean(saved.active.webOnly)!==Boolean(entry.webOnly)||saved.previous?.digest!==previous?.digest){
-  throw Error('PDA did not confirm the SLINK runtime index.');
- }
- await pruneCommittedRuntime(store,entry,saved,current);
-}
-async function pruneCommittedRuntime(store,entry,metadata,current){
- // Only run after an active runtime has been verified and committed.
- try{
-  if(!store.list||!store.delete)return;
-  const previous=metadata.previous;
-  await removeUnreferencedRuntimeParts(store,new Set([entry,previous].filter(item=>item&&!item.webOnly).map(item=>item.digest)));
-  const keys=await store.list();
-  if(!Array.isArray(keys))return;
-  if(keys.includes(f)){
-   await store.delete(f);
-   const remaining=await store.list();
-   if(!Array.isArray(remaining)||remaining.includes(f))return;
-  }
-  if(globalThis.caches){
-   const staged=await store.get(stageMeta);
-   const keep=new Set([entry.webOnly?entry.digest:null,staged?.digest===entry.digest?null:staged?.digest]);
-   const obsolete=new Set([entry.digest,current?.active?.digest,current?.previous?.digest]);
-   await boundStartup(globalThis.caches.open(stageCacheName).then(cache=>Promise.all(
-    [...obsolete].filter(digest=>runtimeDigestPattern.test(digest||'')&&!keep.has(digest))
-      .map(digest=>cache.delete(runtimeCacheUrl(digest)))
-   )),1000);
-  }
-  await store.set(runtimeMetaKey,{schema:1,active:entry,previous,legacyRetired:true});
- }catch{
-  // A failed cleanup is retried after another verified startup.
- }
-}
-async function retireLegacyRuntime(store,entry){
- if(!store.lock)return;
- await store.lock(async()=>{
-  const current=await readRuntimeMetadata(store);
-  if(current?.active.digest!==entry.digest||Boolean(current.active.webOnly)!==Boolean(entry.webOnly))return;
-  if(current.legacyRetired)return;
-  const text=entry.webOnly?await readRuntimeWebCache(entry):await readRuntimeParts(store,entry);
-  if(!await verifyRuntimeEntry(text,entry))return;
-  await pruneCommittedRuntime(store,entry,current,current);
- });
-}
-async function saveStaged(bundle){
- if(!globalThis.caches||!globalThis.crypto?.subtle||typeof Response!=='function')return false;
- const store=nativeStorage()?.runtimeCache;
- const text=store?nativeRuntimeText(bundle):JSON.stringify(bundle);
- const digest=await stageDigest(text),cache=await globalThis.caches.open(stageCacheName);
- if(store){
-  if(!store.lock)return false;
-  await verifyNativeRuntime(bundle);
-  await boundStartup(writeRuntimeWebCache(text,digest),1500);
-  return store.lock(async()=>{
-   const previous=await store.get(stageMeta);
-   await store.set(stageMeta,{revision:bundle.revision,digest});
-   const saved=await store.get(stageMeta);
-   if(saved?.digest!==digest||saved?.revision!==bundle.revision)return false;
-   if(runtimeDigestPattern.test(previous?.digest)&&previous.digest!==digest){
-    const current=await readRuntimeMetadata(store).catch(()=>undefined);
-    if(current!==undefined&&previous.digest!==current?.active.digest&&previous.digest!==current?.previous?.digest){
-     await boundStartup(cache.delete(runtimeCacheUrl(previous.digest)),1000).catch(()=>{});
-    }
-   }
-   return true;
-  });
- }
- await cache.put(stageUrl,new Response(text));
- // This digest is held in privileged storage: Torn-origin storage alone cannot authorize code.
- await gmWrite(stageMeta,{revision:bundle.revision,digest});
- return true;
-}
-async function readStaged(revision){
- if(!globalThis.caches||!globalThis.crypto?.subtle)return null;
- const store=nativeStorage()?.runtimeCache;
- const [meta,cache]=await Promise.all([store?store.get(stageMeta):gmRead(stageMeta,null),globalThis.caches.open(stageCacheName)]);
- if(meta?.revision!==revision||!meta.digest)return null;
- if(store&&!runtimeDigestPattern.test(meta.digest))return null;
- const result=await cache.match(store?runtimeCacheUrl(meta.digest):stageUrl),text=await result?.text();
- if(!text||await stageDigest(text)!==meta.digest)return null;
- const bundle=JSON.parse(text);
- if(!validBundle(bundle)||bundle.revision!==revision)return null;
- return store?verifyNativeRuntime(bundle):bundle;
+async function publishWorkingRuntime(bundle,observed){
+ const lock=globalThis.navigator?.locks;
+ if(!lock?.request||cacheUnavailable||!globalThis.caches)return;
+ // Reuse the existing cache-only lock. A timed-out put keeps this lock until it settles.
+ await cacheOperation(()=>lock.request('slink-pda-runtime-cache-v1',async()=>{
+  if(cacheUnavailable)return;
+  const cache=await workingCache(),current=await readRuntimeIndex(cache);
+  if(cacheUnavailable||current.active!==observed.active)return;
+  const manifest=bundle.manifest,release=manifest.releaseId;
+  const parts=cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
+  const entry={releaseId:release,revision:manifest.revision,manifest,parts};
+  await cache.put(runtimeBodyUrl(release),new Response(JSON.stringify(entry)));
+  if(cacheUnavailable||!await readWorkingRuntime(cache,release,manifest)||cacheUnavailable)return;
+  const next={active:release,previous:current.active===release?current.previous:current.active,
+   installed:manifest.revision===installedRuntime?.revision?release:current.installed};
+  await cache.put(runtimeIndexUrl,new Response(JSON.stringify(next)));
+  if((await readRuntimeIndex(cache)).active!==release)return;
+  const keep=new Set(Object.values(next));
+  for(const old of new Set(Object.values(current)))if(!keep.has(old))await cache.delete(runtimeBodyUrl(old));
+ }),2500);
 }
 async function stageUpdate(current){
- const now=Date.now(),last=Number(sessionGet(updateCheck))||0;
- if(now-last<5*60_000)return;
+ const now=Date.now();
+ if(now-(Number(sessionGet(updateCheck))||0)<300000)return;
  sessionSet(updateCheck,String(now));
  try{
-  const manifest=await readSourceManifest(4000),revision=String(manifest.revision||'unversioned');
-  if(revision===current.revision&&manifest.storageProtocol===current.storageProtocol||revision===sessionGet(rejectedRevision))return;
-  if(!globalThis.caches||!globalThis.crypto?.subtle){sessionSet(updateHint,'fetch:'+revision);return;}
-  const bundle=await fetchBundle(manifest,current);
-  try{if(await saveStaged(bundle)){sessionSet(updateHint,'staged:'+revision);return;}}catch{}
-  sessionSet(updateHint,'fetch:'+revision);
- }catch(error){if(typeof distRecovery==='function')distRecovery(error,current,'verified','already-running');}
+  const manifest=await readSourceManifest(4000);
+  if(manifest.revision===current.revision||manifest.revision===sessionGet(rejectedRevision))return;
+  // Bundle staging is disposable. Reauthenticate the channel manifest on activation.
+  if(!cacheUnavailable&&globalThis.caches)await fetchBundle(manifest,current);
+  sessionSet(updateHint,'fetch:'+manifest.revision);
+ }catch(error){distRecovery(error,current,'verified','already-running');}
 }
+let retryBundle;
 function loadRuntime(force=false){
  if(w)return w;
  const startupAttemptId=globalThis.crypto?.randomUUID?.()||String(Date.now())+':'+Math.random();
  w=(async()=>{
-  startupPhaseName='cache-read';globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:'0.4.308',distributionChannel:'main',revision:null,startupPhase:'cache-read',nativeBridgeAvailable:typeof globalThis.PDA_storage==='object'||typeof PDA_storage==='object',storageLockWaitMs:null,lastNativeOperationCategory:'read',nativeOperationElapsedMs:0,outstandingOperationUnresolved:false};
-  startupMark('cache-start');
-  const store=nativeStorage()?.runtimeCache;
-  const observed=store?await readNativeRuntime(store):null;
-  let cacheCheck=store&&observed.meta===undefined?'native-metadata-unavailable':'unavailable';
-  let cached=store?observed.bundle:await boundStartup(gmRead(f,null),1500).catch(()=>null);
-  const reusable=cached;
-  if(typeof distRecovery==='function'&&!store&&validBundle(cached)){
-   cached=await boundStartup(verifyNativeRuntime(cached,{legacy:true}),1500).catch(()=>null);
-   if(!cached)cacheCheck='verification-failed';
-  }
-  if(validBundle(cached))cacheCheck='verified';
-  startupMark(validBundle(cached)?'cache-hit':'cache-miss');
-  const retry=sessionGet(g);
+  globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:'main',startupPhase:'cache-read'};
+  const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
+  const cached=retryBundle||await findWorkingRuntime(index,installedRuntime);
+  const hint=sessionGet(updateHint),retry=sessionGet(g);
+  const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
+  let selected=cached,downloadError;
   if(retry)sessionSet(g,'');
-  if(retry&&!force){
-   if(!validBundle(cached))return showFailure(Error('No known-working SLINK runtime is cached yet.'));
-   try{return await executeBundle(cached);}catch(error){return showFailure(error);}
-  }
-  let next=null,downloadFailure=null;
-  if(!force&&validBundle(cached)){
-   const hint=sessionGet(updateHint);
-   if(hint.startsWith('staged:')&&hint.slice(7)!==cached.revision){
-    next=await boundStartup(readStaged(hint.slice(7)),store?1000:200).catch(()=>null);
-    if(!next){sessionSet(updateHint,'');sessionSet(updateCheck,'');}
-   }else if(hint.startsWith('fetch:')&&hint.slice(6)!==cached.revision){
-    sessionSet(updateHint,'');
-    try{const manifest=await readSourceManifest(2500);if(manifest.revision===hint.slice(6)&&manifest.revision!==sessionGet(rejectedRevision)){
-     const candidate=await fetchBundle(manifest,reusable);
-     next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
-    }}catch(error){downloadFailure=error;}
-   }
-   if(!next){
-    try{
-     await executeBundle(cached);
-     if(downloadFailure&&typeof distRecovery==='function')distRecovery(downloadFailure,cached,cacheCheck,'succeeded');
-     if(!downloadFailure)void stageUpdate(cached);
-     if(store){
-      if(observed.entry){
-       if(!observed.meta?.legacyRetired)void retireLegacyRuntime(store,observed.entry).catch(()=>{});
-      }else{
-       void persistNativeRuntime(store,cached,observed).catch(()=>{});
-      }
-     }
-     return;
-    }catch(error){
-     if(downloadFailure&&typeof distRecovery==='function')distRecovery(downloadFailure,cached,cacheCheck,'failed',error);
-     if(error?.confirmedRuntimeDefect===true&&store&&observed.entry&&cached.revision){
-      sessionSet(rejectedRevision,cached.revision);sessionSet(updateHint,'');
-     }
-     return showFailure(error);
-    }
-   }
-  }
-  if(!next)try{
-   const candidate=await fetchBundle(undefined,reusable);
-   next=store&&globalThis.crypto?.subtle?await verifyNativeRuntime(candidate):candidate;
-   if(store&&!force&&next.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
-  }catch(error){
-   if(!validBundle(cached)){
-    if(typeof distRecovery==='function')distRecovery(error,null,cacheCheck,'unavailable');
-    return showFailure(error);
-   }
+  if(!retryBundle&&(!cached||!retry&&(force||index.active!==cached.manifest.releaseId||hint&&hint!=='fetch:'+cached.revision))){
    try{
-    await executeBundle(cached);
-    if(typeof distRecovery==='function')distRecovery(error,cached,cacheCheck,'succeeded');
-    return;
-   }catch(fallback){
-    if(typeof distRecovery==='function')distRecovery(error,cached,cacheCheck,'failed',fallback);
-    return showFailure(fallback);
+    const manifest=await readSourceManifest();
+    if(!force&&manifest.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
+    selected=await findWorkingRuntime(index,manifest)||await fetchBundle(manifest,cached);
+   }catch(error){
+    downloadError=error;
+    if(!cached){distRecovery(error,null,cacheCheck,'unavailable');return showFailure(error);}
    }
   }
   try{
-   await executeBundle(next);
-   if(force&&next.revision===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
-   try{
-    if(store)await persistNativeRuntime(store,next,observed);
-    else await gmWrite(f,next);
-    sessionSet(updateHint,'');sessionSet(updateCheck,String(Date.now()));
-    if(!store&&globalThis.caches)void globalThis.caches.open(stageCacheName).then(cache=>cache.delete(stageUrl)).catch(()=>{});
-   }catch{console.warn('[SLINK PDA] Runtime cache not saved; running source remains active.');}
+   await executeBundle(selected);
   }catch(error){
-   if(validBundle(cached)&&cached.signature!==next.signature&&error?.confirmedRuntimeDefect===true)try{
-    sessionSet(updateHint,'');sessionSet(rejectedRevision,next.revision);sessionSet(g,'1');
+   if(error.startupPhase==='bootstrap')retryBundle=selected;
+   if(downloadError)distRecovery(downloadError,cached,cacheCheck,'failed',error);
+   if(cached&&cached.revision!==selected.revision&&error.confirmedRuntimeDefect===true){
+    sessionSet(rejectedRevision,selected.revision);sessionSet(updateHint,'');sessionSet(g,'1');
     if(sessionGet(g)==='1'){globalThis.location.reload();return;}
-   }catch{}
-   showFailure(error);
+   }
+   return showFailure(error);
   }
+  retryBundle=null;
+  sessionSet(updateHint,'');
+  if(force&&selected.revision===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
+  if(downloadError){distRecovery(downloadError,cached,cacheCheck,'succeeded');return;}
+  if(selected!==cached||!index.active){
+   sessionSet(updateCheck,String(Date.now()));
+   await publishWorkingRuntime(selected,index);
+  }else void stageUpdate(selected);
  })().finally(()=>{w=null;});
  return w;
 }

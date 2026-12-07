@@ -77,11 +77,11 @@ const updated={...data,_savedAt:Date.now(),settings:{...data.settings,theme:'upd
 await sendSave(launched,'integration-save',nativeKey,updated,{settings:data.settings,targetList:{}});
 const reload=await boot();assert.equal(reload.bootstrap[nativeKey].settings.theme,'updated-after-repair');assert.equal(reload.bootstrap[nativeKey].apiKey,data.apiKey);assert.deepEqual(reload.bootstrap[nativeKey].accepted,data.accepted);
 
-const uiKey='slink-pda-dashboard:ui:v1',runtime=live.fresh().runtimeCache;
+const uiKey='slink-pda-dashboard:ui:v1';
 let enterRuntime,releaseRuntime,startUi;
 const entered=new Promise(resolve=>{enterRuntime=resolve;}),held=new Promise(resolve=>{releaseRuntime=resolve;});
-const inProgress=runtime.lock(async()=>{
- enterRuntime();await held;await runtime.set('fixture-runtime-metadata',{verified:true});
+const inProgress=live.locks.request('slink-pda-runtime-cache-v1',async()=>{
+ enterRuntime();await held;
 });
 await entered;
 const uiWorking=new Promise(resolve=>{startUi=resolve;});
