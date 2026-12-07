@@ -158,9 +158,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{native:new Error('fixture bridge error')});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only');
- assert.equal(result[settingsKey].settings.theme,'verified');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.deepEqual(f.nativeWrites,[]);
 }
 {
@@ -181,8 +180,8 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{expectsNative:true});
- const result=await f.context.collectBootstrap();
- assert.equal(result.storageBackend,'read-only','Missing PDA capabilities do not make the browser authoritative');
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.equal(f.raw.has(settingsKey),false);
 }
 {

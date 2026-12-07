@@ -10,7 +10,7 @@ const sourceLauncher=await readFile(new URL('../SLINK_PDA_Dashboard.user.js',imp
 
 export async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '', duplicate = false, initialSaved = [], updateHint = '', session = new Map(), installed = release.manifest, source = sourceLauncher,
   documentState = {}, tabState, failExecution = false, onCachePut, lockManager, onManifest, onEvaluate,
-  onCacheOpen, nativeFailure = false, cacheEnabled = true } = {}) {
+  onCacheOpen, bootstrapDeadline, nativeFailure = false, cacheEnabled = true } = {}) {
   const requests = [], executions = [], reads = [], writes = [];
   const settingsKey = 'slink-pda-dashboard:data:v1';
   const cacheKey = 'slink-pda-dashboard:runtime-cache:v1:main';
@@ -28,6 +28,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   });
   const get = async (key, fallback) => {
     reads.push(key);
+    if(nativeFailure&&key===settingsKey)throw Error('fixture unavailable');
     if (key === stalledRecord) return new Promise(() => {});
     return structuredClone(saved.get(key) ?? fallback);
   };
@@ -58,7 +59,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   const subscribe=(name,handler)=>callbacks.set(name,handler);
   const context = {
     addEventListener:subscribe,__tornpda:{tab:{state:tabState}},
-    console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout: (fn, ms) => setTimeout(fn, stalledRecord && ms === 8000 ? 100 : stalledRecord && ms === 100 ? 1 : ms), clearTimeout, crypto: webcrypto,
+    AbortController,console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout: (fn, ms) => setTimeout(fn, bootstrapDeadline && ms===8000 ? bootstrapDeadline : stalledRecord && ms === 8000 ? 100 : stalledRecord && ms === 100 ? 1 : ms), clearTimeout, crypto: webcrypto,
     sessionStorage: domStore(pending), localStorage: domStore(local),
     location: { reload() { assert.fail('A download failure must not trigger a page reload'); } },
     document: {
@@ -127,7 +128,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   context.navigator.locks = lockManager || {request: (_name,options,callback)=>(callback||options)()};
   if (native) {
     context.PDA_storage = {
-      get: (key,fallback)=>nativeFailure&&key===settingsKey?Promise.reject(Error('fixture unavailable')):get(key,fallback), set, list: async () => [...saved.keys()],
+      get, set, list: async () => [...saved.keys()],
       getMany: async keys => Object.fromEntries(await Promise.all(keys.map(async key => [key, await get(key)]))),
       setMany: async records => { for (const [key, value] of Object.entries(records)) await set(key, value); },
       delete: async key => saved.delete(key),

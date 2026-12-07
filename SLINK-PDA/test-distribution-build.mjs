@@ -310,13 +310,13 @@ test('a failed manifest check cannot overwrite a later storage startup diagnosti
   const release = await buildDistribution(original);
   const records=new Map();await startLauncher(release,{cacheRecords:records});
   const result = await startLauncher(release, {
-    cacheRecords:records, updateHint:"fetch:other", native: false, failManifest: true, stalledRecord: 'slink-pda-dashboard:ui:v1',
+    cacheRecords:records, updateHint:"fetch:other", native: true, failManifest: true, stalledRecord: 'slink-pda-dashboard:ui:v1',
   });
   assert(result.requests.some(url => new URL(url).pathname === '/pda/manifest.json'));
   assert.match(result.banner.textContent, /window preferences/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
-  assert.equal(diagnostic.classification, 'SLINK_STORAGE_BROWSER_STALLED');
+  assert.equal(diagnostic.classification, 'SLINK_STORAGE_NATIVE_STALLED');
   assert.equal(diagnostic.bootstrapRecord, 'window preferences');
   assert.equal(diagnostic.bundle, undefined);
   assert.equal(typeof diagnostic.startupAttemptId, 'string');
@@ -495,4 +495,34 @@ test('hidden startup resumes once in the visible split-screen panel and keeps th
   tab.callbacks.get('pageshow')({persisted:true});
   assert.equal(tab.requests.length,11);
   assert.equal(tab.executions.length,1);
+});
+
+test('storage recovery remains reachable while another context holds the settings lock',async()=>{
+  let held=true,cancelled=0;
+  const lockManager={request(name,options,callback){
+    if(name==='slink-pda-recovered-settings-v2'&&held){
+      return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>{cancelled++;reject(options.signal.reason);}));
+    }
+    return (callback||options)();
+  }};
+  const release=await buildDistribution(original);
+  const tab=await startLauncher(release,{lockManager,bootstrapDeadline:100});
+  assert.match(tab.banner.textContent,/SLINK_STORAGE_LOCK_WAIT/);
+  assert.equal(cancelled,1);
+  assert.equal(tab.executions.length,0);
+  assert.deepEqual(tab.counts,{runtimeReads:0,runtimeWrites:0,settings:0});
+  held=false;
+  const before=tab.requests.length;
+  await tab.retryButton.click();
+  assert.equal(tab.requests.length,before,'Retry reuses verified code');
+  assert.equal(tab.executions.length,1);
+  assert.equal(tab.banner,undefined);
+});
+test('unreadable settings start only the recovery shell',async()=>{
+  const release=await buildDistribution(original);
+  const tab=await startLauncher(release,{nativeFailure:true});
+  assert.match(tab.banner.textContent,/SLINK_SETTINGS_UNAVAILABLE/);
+  assert.equal(tab.executions.length,0);
+  assert.deepEqual(tab.writes,[]);
+  assert.ok(tab.retryButton&&tab.copyButton);
 });

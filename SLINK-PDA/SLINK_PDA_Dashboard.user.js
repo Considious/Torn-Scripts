@@ -140,13 +140,16 @@ function showFailure(error){
  lines.push('Launcher '+diagnostic.launcherVersion+' · '+reason);
  const title=manifest&&diagnostic===distribution?'SLINK could not reach the distribution manifest.':
   diagnostic.bundle?'Could not load '+diagnostic.bundle+'. '+diagnostic.message:diagnostic.message;
- const advice=diagnostic.bootstrapRecord&&diagnostic.outstandingOperationUnresolved?'Return to this Torn tab and let the pending storage call finish before retrying.':
+ const storageRecovery=diagnostic.startupPhase==='bootstrap';
+ const advice=reason==='SLINK_STORAGE_LOCK_WAIT'?'Another operation may hold the settings lock. Let any pending save finish, then tap Retry. If the wait persists, fully close and reopen PDA.':
+  storageRecovery?'Saved settings must be read before the dashboard can open. Tap Retry after storage responds. If this continues, copy the report and reopen PDA after any pending save finishes.':
+  diagnostic.bootstrapRecord&&diagnostic.outstandingOperationUnresolved?'Return to this Torn tab and let the pending storage call finish before retrying.':
   manifest?'Check the connection and return to the active Torn tab before retrying.':'Tap Retry to try loading SLINK again.';
  console.error('SLINK PDA runtime failed to load:',diagnostic);
  document.getElementById(o)?.remove();
  const panel=document.createElement('section');
  panel.id=o;
- panel.setAttribute('aria-label','SLINK startup error');
+ panel.setAttribute('aria-label',storageRecovery?'SLINK storage recovery':'SLINK startup error');
  panel.style.cssText='position:fixed;right:10px;bottom:36px;z-index:2147483647;box-sizing:border-box;width:min(480px,calc(100vw - 20px));max-height:65vh;overflow:auto;padding:12px;border:2px solid #9c3939;border-radius:8px;background:#21191b;color:#fff;font:13px/1.4 system-ui;overflow-wrap:anywhere';
  const heading=document.createElement('strong');heading.textContent=title;heading.setAttribute('role','alert');
  const report=document.createElement('div');report.style.cssText='white-space:pre-wrap;margin:8px 0';report.textContent=lines.join('\n');
@@ -217,9 +220,15 @@ function browserRecord(key){
 async function readPersistedData(native=nativeStorage(),nativeExpected=false){
  readPersistedData.failed=false;readPersistedData.warning=null;
  const saved=browserRecord(s),mirror=isRecord(saved?.data)?saved.data:saved;
+ function unavailable(){
+  readPersistedData.backend='read-only';
+  return null;
+ }
+ if(nativeExpected&&!native)return unavailable();
  async function read(store){
   try{
    const primary=await gmRead(n,null,store);
+   if(primary!=null&&!isRecord(primary))return unavailable();
    if(isRecord(primary)&&(store||hasData(primary))){
     readPersistedData.backend=store?'pda':'browser';
     readPersistedData.warning=writeMirror(primary);
@@ -230,11 +239,7 @@ async function readPersistedData(native=nativeStorage(),nativeExpected=false){
    readPersistedData.warning=store?'PDA settings could not be read. Retry after restarting PDA.':
     'Browser settings could not be read. Review browser storage before retrying.';
   }
-  if((store&&(readPersistedData.failed||hasData(mirror)))||(nativeExpected&&!store)){
-   readPersistedData.backend='read-only';
-   readPersistedData.warning||='PDA settings are unavailable. Reopen this page after PDA responds to enable saving.';
-   return isRecord(mirror)?mirror:{};
-  }
+  if(readPersistedData.failed||store&&hasData(mirror))return unavailable();
   readPersistedData.backend=store?'pda':'browser';
   if(!store&&!readPersistedData.failed&&hasData(mirror)){
    try{await gmWrite(n,mirror,null);}
@@ -252,6 +257,7 @@ async function collectBootstrap(){
  // A deadline does not cancel PDA work. Reuse the same bootstrap on Retry,
  // including its lock, until it settles; never interpret a timeout as empty data.
  if(collectBootstrap.pending)return collectBootstrap.pending;
+ collectBootstrap.backend='read-only';
  const step=async(label,run)=>{
   collectBootstrap.status={record:label,started:Date.now(),pending:true};
   try{return await run();}finally{collectBootstrap.status.pending=false;}
@@ -276,17 +282,20 @@ async function collectBootstrap(){
    void collectBootstrap.stockCatalogRead.then(cached=>{catalog=cached;});
   }
   const nativeData=await step('settings',()=>readPersistedData(native,expected));
-  collectBootstrap.backend=readPersistedData.backend;
-  const readableStore=readPersistedData.backend==='read-only'?null:native;
+  if(readPersistedData.backend==='read-only'){
+   throw Object.assign(Error('Saved settings could not be verified. Retry after storage responds.'),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+  }
+  const readableStore=native;
   const stats=await step('battle stats',()=>gmRead(i,null,readableStore));
   let targets;
-  try{targets=await step('targets',()=>readPersistedData.backend==='read-only'?{ops:[],error:'Targets are unavailable until PDA storage returns.'}:targetJournal({},native));if(readPersistedData.failed&&!targets.ops.some(row=>row.kind==='migration'))throw Error('Legacy target storage could not be read.');}
+  try{targets=await step('targets',()=>targetJournal({},native));}
   catch{targets={ops:[],error:'Target storage is unavailable. Reload to retry; saved targets have not been changed.'};}
   const localStats=browserRecord(i);
   const ownStats=[stats,localStats,nativeData?.caches?.ownBattleStats].filter(value=>isRecord(value)&&Number(value.total)>0).sort((a,b)=>Number(b.checkedAt||0)-Number(a.checkedAt||0))[0]||null;
   const ui=await step('window preferences',()=>gmRead(l,{},readableStore));
   const snoozes=await step('alert snoozes',()=>gmRead(c,{},readableStore));
   const data=catalog?hydrateStockCatalog(nativeData,catalog):nativeData;
+  collectBootstrap.backend=readPersistedData.backend;
   return {[n]:data,[i]:ownStats,[u]:targets,storageBackend:readPersistedData.backend,storageWarning:readPersistedData.warning,storageAutoRecovery:nativeStorage.automaticRecovery||null,storageWriteEvent:m,[l]:ui,[c]:snoozes};
  })();
  collectBootstrap.pending=task;
@@ -562,7 +571,7 @@ async function collectBootstrap(){
   keys.forEach(key);
   try {
    const values=typeof store.getMany==='function'?await store.getMany(keys):Object.fromEntries(await Promise.all(keys.map(async k=>[k,await store.get(k,null)])));
-   if(!isRecord(values))throw Error('PDA returned an unreadable storage result.');
+   if(!isRecord(values)||keys.some(k=>!Object.hasOwn(values,k)))throw Error('PDA returned an incomplete storage result.');
    return values;
   }catch(error){
    if(rowTooBig(error)){
@@ -604,7 +613,7 @@ async function collectBootstrap(){
     if(typeof globalThis.setTimeout==='function')await new Promise(resolve=>globalThis.setTimeout(resolve,delay));
     try{
      const values=typeof store.getMany==='function'?await store.getMany(keys):Object.fromEntries(await Promise.all(keys.map(async k=>[k,await store.get(k,null)])));
-     if(!isRecord(values))throw Error('PDA returned an unreadable storage result.');
+     if(!isRecord(values)||keys.some(k=>!Object.hasOwn(values,k)))throw Error('PDA returned an incomplete storage result.');
      return values;
     }catch(retry){if(!castError(retry))throw failed('read retry',retry);}
    }
@@ -1363,7 +1372,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();
@@ -1506,6 +1515,7 @@ function loadRuntime(force=false){
  w=(async()=>{
   globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:'main',startupPhase:'cache-read'};
   const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
+  const recovering=Boolean(retryBundle);
   const cached=retryBundle||await findWorkingRuntime(index,installedRuntime);
   const hint=sessionGet(updateHint),retry=sessionGet(g);
   const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
@@ -1543,7 +1553,7 @@ function loadRuntime(force=false){
   sessionSet(updateHint,'');
   if(force&&selected.revision===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
   if(downloadError){distRecovery(downloadError,cached,cacheCheck,'succeeded');return;}
-  if(selected!==cached||!index.active){
+  if(recovering||selected!==cached||!index.active){
    sessionSet(updateCheck,String(Date.now()));
    await publishWorkingRuntime(selected,index);
   }else void stageUpdate(selected);
@@ -1551,6 +1561,8 @@ function loadRuntime(force=false){
  return w;
 }
 if(typeof distStart==='function'&&!distStart())return;
+collectBootstrap.backend='read-only';
+collectBootstrap.recoveryActive=true;
 !function(){let e=Promise.resolve();const resident=globalThis.__SLINK_PDA_STORAGE_BRIDGE__;if(resident?.protocol===1&&resident.document===document&&resident.channel===m)return;
 let storagePaused=false,nativeOutstanding=false,storageReadFailure='';
 const storageLabel=()=>nativeStorage()?"PDA's native storage":"The userscript's storage";
@@ -1588,6 +1600,7 @@ const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new 
  void store.diagnose().then(reply,()=>reply({nativeAvailable:true,status:'diagnostic-failed'}));return;
 }if(isRecord(payload)&&['recover-settings','reset-settings'].includes(payload.action)&&typeof payload.id==='string'){
  const reply=(ok,error='',result=null)=>document.dispatchEvent(new CustomEvent(m+':recovered',{detail:JSON.stringify({id:payload.id,ok,error,result})}));
+ if(collectBootstrap.recoveryActive||collectBootstrap.backend==='read-only'){reply(false,'Settings must be reconciled before recovery can change native records.');return;}
  if(nativeOutstanding){reply(false,'A native save is still pending. Recovery cannot run concurrently.');return;}
  const store=nativeStorage();if(!store){reply(false,'Native storage is unavailable.');return;}
  nativeOutstanding=true;
@@ -1645,7 +1658,7 @@ const acknowledge=(payload,e,t='',value,phase)=>{try{document.dispatchEvent(new 
   if(payload.protocol===2)acknowledge(payload,false,'',undefined,'working');
   const native=nativeStorage();
   const backend=collectBootstrap.backend;
-  if(backend==='read-only'||backend==='pda'&&!native||backend==='browser'&&native){
+  if(collectBootstrap.recoveryActive||backend==='read-only'||backend==='pda'&&!native||backend==='browser'&&native){
    throw Error('PDA storage availability changed. Keep this page open to preserve pending changes, then reopen SLINK when PDA responds. [SLINK_STORAGE_BACKEND_CHANGED]');
   }
   return native?native.transaction(store=>applyStoragePayload(payload,store),'user-save'):applyStoragePayload(payload,null);
