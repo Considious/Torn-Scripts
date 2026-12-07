@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.309
+// @version      0.4.310
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -98,7 +98,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.309',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.310',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -924,7 +924,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.309';
+const DIST_LAUNCHER_VERSION='0.4.310';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1373,7 +1373,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.309',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.310',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();
@@ -1426,8 +1426,6 @@ async function stageDigest(text){
  return Array.from(new Uint8Array(bytes),v=>v.toString(16).padStart(2,'0')).join('');
 }
 const runtimeDigestPattern=/^[a-f0-9]{64}$/;
-// Replaced by the distribution build. Page storage cannot authorize executable code.
-const installedRuntime = {"revision":"sha256-0e4928ee41d974ddc6d6cd29ea2278f01107d02285f9f12924e2ad68f284d866","storageProtocol":3,"clientVersion":"0.4.309","bundles":[{"path":"runtime-1.min.js.part","kind":"runtime","bytes":252768,"sha256":"2a52486e521384a075c95c942bbd7b30888458e159de06f71ad22e22660d376c"},{"path":"runtime-2.min.js.part","kind":"runtime","bytes":252769,"sha256":"e3bb2be1967b8d7d80636f46c66560446a618bab66f06a7888bda657df20fd13"},{"path":"runtime-3.min.js.part","kind":"runtime","bytes":252771,"sha256":"09981df75c9738cd84ae811fc4453c9825e4553eaf6b2d4c27deea9925709e51"},{"path":"runtime-4.min.js.part","kind":"runtime","bytes":252771,"sha256":"4cd226d5d6b09d329cdaed8a4403492117c0d0291131dd8289792d6394bb4d35"},{"path":"addons-1.min.js","kind":"addon","bytes":214759,"sha256":"8b4012351946625ebac54c81a6a9e42910a545bdbf29f4471d7603456d716bcb"},{"path":"addons-2.min.js","kind":"addon","bytes":68028,"sha256":"48a8fb861df128fedecd99326473fac3ff4531003c6704149a674fbfa69b8601"},{"path":"addons-3.min.js","kind":"addon","bytes":71253,"sha256":"f2a949541474fba0b91a2fca1e904305ea4e0167a861a1cd3dfa3a168c66c7d8"},{"path":"addons-4.min.js","kind":"addon","bytes":115872,"sha256":"5f123b33929bae79c0b184b952333e3c016868a03102e3505ae90f8e0d72fe1c"},{"path":"addons-5.min.js","kind":"addon","bytes":75095,"sha256":"b2e6f630cad04358f48b33538775fe811063e92adf9a3ea01fdd01e556bc4929"},{"path":"addons-6.min.js","kind":"addon","bytes":54667,"sha256":"c21b064c1b4310622a4eccbfc2451067dff35fd3a1922856656eb3b108d62626"}]};
 const runtimeIndexUrl=compiledManifestUrl+'?slink-working=2';
 const runtimeBodyUrl=release=>compiledManifestUrl+'?slink-code='+release;
 const browserRuntimeCache='slink-pda-working-runtimes-v2';
@@ -1440,39 +1438,46 @@ async function readRuntimeIndex(cache){
  const text=await response.text();
  let value;
  try{value=JSON.parse(text);}catch{return {};}
- return Object.fromEntries(['active','previous','installed'].filter(key=>releasePattern.test(value?.[key])).map(key=>[key,value[key]]));
+ const index=Object.fromEntries(['active','previous'].filter(key=>releasePattern.test(value?.[key])).map(key=>[key,value[key]]));
+ if(index.active&&value?.entry?.releaseId===index.active)index.entry=value.entry;
+ return index;
 }
-async function readWorkingRuntime(cache,release,authority,bodyUrl=runtimeBodyUrl(release)){
- if(!authority)return null;
- const response=await cache.match(bodyUrl);
- if(!response)return null;
- let entry;
- try{entry=JSON.parse(await response.text());}catch{return null;}
- if(!releasePattern.test(entry?.releaseId)||release&&entry.releaseId!==release||entry.revision!==authority.revision||!Array.isArray(entry.parts)||
-    entry.parts.length!==authority.bundles.length)return null;
+async function verifyWorkingRuntime(entry,release){
+ let manifest;
+ try{manifest=parseDistributionManifest(JSON.stringify(entry?.manifest));}catch{return null;}
+ if(manifest.releaseId!==release||entry.releaseId!==release||entry.revision!==manifest.revision||
+    !Array.isArray(entry.parts)||entry.parts.length!==manifest.bundles.length)return null;
  const encoder=new TextEncoder(),runtime=[],addons=[];
- for(const [index,descriptor] of authority.bundles.entries()){
+ for(const [index,descriptor] of manifest.bundles.entries()){
   const source=entry.parts[index];
   if(typeof source!=='string'||encoder.encode(source).byteLength!==descriptor.bytes||
      await stageDigest(source)!==descriptor.sha256)return null;
   (descriptor.kind==='runtime'?runtime:addons).push(source);
  }
  const runtimeSource=runtime.join(''),signature=await stageDigest([runtimeSource,...addons].join('\n;\n'));
- if('sha256-'+signature!==authority.revision)return null;
- const bundle={schema:1,manifest:{...authority,releaseId:entry.releaseId},revision:authority.revision,
-  storageProtocol:authority.storageProtocol,clientVersion:authority.clientVersion,signature,runtimeSource,addonSources:addons};
+ if('sha256-'+signature!==manifest.revision)return null;
+ const bundle={schema:1,manifest,revision:manifest.revision,
+  storageProtocol:manifest.storageProtocol,clientVersion:manifest.clientVersion,signature,runtimeSource,addonSources:addons};
  return validBundle(bundle)?bundle:null;
 }
-async function findWorkingRuntime(index,authority){
+async function readWorkingRuntime(cache,release){
+ const response=await cache.match(runtimeBodyUrl(release));
+ if(!response)return null;
+ let entry;
+ try{entry=JSON.parse(await response.text());}catch{return null;}
+ return verifyWorkingRuntime(entry,release);
+}
+async function findWorkingRuntime(index){
  return cacheOperation(async()=>{
-  const cache=await workingCache();
-  for(const release of new Set([index.active,index.previous,index.installed])){
-   if(!releasePattern.test(release))continue;
-   const bundle=await readWorkingRuntime(cache,release,authority);
+  if(index.entry){
+   const bundle=await verifyWorkingRuntime(index.entry,index.active);
    if(bundle)return bundle;
   }
-  if(authority===installedRuntime&&!globalThis.navigator?.locks?.request){
-   return readWorkingRuntime(cache,null,authority,runtimeBodyUrl(authority.revision));
+  const cache=await workingCache();
+  for(const release of new Set([index.active,index.previous])){
+   if(!releasePattern.test(release))continue;
+   const bundle=await readWorkingRuntime(cache,release);
+   if(bundle)return bundle;
   }
   return null;
  },2000);
@@ -1484,13 +1489,13 @@ async function publishWorkingRuntime(bundle,observed){
  const parts=cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
  const entry={releaseId:release,revision:manifest.revision,manifest,parts};
  if(!lock?.request){
-  if(manifest.revision!==installedRuntime?.revision)return;
-  // One atomic entry per installed revision. Competing writers can only publish identical verified code.
-  const url=runtimeBodyUrl(installedRuntime.revision);
+  // Publish the complete verified entry atomically on WebViews without Web Locks.
   await cacheOperation(async()=>{
-   const cache=await workingCache();
-   if(!cacheUnavailable)await cache.put(url,new Response(JSON.stringify(entry)));
-   await readWorkingRuntime(cache,null,installedRuntime,url);
+   const cache=await workingCache(),current=await readRuntimeIndex(cache);
+   if(cacheUnavailable||!launcherVisible()||current.active!==observed.active||!await verifyWorkingRuntime(entry,release))return;
+   await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release,entry})));
+   const saved=await readRuntimeIndex(cache);
+   await verifyWorkingRuntime(saved.entry,release);
   },2500);
   return;
  }
@@ -1499,18 +1504,16 @@ async function publishWorkingRuntime(bundle,observed){
   if(cacheUnavailable||!launcherVisible())return;
   const cache=await workingCache(),current=await readRuntimeIndex(cache);
   if(cacheUnavailable||current.active!==observed.active)return;
-  if(current.active===release&&await readWorkingRuntime(cache,release,manifest))return;
+  if(current.active===release&&await readWorkingRuntime(cache,release))return;
   if(cacheUnavailable)return;
   await cache.put(runtimeBodyUrl(release),new Response(JSON.stringify(entry)));
-  if(cacheUnavailable||!await readWorkingRuntime(cache,release,manifest)||cacheUnavailable)return;
-  const next={active:release,previous:current.active===release?current.previous:current.active,
-   installed:manifest.revision===installedRuntime?.revision?release:current.installed};
-  await cache.put(runtimeIndexUrl,new Response(JSON.stringify(next)));
+  if(cacheUnavailable||!await readWorkingRuntime(cache,release)||cacheUnavailable)return;
+  await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release})));
   if((await readRuntimeIndex(cache)).active!==release)return;
-  const keep=new Set(Object.values(next).filter(Boolean).map(runtimeBodyUrl));
+  const retained=runtimeBodyUrl(release);
   const prefix=runtimeBodyUrl('');
   for(const request of await cache.keys()){
-   if(request.url.startsWith(prefix)&&releasePattern.test(request.url.slice(prefix.length))&&!keep.has(request.url)){
+   if(request.url.startsWith(prefix)&&releasePattern.test(request.url.slice(prefix.length))&&request.url!==retained){
     await cache.delete(request.url);
    }
   }
@@ -1523,9 +1526,8 @@ async function stageUpdate(current){
  try{
   const manifest=await readSourceManifest(4000);
   if(!launcherVisible()||manifest.revision===current.revision||manifest.revision===sessionGet(rejectedRevision))return;
-  // Bundle staging is disposable. Reauthenticate the channel manifest on activation.
   if(!cacheUnavailable&&globalThis.caches)await fetchBundle(manifest,current);
-  sessionSet(updateHint,'fetch:'+manifest.revision);
+  sessionSet(updateHint,JSON.stringify({from:current.revision,manifest}));
  }catch(error){distRecovery(error,current,'verified','already-running');}
 }
 let retryBundle;
@@ -1542,18 +1544,23 @@ function loadRuntime(force=false){
   globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',startupPhase:'cache-read'};
   const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
   const recovering=Boolean(retryBundle);
-  let cached=retryBundle||await findWorkingRuntime(index,installedRuntime);
+  let cached=retryBundle||await findWorkingRuntime(index);
   if(!force&&cached?.revision===sessionGet(rejectedRevision))cached=null;
-  const hint=sessionGet(updateHint),retry=sessionGet(g);
+  let staged;
+  try{
+   const hint=JSON.parse(sessionGet(updateHint));
+   if(hint.from===cached?.revision)staged=parseDistributionManifest(JSON.stringify(hint.manifest));
+  }catch{}
+  const retry=sessionGet(g);
   const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
   let selected=cached,downloadError;
   if(retry)sessionSet(g,'');
-  if(!retryBundle&&(!cached||!retry&&(force||index.active&&index.active!==cached.manifest.releaseId||hint&&hint!=='fetch:'+cached.revision))){
+  if(!retryBundle&&(!cached||!retry&&(force||staged&&staged.revision!==cached.revision))){
    try{
     await waitForForeground();
-    const manifest=await readSourceManifest();
+    const manifest=!force&&staged||await readSourceManifest();
     if(!force&&manifest.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
-    selected=await findWorkingRuntime(index,manifest)||await fetchBundle(manifest,cached);
+    selected=manifest.revision===cached?.revision?cached:await fetchBundle(manifest,cached);
    }catch(error){
     if(error.code==='SLINK_STARTUP_DEFERRED'||!launcherVisible()){
      deferredStart=true;deferredForce||=force;

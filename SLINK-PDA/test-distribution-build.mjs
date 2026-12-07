@@ -266,10 +266,10 @@ test('Cloudflare update reuses verified cached bundles and fetches just the chan
   release.manifest.revision = 'sha256-' + sha256([cached.runtimeSource, changed, ...addonSources.slice(1)].join(boundary));
 
   release.manifest.releaseId='sha256-'+sha256('changed addon release');
-  const options={installed:previous.manifest,updateHint:'fetch:'+release.manifest.revision};
+  const options={updateHint:JSON.stringify({from:previous.manifest.revision,manifest:release.manifest})};
   const result=await startLauncher(release,{...options,cacheRecords:new Map(records)});
   const releaseRoot='/pda/releases/'+release.manifest.releaseId+'/';
-  assert.deepEqual(result.requests.map(url=>new URL(url).pathname),['/pda/manifest.json',releaseRoot+patch.path]);
+  assert.deepEqual(result.requests.map(url=>new URL(url).pathname),[releaseRoot+patch.path]);
   assert.match(result.executions[0],/__testChangedAddon/);
   for(const [key,text] of records){
     if(key.includes('slink-code=')){
@@ -303,16 +303,16 @@ test('Cloudflare launcher rejects corrupt bytes and retains an existing cached r
   // A manifest failure must leave a genuine working copy available.
   const fallback=await startLauncher(release,{cacheRecords:records,failManifest:true,updateHint:'fetch:other'});
   assert.equal(fallback.executions.length,1);
-  assert.equal(fallback.distributionDiagnostic().cachedRuntimeRecoveryResult,'succeeded');
+  assert.equal(fallback.distributionDiagnostic().cachedRuntimeRecoveryResult,'already-running');
 });
 
-test('a failed manifest check cannot overwrite a later storage startup diagnostic', async () => {
+test('a cached startup blocked on settings does not start an update check', async () => {
   const release = await buildDistribution(original);
   const records=new Map();await startLauncher(release,{cacheRecords:records});
   const result = await startLauncher(release, {
     cacheRecords:records, updateHint:"fetch:other", native: true, failManifest: true, stalledRecord: 'slink-pda-dashboard:ui:v1',
   });
-  assert(result.requests.some(url => new URL(url).pathname === '/pda/manifest.json'));
+  assert.equal(result.requests.length,0);
   assert.match(result.banner.textContent, /window preferences/);
   await result.copyButton.click();
   const diagnostic = JSON.parse(result.copiedDiagnostics());
@@ -342,12 +342,12 @@ test('manifest recovery reports verified cache, preserves it and skips replaying
   const records=new Map();await startLauncher(release,{cacheRecords:records});
   const healthy=await startLauncher(release,{cacheRecords:records,updateHint:'fetch:other',failManifest:true});
   assert.equal(healthy.executions.length,1);
-  assert.equal(healthy.distributionDiagnostic().cachedRuntimeRecoveryResult,'succeeded');
+  assert.equal(healthy.distributionDiagnostic().cachedRuntimeRecoveryResult,'already-running');
   const key=[...records.keys()].find(key=>key.includes('slink-code='));
-  const forged=JSON.parse(records.get(key));
-  forged.parts[0]+='!';
-  forged.manifest.bundles[0].sha256=sha256(forged.parts[0]);
-  records.set(key,JSON.stringify(forged));
+  const damaged=JSON.parse(records.get(key));
+  damaged.parts[0]+='!';
+  damaged.manifest.bundles[0].sha256=sha256(damaged.parts[0]);
+  records.set(key,JSON.stringify(damaged));
   const invalid=await startLauncher(release,{failManifest:true,cacheRecords:records});
   assert.equal(invalid.executions.length,0);
   assert.equal(invalid.distributionDiagnostic().cacheCheck,'verification-failed');
@@ -471,7 +471,7 @@ test('verified browser runtime starts offline without touching the legacy native
   const offline=await startLauncher(release,{cacheRecords,initialSaved:[[legacyKey,legacy]],failManifest:true,
     updateHint:'fetch:other'});
   assert.equal(offline.executions.length,1);
-  assert.equal(offline.distributionDiagnostic().cachedRuntimeRecoveryResult,'succeeded');
+  assert.equal(offline.distributionDiagnostic().cachedRuntimeRecoveryResult,'already-running');
   assert.deepEqual(offline.saved.get(legacyKey),legacy);
   assert.ok(!offline.reads.includes(legacyKey));
   assert.equal(offline.writes.length,0);

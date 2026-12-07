@@ -8,7 +8,7 @@ import { wrapInstalledUserscript } from '../pda-userscript.mjs';
 export const origin='https://assets.sharedliveintelligencenetwork.app';
 const sourceLauncher=await readFile(new URL('../SLINK_PDA_Dashboard.user.js',import.meta.url),'utf8');
 
-export async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '', duplicate = false, initialSaved = [], updateHint = '', session = new Map(), installed = release.manifest, source = sourceLauncher,
+export async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '', duplicate = false, initialSaved = [], updateHint = '', session = new Map(), source = sourceLauncher,
   documentState = {}, tabState, failExecution = false, onCachePut, lockManager, onManifest, onEvaluate,
   onCacheOpen, bootstrapDeadline, nativeFailure = false, cacheEnabled = true } = {}) {
   const requests = [], executions = [], reads = [], writes = [];
@@ -112,7 +112,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
     },
     PDA_evaluateJavascript: async source => {
       executions.push(source);
-      onEvaluate?.();
+      await onEvaluate?.();
       if(failExecution)throw Error("Fixture evaluation failed");
       host = { dataset: { slinkReady: 'true', slinkAddonsReady: 'true' } };
     },
@@ -151,12 +151,13 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
     };
   }
   context.traceBridge=priority=>{bridgePriority=priority;};
-  const launcher=buildCloudflareLauncher(source,origin,installed).replaceAll('job.started=Date.now();','globalThis.traceBridge(job.priority);job.started=Date.now();');
+  const launcher=buildCloudflareLauncher(source,origin).replaceAll('job.started=Date.now();','globalThis.traceBridge(job.priority);job.started=Date.now();');
   const background=[];
   context.trackBackground=work=>{background.push(work);return work;};
   const observable=launcher
     .replace('void retireLegacyRuntime(store,observed.entry)', 'void globalThis.trackBackground(retireLegacyRuntime(store,observed.entry))')
     .replace('void persistNativeRuntime(store,cached,observed)', 'void globalThis.trackBackground(persistNativeRuntime(store,cached,observed))')
+    .replace('void stageUpdate(selected);','globalThis.testUpdate=stageUpdate(selected);')
     .replace('void publishWorkingRuntime(selected,index);','globalThis.testPublication=publishWorkingRuntime(selected,index);');
   const installedLauncher = wrapInstalledUserscript(observable.replace(
     "\n(async()=>{'use strict';", "\nglobalThis.testStartup=(async()=>{'use strict';"));
@@ -168,6 +169,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   if(duplicate)await Promise.all([start(),start()]);
   else await start();
   await context.testPublication;
+  await context.testUpdate;
   await Promise.allSettled(background);
   assert.deepEqual(saved.get(settingsKey), settings);
   if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
