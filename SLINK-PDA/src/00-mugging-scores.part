@@ -402,5 +402,6 @@
         return Object.freeze({bind, sync});
     }
 
-    global.SLINK_MUGGING_SCORES = Object.freeze({create, fromUrl, watchPayouts, createPreference});
+    // Temporarily pause numerical scores; keep payout capture and original implementation.
+    global.SLINK_MUGGING_SCORES = Object.freeze({available:false, create, fromUrl, watchPayouts, createPreference});
 })(globalThis);
