@@ -14,10 +14,15 @@ let now=Date.parse('2026-10-25T12:00:00Z'),requests=0,fail=true,inject=null;
 const map=new Map(),state={settings:{mugging:{enabled:true}},caches:{muggingPendingSync:{}}};
 const rows=()=>pda?Object.values(state.caches.muggingPendingSync):map.get('pending')||[];
 const setRows=value=>{if(pda)state.caches.muggingPendingSync=Object.fromEntries(value.map(row=>[row.playerId,row]));else map.set('pending',structuredClone(value));};
+let durable = false;
 async function transport(body){
  requests++;if(fail)throw Error('synthetic temporary failure');
  if(inject)inject();
  for(const row of body.reports)assert.equal(row.fairFight,null);
+ if (durable) {
+  assert.equal(body.durable_receipts,true);
+  return {received_report_ids:[body.reports[0].report_id], rejected_report_ids:[body.reports[1].report_id]};
+ }
  return {acknowledged_report_ids:body.reports.map(row=>row.report_id)};
 }
 const context=vm.createContext({console,Date:class extends Date{static now(){return now;}},
@@ -47,5 +52,10 @@ await sync();assert.equal(requests,3);assert.equal(rows().length,1,'An older ack
 assert.equal(rows()[0].observedAt,now+1);
 setRows([]);now+=300000;const empty=await sync();assert.equal(requests,3,'Empty queues must not issue upload requests.');
 assert.equal(empty.lastSuccessAt,now-300000,'An empty queue is not a new successful delivery.');
+durable=true;
+setRows([{playerId:41,observedAt:now,record:{state:'Okay'}},{playerId:42,observedAt:now,record:{state:'Okay'}}]);
+const receipt=await sync();
+assert.equal(receipt.accepted,0,'Receipt and rejection must not be counted as R2 commits.');
+assert.equal(rows().length,0,'Durable and terminal responses must not block the next reporting window.');
 console.log((pda?'PDA':'Extension')+' contributor report safety, original estimate age, acknowledgement preservation and bounded retry passed.');
 

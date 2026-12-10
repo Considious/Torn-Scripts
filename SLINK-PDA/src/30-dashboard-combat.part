@@ -568,6 +568,7 @@ const observedAt = Math.max(0, Number(row?.observedAt ?? record.observedAt) || D
 return {
 report_id:`${client}:${playerId}:${Math.trunc(observedAt)}${row.estimateOnly?':ff':''}`,
 estimate_only:row.estimateOnly===true,
+urgent:row.mode === 'urgent',
 player_id:playerId,
 name:String(record.name || '').slice(0, 80),
 observed_at:observedAt,
@@ -582,7 +583,7 @@ battle_stats_observed_at:Math.max(0,Number(record.fieldMeta?.battleStatsEstimate
 fairFight:null // Observer-dependent values are not portable contributor intelligence.
 };
 }
-async function syncMuggingContributorReports(force = false) {
+async function syncMuggingContributorReports(force = false, immediateEstimates = false) {
 const now = Date.now();
 const previous = dataState.caches.muggingSync || {};
 const retryAt=Number(previous.nextAttemptAt)||Number(previous.lastAttemptAt||0)+(previous.error?MUGGING_SYNC_RETRY_MS:MUGGING_SYNC_INTERVAL_MS);
@@ -611,13 +612,15 @@ break;
 }
 const response = await muggingRequest('/api/contributor/reports', {
 method:'POST',
-body:{ client_id:client, reports, separate_expired_ids:true }
+body:{ client_id:client, reports, separate_expired_ids:true, durable_receipts:true, immediate_estimates:immediateEstimates }
 });
 batches++;
 const acknowledged = new Set(Array.isArray(response?.acknowledged_report_ids) ? response.acknowledged_report_ids.map(String) : []);
 const expired = new Set(Array.isArray(response?.expired_report_ids) ? response.expired_report_ids.map(String) : []);
-const completed = new Set(reports.filter(report => acknowledged.has(report.report_id) ||
-  (report.payout_id && expired.has(report.report_id))).map(report => report.report_id));
+const received = new Set(Array.isArray(response?.received_report_ids) ? response.received_report_ids.map(String) : []);
+const rejected = new Set(Array.isArray(response?.rejected_report_ids) ? response.rejected_report_ids.map(String) : []);
+const completed = new Set(reports.filter(report => acknowledged.has(report.report_id) || rejected.has(report.report_id) ||
+  (report.payout_id ? expired.has(report.report_id) : received.has(report.report_id))).map(report => report.report_id));
 if (!completed.size) throw new Error('The Mugging Worker did not acknowledge the contributor batch.');
 const latest = dataState.caches.muggingPendingSync && typeof dataState.caches.muggingPendingSync === 'object'
 ? dataState.caches.muggingPendingSync
@@ -690,10 +693,14 @@ const response = capacity.available > 0 || currentFfKey()
 method:'POST',
 body:{
 client_id:muggingClientId(), active:mode === 'active', limit:Math.min(40,Math.max(20, capacity.available * 4)),
-pending_target_ids:Object.values(dataState.caches.muggingPendingSync || {}).filter(row=>!row.record?.payout).map(row=>row.playerId)
+pending_target_ids:Object.values(dataState.caches.muggingPendingSync || {}).filter(row=>!row.record?.payout).map(row=>row.playerId),
+predictive_checks:true, status_capacity:capacity.available, ...moduleState.mugging.contributorAffinity
 }
 })
 : { tasks:[] };
+if (Number.isInteger(response?.shard) && Number.isSafeInteger(response.affinity_expires_at)) {
+moduleState.mugging.contributorAffinity = { affinity_shard:response.shard, affinity_expires_at:response.affinity_expires_at };
+}
 let fetched = 0, skipped = 0, errors = 0;
 const tasks = Array.isArray(response?.tasks) ? response.tasks : [];
 if(!dataState.settings.mugging.enabled)return previous;
@@ -708,14 +715,20 @@ seen.add(id);
 try {
 const result = await refreshPlayerIntelligence({
 playerId:id,owner:'mugging',adaptive:true,background:true,
-maxAgeMs:15 * 60_000,
+maxAgeMs:task.early === true && Number.isSafeInteger(task.refresh_max_age_ms)
+  ? Math.min(15 * 60_000, Math.max(10 * 60_000, task.refresh_max_age_ms)) : 15 * 60_000,
 priority:'contribution',
 contribution:true,
 wait:false
 });
-if (!result?.fetched) { skipped++; continue; }
-fetched++;
-queueMuggingContributionObservation(task.player_id, result.record, mode);
+if (result?.fetched) fetched++;
+else {
+skipped++;
+if (!['fresh-cache', 'known-timer', 'in-flight-cache'].includes(result?.reason) ||
+  !(Number(result.record?.observedAt) > Number(task.last_checked_at || 0))) continue;
+}
+const changed = task.status?.state && result.record?.state && result.record.state !== task.status.state;
+queueMuggingContributionObservation(id, result.record, changed ? 'urgent' : mode);
 } catch (error) {
 errors++;
 if (error?.code === 'SLINK_TORN_API_LIMIT') break;
@@ -875,7 +888,7 @@ updatedAt:Math.max(0, Number(response?.generated_at) || Date.now())
 };
 schedulePdaCacheSave();
 const cache = muggingCache();
-if(checked.queued>0&&!signal.aborted)void syncMuggingContributorReports(true).catch(()=>null);
+if(checked.queued>0&&!signal.aborted)void syncMuggingContributorReports(true,options.background !== true).catch(()=>null);
 current.notice = cache.ffCheckNotice||`Loaded ${cache.targets.length} assignments; unchecked targets have no Attack action.`;
 });
 try { await muggingAssignmentRefresh; }
