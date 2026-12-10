@@ -2132,7 +2132,7 @@ const syncPdaPayoutCapture = global.SLINK_MUGGING_SCORES.watchPayouts(payout => 
 });
 function syncPdaMuggingScores(active = pdaDomActive()) {
     const muggingEnabled = dataState.settings.mugging.enabled === true && hasScope('slink.mugging');
-    const scoresEnabled = dataState.settings.mugging.scoresEnabled !== false;
+    const scoresEnabled = global.SLINK_MUGGING_SCORES.available && dataState.settings.mugging.scoresEnabled !== false;
     pdaMuggingScorePreference.sync(scoresEnabled);
     syncPdaPayoutCapture(active && muggingEnabled);
     pdaMuggingScores.sync(muggingEnabled && scoresEnabled, active);
