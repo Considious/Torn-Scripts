@@ -916,7 +916,7 @@ ${state.error ? moduleMessage(state.error, 'error') : ''}${state.notice || cache
 ${cache.pool.excluded ? moduleMessage(`Pool exclusions: ${Number(cache.pool.excluded.no_estimate)||0} without estimates · ${Number(cache.pool.excluded.timed_unavailable)||0} hospital/jail timers · ${Number(cache.pool.excluded.mug_cooldown)||0} post-mug cooldowns · ${Number(cache.pool.excluded.fair_fight_range)||0} outside your FF range.`) : ''}
 <div class="bounty-form">
 <label class="check-row wide"><input class="slink-switch" role="switch" type="checkbox" data-field="mugging-enabled" ${settings.enabled ? 'checked' : ''}>Enable Mugging on this PDA installation</label>
-<label class="check-row wide"><input class="slink-switch" role="switch" type="checkbox" data-mugging-score-switch>Show Mugging Score</label>
+${global.SLINK_MUGGING_SCORES.available ? '<label class="check-row wide"><input class="slink-switch" role="switch" type="checkbox" data-mugging-score-switch>Show Mugging Score</label>' : ''}
 <label>Minimum rough FF<input type="number" min="1" max="3" step=".1" data-field="mugging-min-ff" value="${Number(settings.minFairFight) || 1}"></label>
 <label>Maximum rough FF<input type="number" min="1" max="3" step=".1" data-field="mugging-max-ff" value="${Number(settings.maxFairFight) || 3}"></label>
 <label>Target count<input type="number" min="1" max="100" step="1" data-field="mugging-limit" value="${Math.max(1, Number(settings.limit) || 50)}"></label>
@@ -925,7 +925,8 @@ ${cache.pool.excluded ? moduleMessage(`Pool exclusions: ${Number(cache.pool.excl
 ${contribution.lastSyncAt ? `<div class="module-message">Last sync ${escapeHtml(new Date(contribution.lastSyncAt).toLocaleString())}</div>` : ''}
 <div class="target-stack">${rows || moduleMessage('No rough assignments are cached yet. Enable Mugging and press Find targets.')}</div>
 </article></div>`;
-pdaMuggingScorePreference.bind(root.querySelector('[data-mugging-score-switch]'), error => {
+const scoreSwitch = root.querySelector('[data-mugging-score-switch]');
+if (scoreSwitch) pdaMuggingScorePreference.bind(scoreSwitch, error => {
   state.error = errorMessage(error);
   renderMugging();
 });
