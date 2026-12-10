@@ -599,7 +599,9 @@ while (batches < MUGGING_SYNC_MAX_BATCHES) {
 const pending = dataState.caches.muggingPendingSync && typeof dataState.caches.muggingPendingSync === 'object'
 ? dataState.caches.muggingPendingSync
 : {};
-const rows = Object.values(pending).slice(0, MUGGING_SYNC_BATCH_SIZE);
+const available = Object.values(pending);
+const payoutRows = available.filter(row => row.record?.payout);
+const rows = (payoutRows.length ? payoutRows : available).slice(0, MUGGING_SYNC_BATCH_SIZE);
 if (!rows.length) break;
 const reports = rows.map(row => muggingContributorReport(row, client)).filter(report => report.player_id > 0);
 if (!reports.length) {
@@ -609,21 +611,24 @@ break;
 }
 const response = await muggingRequest('/api/contributor/reports', {
 method:'POST',
-body:{ client_id:client, reports }
+body:{ client_id:client, reports, separate_expired_ids:true }
 });
 batches++;
 const acknowledged = new Set(Array.isArray(response?.acknowledged_report_ids) ? response.acknowledged_report_ids.map(String) : []);
-if (!acknowledged.size) throw new Error('The Mugging Worker did not acknowledge the contributor batch.');
+const expired = new Set(Array.isArray(response?.expired_report_ids) ? response.expired_report_ids.map(String) : []);
+const completed = new Set(reports.filter(report => acknowledged.has(report.report_id) ||
+  (report.payout_id && expired.has(report.report_id))).map(report => report.report_id));
+if (!completed.size) throw new Error('The Mugging Worker did not acknowledge the contributor batch.');
 const latest = dataState.caches.muggingPendingSync && typeof dataState.caches.muggingPendingSync === 'object'
 ? dataState.caches.muggingPendingSync
 : {};
 for (const [playerId, row] of Object.entries(latest)) {
-if (acknowledged.has(muggingContributorReport(row, client).report_id)) delete latest[playerId];
+if (completed.has(muggingContributorReport(row, client).report_id)) delete latest[playerId];
 }
 dataState.caches.muggingPendingSync = latest;
-accepted += acknowledged.size;
+accepted += reports.filter(report => acknowledged.has(report.report_id)).length;
 schedulePdaCacheSave();
-if (rows.length < MUGGING_SYNC_BATCH_SIZE) break;
+if (!payoutRows.length && rows.length < MUGGING_SYNC_BATCH_SIZE) break;
 }
 const status = {
 lastAttemptAt:now,
@@ -674,10 +679,19 @@ dataState.caches.muggingContribution={...previous,at:now,enabled:true,mode:'inac
 return dataState.caches.muggingContribution;
 }
 const capacity = contributionCapacity(readApiLedger(now));
+const windowStart = Math.floor(now / MUGGING_SYNC_INTERVAL_MS) * MUGGING_SYNC_INTERVAL_MS;
+const routineFromPreviousWindow = row => !row.record?.payout && !row.estimateOnly && row.observedAt < windowStart;
+if (Object.values(dataState.caches.muggingPendingSync || {}).some(routineFromPreviousWindow)) {
+await syncMuggingContributorReports(!dataState.caches.muggingSync?.error);
+if (Object.values(dataState.caches.muggingPendingSync || {}).some(routineFromPreviousWindow)) return previous;
+}
 const response = capacity.available > 0 || currentFfKey()
 ? await muggingRequest('/api/contributor/tasks', {
 method:'POST',
-body:{ client_id:muggingClientId(), active:mode === 'active', limit:Math.min(40,Math.max(20, capacity.available * 4)) }
+body:{
+client_id:muggingClientId(), active:mode === 'active', limit:Math.min(40,Math.max(20, capacity.available * 4)),
+pending_target_ids:Object.values(dataState.caches.muggingPendingSync || {}).filter(row=>!row.record?.payout).map(row=>row.playerId)
+}
 })
 : { tasks:[] };
 let fetched = 0, skipped = 0, errors = 0;
