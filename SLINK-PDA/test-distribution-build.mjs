@@ -518,13 +518,111 @@ test('storage recovery remains reachable while another context holds the setting
   assert.equal(tab.executions.length,1);
   assert.equal(tab.banner,undefined);
 });
-test('unreadable settings start only the recovery shell',async()=>{
+test('a rejected settings read starts only the recovery shell',async()=>{
   const release=await buildDistribution(original);
   const tab=await startLauncher(release,{nativeFailure:true});
-  assert.match(tab.banner.textContent,/SLINK_SETTINGS_UNAVAILABLE/);
+  assert.match(tab.banner.textContent,/SLINK_SETTINGS_READ_FAILED/);
   assert.equal(tab.executions.length,0);
   assert.deepEqual(tab.writes,[]);
   assert.ok(tab.retryButton&&tab.copyButton);
+  await tab.retryButton.click();
+  await tab.retryButton.click();
+  await tab.copyButton.click();
+  const report=JSON.parse(tab.copiedDiagnostics());
+  assert.equal(report.classification,'SLINK_SETTINGS_READ_FAILED');
+  assert.equal(report.manualRetryCount,2);
+  assert.equal(tab.executions.length,0);
+  assert.equal(tab.requests.length,12,'Only the initial distribution and explicit Copy report use HTTP');
+});
+
+test('missing and incomplete injected interfaces report distinct failures and leave reload to the user',async()=>{
+  const release=await buildDistribution(original);
+  for(const partial of [false,true]){
+    let reloads=0;
+    const tab=await startLauncher(release,{
+      documentState:{readyState:'loading',visibilityState:'visible'},
+      configureContext(context,callbacks){
+        const complete=context.PDA_storage;
+        delete context.PDA_storage;
+        context.__pdaStorageFactory=partial?()=>({get:complete.get}):undefined;
+        const ready=Promise.withResolvers();
+        context.__PDA_platformReadyPromise=ready.promise;
+        context.flutter_inappwebview={callHandler(){assert.fail('No native storage work is expected');}};
+        queueMicrotask(()=>{
+          context.__pdaStorageFactory=()=>complete;
+          context.document.readyState='interactive';
+          ready.resolve();
+          callbacks.get('flutterInAppWebViewPlatformReady')();
+          callbacks.get('DOMContentLoaded')();
+        });
+      },
+      onReload:()=>reloads++
+    });
+    assert.equal(tab.banner.open,false);
+    assert.equal(tab.banner.children[0].textContent,'SLINK unavailable');
+    assert.equal(tab.retryButton,undefined);
+    assert.ok(tab.reloadButton&&tab.copyButton);
+    const requests=tab.requests.length;
+    const banner=tab.banner;
+    banner.open=true;
+    banner.open=false;
+    tab.callbacks.get('pagehide')();
+    await tab.callbacks.get('pageshow')({persisted:true});
+    await tab.callbacks.get('pageshow')({persisted:true});
+    assert.equal(tab.banner,banner);
+    assert.equal(tab.banner.open,false);
+    assert.equal(tab.requests.length,requests);
+    assert.equal(reloads,0);
+    assert.deepEqual([tab.reads.length,tab.writes.length,tab.executions.length],[0,0,0]);
+    await tab.copyButton.click();
+    const report=JSON.parse(tab.copiedDiagnostics());
+    assert.equal(report.code,'SLINK_SETTINGS_UNAVAILABLE');
+    assert.equal(report.classification,partial?'SLINK_STORAGE_INTERFACE_INCOMPLETE':'SLINK_STORAGE_INTERFACE_MISSING');
+    assert.equal(report.transportAvailability.nativeStorage,false);
+    assert.equal(report.transportAvailability.nativeHttp,true);
+    assert.equal(report.nativeBridgeReadiness.promise,'resolved');
+    assert.equal(report.nativeBridgeReadiness.callHandler,true);
+    assert.equal(report.cloudflareManifestCheck.httpStatus,200);
+    assert.equal(report.storageCapability.injected.get,partial);
+    assert.equal(report.storageCapability.injected.set,false);
+    assert.equal(report.storageCapability.global.present,false);
+    assert.equal(report.manualRetryCount,0);
+    assert.ok(report.capabilityDiscoveryElapsedMs>=450);
+    assert.equal(report.nativeBridgeOperationElapsedMs,null);
+    assert.equal(report.lastNativeOperationCategory,null);
+    const samples=Object.fromEntries(report.capabilityTimeline.map(sample=>[sample.phase,sample]));
+    assert.equal(samples['launcher-entry'].storage.factoryAvailable,partial);
+    assert.equal(samples['dom-ready'].storage.factoryAvailable,true);
+    assert.equal(samples['platform-ready'].storage.injected.get,partial);
+    assert.equal(report.capabilityTimeline.filter(sample=>sample.phase==='foreground').length,1);
+    assert.doesNotMatch(tab.copiedDiagnostics(),/fixtureKey|test-only|slink-build-check/);
+    await tab.reloadButton.click();
+    await tab.reloadButton.click();
+    assert.equal(reloads,1);
+    assert.equal(tab.banner,banner,'Reload keeps the unavailable state until navigation');
+    const fresh=await startLauncher(release,{cacheRecords:tab.cacheRecords});
+    assert.equal(fresh.executions.length,1);
+    assert.equal(fresh.banner,undefined);
+  }
+});
+
+test('a malformed settings value is reported separately from a rejected read',async()=>{
+  const release=await buildDistribution(original);
+  const tab=await startLauncher(release,{
+    configureContext(context){
+      const getMany=context.PDA_storage.getMany;
+      context.PDA_storage.getMany=async keys=>{
+        const result=await getMany(keys);
+        if(keys.includes('slink-pda-dashboard:data:v1'))result['slink-pda-dashboard:data:v1']=42;
+        return result;
+      };
+    }
+  });
+  await tab.copyButton.click();
+  const report=JSON.parse(tab.copiedDiagnostics());
+  assert.equal(report.classification,'SLINK_SETTINGS_RECORD_UNREADABLE');
+  assert.equal(tab.executions.length,0);
+  assert.deepEqual(tab.writes,[]);
 });
 
 test('a confirmed CSP block suppresses later browser attempts in the same document',async()=>{

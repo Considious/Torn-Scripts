@@ -10,7 +10,7 @@ const sourceLauncher=await readFile(new URL('../SLINK_PDA_Dashboard.user.js',imp
 
 export async function startLauncher(release, { corrupt = false, cache = null, native = true, failPdaPath = '', cacheRecords = new Map(), hangCache = '', failManifest = false, stalledRecord = '', duplicate = false, initialSaved = [], updateHint = '', session = new Map(), source = sourceLauncher,
   documentState = {}, tabState, failExecution = false, onCachePut, lockManager, onManifest, onEvaluate,
-  onCacheOpen, bootstrapDeadline, nativeFailure = false, cacheEnabled = true } = {}) {
+  onCacheOpen, bootstrapDeadline, nativeFailure = false, cacheEnabled = true, configureContext, onReload } = {}) {
   const requests = [], executions = [], reads = [], writes = [];
   const settingsKey = 'slink-pda-dashboard:data:v1';
   const cacheKey = 'slink-pda-dashboard:runtime-cache:v1:main';
@@ -61,7 +61,10 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
     addEventListener:subscribe,__tornpda:{tab:{state:tabState}},
     AbortController,console: { error() {}, warn() {}, debug() {} }, URL, TextEncoder, setTimeout: (fn, ms) => setTimeout(fn, bootstrapDeadline && ms===8000 ? bootstrapDeadline : stalledRecord && ms === 8000 ? 100 : stalledRecord && ms === 100 ? 1 : ms), clearTimeout, crypto: webcrypto,
     sessionStorage: domStore(pending), localStorage: domStore(local),
-    location: { reload() { assert.fail('A download failure must not trigger a page reload'); } },
+    location: { reload() {
+      assert.ok(onReload, 'Startup must not trigger a page reload');
+      onReload();
+    } },
     document: {
       getElementById:id=>id==='slink-pda-dashboard-host'?host:elements.get(id),
       addEventListener:subscribe,createElement,...documentState,
@@ -166,6 +169,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
     assert.equal(typeof context.testStartup?.then, 'function');
     return context.testStartup;
   };
+  configureContext?.(context,callbacks);
   if(duplicate)await Promise.all([start(),start()]);
   else await start();
   await context.testPublication;
@@ -176,6 +180,7 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
   return {requests,executions,writes,reads,saved,cacheKey,counts,cacheRecords,context,callbacks,session,get banner(){return banner;},
     get retryButton(){return elements.get('slink-pda-runtime-retry');},
+    get reloadButton(){return elements.get('slink-pda-runtime-reload');},
     get copyButton(){return elements.get('slink-pda-runtime-diagnostic-copy');},
     copiedDiagnostics:()=>copiedDiagnostics,distributionDiagnostic:()=>context.__SLINK_PDA_DISTRIBUTION_DIAGNOSTIC__};
 }

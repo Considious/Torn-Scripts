@@ -1,6 +1,6 @@
 {
   "name": "slink-pda-dashboard",
-  "version": "0.4.310",
+  "version": "0.4.311",
   "private": true,
   "type": "module",
   "scripts": {
