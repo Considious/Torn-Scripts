@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.311
+// @version      0.4.312
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -137,7 +137,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery','settingsFailure'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.311',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.312',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -270,6 +270,38 @@ function showFailure(error){
   }finally{copy.disabled=false;}
  });
  for(const element of [heading,report,help,action,copy,selectable])detail.appendChild(element);
+ // Only fixed flags and bounded numbers cross the page event boundary.
+ if(typeof globalThis.CustomEvent==='function'&&globalThis.crypto?.randomUUID){
+  const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400000?value:0;
+  const snapshot=()=>({
+   version:'0.4.312',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
+    4*Number(!!diagnostic.outstandingOperationUnresolved)+8*Number(!!diagnostic.nativeBridgeAvailable)+
+    16*Number(manifest)+32*Number(!!diagnostic.cachedRuntimeRecoveryAttempted)+
+    64*Number(!!diagnostic.fallbackOrRetryAttempted)+128*Number(!!diagnostic.storageLockWaitMs),
+   wait:number(diagnostic.storageLockWaitMs),pending:number(diagnostic.pendingStorageOperationCount),
+   elapsed:number(diagnostic.elapsedMs),status:number(diagnostic.httpStatus),retry:number(diagnostic.manualRetryCount)
+  });
+  const announce=new CustomEvent('slink:lab:startup:1',{detail:snapshot(),cancelable:true});
+  if(!globalThis.dispatchEvent(announce)){
+   const send=document.createElement('button');
+   send.type='button';send.textContent='Send diagnostics';send.style.marginInlineStart='8px';
+   send.addEventListener('click',()=>{
+    if(send.disabled)return;
+    const id=crypto.randomUUID();
+    send.disabled=true;send.textContent='Sending…';
+    const finish=ok=>{
+     clearTimeout(timer);globalThis.removeEventListener('slink:lab:ack:1',ack);
+     send.textContent=ok?'Diagnostics sent':'Submission unconfirmed';
+     send.disabled=ok;
+    };
+    const ack=e=>{if(e.detail?.id===id)finish(e.detail.ok===true);};
+    const timer=setTimeout(()=>finish(false),45000);
+    globalThis.addEventListener('slink:lab:ack:1',ack);
+    globalThis.dispatchEvent(new CustomEvent('slink:lab:report:1',{detail:{id,...snapshot()}}));
+   });
+   detail.appendChild(send);
+  }
+ }
  panel.appendChild(summary);
  panel.appendChild(detail);
  previousPanel?.remove();
@@ -1008,7 +1040,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.311';
+const DIST_LAUNCHER_VERSION='0.4.312';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1468,7 +1500,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.311',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.312',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();

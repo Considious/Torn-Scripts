@@ -230,7 +230,8 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
 
 {
  const nodes=new Map();
- const makeNode=()=>({style:{},setAttribute(){},addEventListener(){},appendChild(){},remove(){nodes.delete(this.id);}});
+ const lab=new EventTarget(), buttons=[];
+ const makeNode=()=>({style:{},setAttribute(){},addEventListener(k,f){this[k]=f;},appendChild(n){buttons.push(n);},remove(){nodes.delete(this.id);}});
  const document={
   visibilityState:'visible',
   getElementById:id=>nodes.get(id),
@@ -259,6 +260,11 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  const bundle={revision:'late-readiness',runtimeSource:"document.getElementById('host').dataset.slinkReady='true';",addonSources:[]};
  const host={dataset:{}};
  nodes.set('host',host);
+ Object.assign(context,{CustomEvent,crypto,dispatchEvent:lab.dispatchEvent.bind(lab),
+  addEventListener:lab.addEventListener.bind(lab),removeEventListener:lab.removeEventListener.bind(lab)});
+ lab.addEventListener('slink:lab:startup:1',e=>e.preventDefault());
+ let packet;
+ lab.addEventListener('slink:lab:report:1',e=>{packet=e.detail;});
  const start=context.executeBundle(bundle).catch(error=>{
   assert.equal(error.code,'SLINK_STARTUP_RUNTIME_READINESS_FAILED');
   context.showFailure(error);
@@ -271,6 +277,13 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  await start;
  const banner=nodes.get('error');
  assert.ok(banner,'A genuine missing readiness signal still shows a banner');
+ const send=buttons.find(n=>n.textContent==='Send diagnostics');
+ send.click();
+ assert.deepEqual(Object.keys(packet).sort(),['elapsed','flags','id','pending','retry','status','version','wait']);
+ lab.dispatchEvent(new CustomEvent('slink:lab:ack:1',{detail:{id:'wrong',ok:true}}));
+ assert.equal(send.textContent,'Sending…');
+ lab.dispatchEvent(new CustomEvent('slink:lab:ack:1',{detail:{id:packet.id,ok:true}}));
+ assert.equal(send.textContent,'Diagnostics sent');
  host.dataset.slinkAddonsReady='true';
  context.showFailure(Error('The runtime is still incomplete'));
  assert.ok(nodes.get('error'),'Add-on readiness alone is insufficient');
