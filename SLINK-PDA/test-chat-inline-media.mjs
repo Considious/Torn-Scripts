@@ -20,7 +20,9 @@ const scopes=new Set(['slink.qol.chat']);
 const digest='a'.repeat(64),asset=(pack,name,ext)=>`assets/stickers/${pack}/${name}.${digest}.${ext}`;
 const catalog={schema:1,rows:[
   {shortcode:':gobfather.hat-tip:',title:'Hat tip',image:asset('gobfather','hat-tip','gif'),preview:asset('gobfather','hat-tip','png')},
-  {shortcode:':jack-o-slink.laugh:',title:'Laugh',image:asset('jack-o-slink','laugh','png'),preview:null}
+  {shortcode:':jack-o-slink.laugh:',title:'Laugh',image:asset('jack-o-slink','laugh','png'),preview:null},
+  {shortcode:':gobfather.hd-disgusted:',title:'HD Disgusted',image:asset('gobfather','hd-disgusted-animated','gif'),preview:asset('gobfather','hd-disgusted','png')},
+  {shortcode:':jack-o-slink.hd-coffee:',title:'HD Coffee',image:asset('jack-o-slink','hd-coffee-animated','gif'),preview:asset('jack-o-slink','hd-coffee','png')}
 ]};
 let monitoring=true,loads=0,checks=0;
 ctx.SLINK_PDA_PLUGIN_API={
@@ -34,7 +36,12 @@ await Promise.all([stickers.loadMotes(),stickers.loadMotes()]);
 assert.equal(loads,1,'Picker and colon shortcut share one in-flight catalog request');
 assert.equal(checks,0,'Previewing packs does not reverify theme permissions');
 assert.equal(stickers.searchMotes().length,2,'Both packs are visible without a theme permission');
-const gob=stickers.searchMotes('hat-tip')[0],jack=stickers.searchMotes('laugh')[0];
+for(const legacy of catalog.rows.slice(0,2)){
+  assert.equal(stickers.searchMotes(legacy.title).length,0);
+  const url='https://assets.sharedliveintelligencenetwork.app/api/'+legacy.image;
+  assert.equal(R(url),url,'Existing messages still render original stickers');
+}
+const gob=stickers.searchMotes('disgusted')[0],jack=stickers.searchMotes('coffee')[0];
 assert.equal(gob.permission,'Candy Cartel');
 assert.equal(jack.permission,'Halloween 2026');
 assert.match(gob.previewUrl,/\.png$/);

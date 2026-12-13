@@ -74,7 +74,11 @@
     }
     function searchMotes(query='') {
         const term=query.trim().toLowerCase();
-        return [...motes.values()].filter(row=>!term||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term));
+        // Keep legacy URLs valid in chat history, but only offer the HD remakes.
+        return [...motes.values()].filter(row=>{
+            if((row.pack==='gobfather'||row.pack==='jack-o-slink')&&!row.shortcode.startsWith(':'+row.pack+'.hd-'))return false;
+            return !term||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term);
+        });
     }
     function firstMote(text) {
         if(!motes.size||!text?.includes(':'))return null;
@@ -103,7 +107,7 @@
             if(slug.startsWith(query))return 1;
             return (slug+' '+row.title.toLowerCase()).split(/[^a-z0-9]+/).some(part=>part.startsWith(query))?2:-1;
         };
-        return [...motes.values()].map(row=>({row,rank:rank(row)})).filter(item=>item.rank>=0)
+        return searchMotes().map(row=>({row,rank:rank(row)})).filter(item=>item.rank>=0)
             .sort((a,b)=>a.rank-b.rank).slice(0,6).map(item=>item.row);
     }
 
