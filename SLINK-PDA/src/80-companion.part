@@ -171,13 +171,14 @@
       const generation = artworkGeneration;
       void loadArtwork(id,entry.pack||entry.id).then(bitmap=>{
         if (generation !== artworkGeneration || signal.aborted) { bitmap.close(); return; }
-        if (bitmap.width !== config.columns * config.cell || bitmap.height !== config.rows * config.cell) {
+        if (bitmap.width !== config.columns * (config.frameWidth??config.cell) || bitmap.height !== config.rows * (config.frameHeight??config.cell)) {
           bitmap.close();
           throw new Error('The companion sprite sheet has the wrong dimensions.');
         }
         spriteSheets.set(id,bitmap);
         if(spriteSheets.size>10){
           const keep=new Set([id,entry.spriteStates?.idle||'idle',entry.spriteStates?.walk||'walk',reaction?.sprite, reaction?.effect,
+            ...(saintRequest?.assets||[]),...(reaction?.assets||[]),
             ...(entry.sprites?.[reaction?.sprite]?.overlays||[]).flat().map(cue=>cue.effectId)]);
           const discard=[...spriteSheets.keys()].find(key=>!keep.has(key));
           if(discard){spriteSheets.get(discard).close();spriteSheets.delete(discard);}
@@ -192,6 +193,7 @@
         let message = error?.message || 'The companion image could not be decoded.';
         if (error?.name === 'InvalidStateError') message = 'The browser could not decode the companion WebP image.';
         spriteErrors.set(id,{ message });
+        if(entry?.saint)dispatchSaint();
         updateArtworkStatus();
       }).finally(()=>{
         if (generation === artworkGeneration) spriteLoads.delete(id);
@@ -220,6 +222,8 @@
         viewportContext=viewport.getContext('2d');
       }
       if(!viewportContext)return null;
+      const level=entry?.saint&&reaction?.winter?'1':'';
+      if(viewport.style.zIndex!==level)viewport.style.zIndex=level;
       const {w,h}=bounds(),scale=Math.min(1,1024/Math.max(w,h,1));
       const width=Math.max(1,Math.round(w*scale)),height=Math.max(1,Math.round(h*scale));
       if(viewport.width!==width||viewport.height!==height){viewport.width=width;viewport.height=height;}
@@ -256,7 +260,7 @@
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
       const elapsed = animated ? Math.max(0,phase?.elapsed??global.performance.now() - started)/(reaction?.pace??1) : 0;
       const looping = !reaction || reaction.loop || phase?.loop;
-      const step = frameAt(config, elapsed, looping), index=config.order?.[step]??step;
+      const step = frameAt(config, elapsed, looping), index=phase?.index??config.order?.[step]??step;
       const size = 203, left = (220 - size) / 2, top = 194 - size * (config.anchor??234) / (config.anchor?config.cell:256);
       ctx.save();
       if(facing<0&&config.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
@@ -270,20 +274,32 @@
         else loadSprite(reaction.effect, effect);
       }
       ctx.restore();
-      if(animated&&reaction?.saint&&reaction.viewportEffect&&settings.saintEffects!==false){
-        const effectId=reaction.viewportEffect;
-        const image=spriteSheets.get(effectId),config=sprites[effectId];
-        if(image&&config){
-          const layer=viewportLayer();
-          if(layer){
-            const elapsed=global.performance.now()-started-(config.startAt||0);
-            if(elapsed>=0&&elapsed<config.durations.reduce((total,ms)=>total+ms,0)){
-              const frame=frameAt(config,elapsed,false);
-              const index=config.order?.[frame]??frame;
-              layer.drawImage(image,index%config.columns*config.cell,Math.floor(index/config.columns)*config.cell,
-                config.cell,config.cell,0,0,viewport.width,viewport.height);
-            }
+      if(animated&&reaction?.bend&&settings.saintEffects!==false){
+        const view=bounds(),layer=viewportLayer();
+        if(layer){
+          layer.save();
+          layer.scale(viewport.width/view.w,viewport.height/view.h);
+          saint.kartWake(layer,global.performance.now()-started,x-view.l,y-view.t,reaction.bend,width);
+          layer.restore();
+        }
+      }
+      if(animated&&reaction?.winter&&phase?.id!=='christmas-swagger'&&settings.saintEffects!==false){
+        const ms=global.performance.now()-started;
+        const layer=viewportLayer();
+        if(layer&&reaction.winter==='stage-four-confetti'){
+          const id='stage-four-confetti-effect',sheet=sprites[id],age=ms-sheet.startAt;
+          if(age>=0&&age<sheet.durations.reduce((sum,v)=>sum+v,0)){
+            const i=frameAt(sheet,age,false),{columns,frameWidth:w,frameHeight:h}=sheet;
+            layer.drawImage(spriteSheets.get(id),i%columns*w,Math.floor(i/columns)*h,w,h,0,0,viewport.width,viewport.height);
           }
+        }else if(layer){
+          const view=bounds(),unit=Math.min(view.w/600,view.h/420,1);
+          layer.save();
+          layer.scale(unit*viewport.width/view.w,unit*viewport.height/view.h);
+          saint.drawWinter(layer,spriteSheets,reaction.winter,reaction.chat?elapsed:ms,
+            (x-view.l+left*width/220)/unit,(y-view.t+top*height/200)/unit,
+            size*width/220/unit,view.w/unit,view.h/unit);
+          layer.restore();
         }
       }
       if (state === 'idle' && animated && speech.hidden && !reaction) {
@@ -403,9 +419,18 @@
           if(ms<at+length)showLine(line,at+length-ms,true);
         }
         let reach=0,dy=0,squash=0,edge=0,tilt=0;
+        if(sequence?.chat){
+          const {target,top,left}=sequence.chat,rect=target.getBoundingClientRect();
+          if(!target.isConnected||!rect.width||Math.abs(rect.top-top)>4||Math.abs(rect.left-left)>4){
+            stop();paint();idle();return;
+          }
+        }
         if(sequence?.travel){
+          const kart=sequence.bend&&saint.kart(Math.max(0,ms));
           const travel=smooth(ms/sequence.travel);
-          const [nextX,nextY]=fit(from+(destination-from)*travel,fromY);
+          const [nextX,nextY]=kart
+            ?fit(from+sequence.bend*kart.dx,fromY+sequence.bend*kart.dy)
+            :fit(from+(destination-from)*travel,fromY+(destinationY-fromY)*travel);
           if(ms-checked>=250){blocked=obstacles();checked=ms;}
           if(!safeRect(nextX,nextY,width,height,blocked)){stop();keepClear();paint();idle();return;}
           x=nextX;y=nextY;
@@ -453,10 +478,33 @@
     const saintReady=row=>row?.available&&loadArtwork&&(!row.wide||wideSaint())&&
       ![...row.phases,...row.required].some(id=>spriteErrors.has(id))&&
       (saintTimes.get(row.id)||0)+row.cooldown<=Date.now();
+    function letterTarget(){
+      const {badge,count}=chatIndicator();
+      if(!badge||count<2)return null;
+      const target=badge.closest('button,[role="button"]')||badge;
+      const rect=target.getBoundingClientRect(),view=bounds();
+      if(!rect.width||!rect.height||rect.left<view.l||rect.top<view.t||
+        rect.right>view.l+view.w||rect.bottom>view.t+view.h)return null;
+      const [a,b]=fit(rect.left+rect.width/2-width/2,rect.top-height-6);
+      if(b+height>rect.top-4||Math.abs(a+width/2-rect.left-rect.width/2)>width*.42)return null;
+      const distance=Math.hypot(x-a,y-b);
+      if(settings.movement==='stay'&&distance>3)return null;
+      const blocked=obstacles().concat(rect);
+      if(!safeRect(Math.min(x,a),Math.min(y,b),width+Math.abs(x-a),height+Math.abs(y-b),blocked))return null;
+      return {x:a,y:b,target,top:rect.top,left:rect.left,duration:distance<4?0:clamp(distance*3,400,2300)};
+    }
+    function hairpinScale(){
+      if(!wideSaint()||settings.movement==='stay')return 0;
+      const {l,t,w,h}=bounds();
+      const scale=Math.min(1,(x-l)/726,(l+w-width-x)/7,(t+h-height-y)/208);
+      // Check the entire swept area, including the kart's footprint.
+      return scale>=.45&&safeRect(x-726*scale,y,width+733*scale,height+208*scale)?scale:0;
+    }
     function saintPhase(elapsed){
       if(!reaction?.saint)return null;
+      if(reaction.bend)return {...saint.kart(Math.max(0,elapsed)),elapsed};
       for(const phase of reaction.phases){
-        if(elapsed<phase.duration)return {...phase,elapsed};
+        if(elapsed<phase.duration)return {...phase,elapsed:elapsed+(phase.offset||0)};
         elapsed-=phase.duration;
       }
       return {...reaction.phases.at(-1),elapsed:reaction.phases.at(-1).duration-1};
@@ -470,18 +518,27 @@
           (settings.alerts==='silent'&&evidence&&!tap)||reaction?.priority>=row.priority||
           saintRequest?.row.priority>=row.priority||key&&saintSeen.has(key))return false;
       if(reduced())return false;
-      saintRequest={row,key,tap,until:Date.now()+12_000};
-      for(const asset of [...row.phases,...row.required])if(!spriteSheets.has(asset))loadSprite(asset,entry.sprites[asset]);
-      if(settings.saintEffects!==false&&row.effect&&entry.sprites[row.effect]&&!spriteSheets.has(row.effect))loadSprite(row.effect,entry.sprites[row.effect]);
+      if(id==='unread-messages'&&!letterTarget())return false;
+      const effects=settings.saintEffects===false?[]:row.effects||[];
+      const bend=id==='christmas-grand-prix'&&hairpinScale();
+      const assets=[...row.phases,...row.required,...effects,...(bend?['kart-drive','kart-turn']:[])];
+      saintRequest={row,key,tap,assets,effects,bend,until:Date.now()+12_000};
+      for(const asset of assets)if(!spriteSheets.has(asset))loadSprite(asset,entry.sprites[asset]);
       dispatchSaint();
       return true;
     }
     function dispatchSaint(){
       if(!saintRequest||!entry?.saint)return false;
-      const {row,key,tap,until}=saintRequest;
+      const {row,key,tap,until,assets,effects}=saintRequest;
       if(Date.now()>until||!visible()||reduced()||!saintReady(row)||dock||dragging||reaction?.priority>=row.priority||
           (settings.alerts==='silent'&&key&&!tap)){saintRequest=null;return false;}
       if(jack.hidden||row.phases.some(id=>!spriteSheets.has(id))||row.required.some(id=>!spriteSheets.has(id)))return false;
+      if(assets.some(id=>!spriteSheets.has(id)&&!spriteErrors.has(id)))return false;
+      const chat=row.id==='unread-messages'?letterTarget():null;
+      if(row.id==='unread-messages'&&!chat){saintRequest=null;return false;}
+      const bend=saintRequest.bend&&spriteSheets.has('kart-turn')&&spriteSheets.has('kart-drive')&&hairpinScale();
+      const winter=row.effects&&settings.saintEffects!==false&&effects.every(id=>spriteSheets.has(id))&&
+        effects.length===row.effects.length?row.id:null;
       saintRequest=null;
       if(key){
         saintSeen.add(key);
@@ -497,8 +554,15 @@
         saintRecent=[...saintRecent.filter(id=>id!==row.id),row.id].slice(-5);
       }
       const phases=row.phases.map(id=>({id,duration:entry.sprites[id].durations.reduce((a,b)=>a+b,0)}));
+      if(chat){
+        const skip=entry.sprites['letters-to-santa'].durations.slice(0,3).reduce((a,b)=>a+b,0);
+        phases[0].offset=skip;
+        phases[0].duration-=skip;
+        if(chat.duration)phases.unshift({id:'christmas-swagger',duration:chat.duration,loop:true});
+      }
       const expedition=row.id==='christmas-town';
-      const maxTravel=row.id==='christmas-grand-prix'||expedition
+      const race=row.id==='christmas-grand-prix';
+      const maxTravel=race||expedition
         ? (wideSaint()?(expedition?120:200):0)
         : row.trigger==='movement'?95:0;
       const travelDistance=settings.movement==='stay'?0:maxTravel;
@@ -508,14 +572,18 @@
       // Frame 8 is the impact. Keep the sleigh in place for that frame and the recovery.
       const travelDuration=expedition
         ? entry.sprites[phases[0].id].durations.slice(0,7).reduce((sum,ms)=>sum+ms,0)
-        : phases[0].duration;
-      const destination=travelDistance?routes.map(tx=>fit(tx,y)[0]).find(tx=>Math.abs(tx-x)>=25&&
+        : phases[0].duration+(race?900:0);
+      const destination=chat?chat.x:travelDistance?routes.map(tx=>fit(tx,y)[0]).find(tx=>Math.abs(tx-x)>=25&&
         [.25,.5,.75,1].every(f=>safeRect(x+(tx-x)*f,y,width,height,blocked)))??x:x;
-      if(destination!==x)facing=Math.sign(destination-x);
+      if(bend)facing=1;
+      else if(destination!==x)facing=Math.sign(destination-x);
       if(!speech.hidden)clearSpeech();
-      animate('saint',destination,y,{saint:true,phases,priority:row.priority,lines:settings.chatter||key||tap?row.lines:[],
-        viewportEffect:row.id==='stage-four-confetti'?row.effect:null,effect:row.id==='stage-four-confetti'||settings.saintEffects===false?null:row.effect,
-        duration:phases.reduce((sum,phase)=>sum+phase.duration,0),next:0,travel:destination===x?0:travelDuration});
+      const speak=settings.chatter||key||tap;
+      const lines=race&&speak?[[bend?4990:2340,'I meant to do that.',1800]]:speak?row.lines:[];
+      const total=phases.reduce((sum,phase)=>sum+phase.duration,0);
+      animate('saint',destination,chat?.y??y,{saint:true,phases,priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
+        duration:bend?6250:winter==='snowball-ambush'?Math.max(total,3050):total,
+        next:0,travel:chat?chat.duration:bend?4990:destination===x?0:travelDuration});
       return true;
     }
     const localVoice=()=>global.speechSynthesis?.getVoices?.()?.find(voice=>voice.localService&&/^en(?:-|$)/i.test(voice.lang));
@@ -618,7 +686,7 @@
       return {badge:independent[0]?.node||null,count:independent.reduce((sum,hit)=>sum+hit.count,0)};
     }
     function checkChat(){
-      const root=entry?.reactions?.unread&&visible()?doc.getElementById('chatRoot'):null;
+      const root=(entry?.saint||entry?.reactions?.unread)&&visible()?doc.getElementById('chatRoot'):null;
       if(root!==observedChat){
         chatObserver?.disconnect();observedChat=root;
         if(root&&global.MutationObserver){
@@ -836,12 +904,12 @@
       if(name==='alerts'){outstanding.clear();if(settings.alerts==='silent'){queuedVictory=null;stop();acknowledge();paint();}}
       write();sync();
       if(name==='movement')idleBag=[];
-      if(['reduced','movement','size','saintEffects'].includes(name)){stop();paint();recheck();}
+      if(['reduced','movement','size','saintEffects'].includes(name)){saintRequest=null;stop();paint();recheck();}
       idle();
     },{signal});
     jack.addEventListener('pointerdown',event=>{
       if(event.button!==0||!entry||dock)return;
-      const protectedReaction=entry.saint&&reaction?.priority>=80;
+      const protectedReaction=entry.saint&&(reaction?.priority>=80||reaction?.boop);
       if(!protectedReaction){stop();clearSpeech();}
       dragging={id:event.pointerId,a:event.clientX,b:event.clientY,x,y,moved:false,at:global.performance.now(),protectedReaction};
       jack.setPointerCapture(event.pointerId);
@@ -850,7 +918,7 @@
       if(dragging?.id!==event.pointerId)return;
       const dx=event.clientX-dragging.a,dy=event.clientY-dragging.b;
       if(Math.hypot(dx,dy)>7)dragging.moved=true;
-      if(dragging.moved){if(dragging.protectedReaction)stop();place(dragging.x+dx,dragging.y+dy,false);paint(0,-5,0);}
+      if(dragging.moved){if(saintRequest?.tap)saintRequest=null;if(dragging.protectedReaction)stop();place(dragging.x+dx,dragging.y+dy,false);paint(0,-5,0);}
     },{signal});
     function finish(event){
       if(dragging?.id!==event.pointerId)return;
@@ -871,6 +939,7 @@
       else if(event.type==='pointerup'&&!dragStart.protectedReaction){
         const tap=entry?.saint&&event.isTrusted&&global.performance.now()-dragStart.at<=saint.BOOP.maxHold&&hitSaintFace(event)
           ?saint.nextBoop(boop,Date.now()):null;
+        if(entry?.saint&&saintRequest?.tap&&hitSaintFace(event)){idle();return;}
         if(!tap||!requestSaint(tap.id,'',tap)){acknowledge();open();onVisibility();}
       }
       idle();
@@ -904,7 +973,7 @@
       if(!entry||host.hidden||!visible()||dragging||dock||safetyFrame)return;
       safetyFrame=global.requestAnimationFrame(()=>{
         safetyFrame=0;if(!entry||host.hidden||!visible()||dragging||dock)return;
-        if(entry.reactions?.unread&&observedChat!==doc.getElementById('chatRoot'))checkChat();
+        if((entry.saint||entry.reactions?.unread)&&observedChat!==doc.getElementById('chatRoot'))checkChat();
         if((preferred&&!frame)||jack.hidden||!safeRect(x,y,width,height)){stop();clearSpeech();keepClear();paint();}
         if(!speech.hidden&&!safeRect(x+parseFloat(speech.style.left),y+parseFloat(speech.style.top),speech.offsetWidth,speech.offsetHeight))clearSpeech();
         if(!timer&&!frame)idle();
