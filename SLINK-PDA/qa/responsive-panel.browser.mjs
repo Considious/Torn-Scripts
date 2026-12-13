@@ -37,8 +37,31 @@ try{
  }
  async function choose(value){await chooser.selectOption(value);await page.waitForFunction(value=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout===(value==='automatic'?'standard':value),value);}
  async function openCombat(){const nav=host.locator('[data-layout-selector]');if(await nav.isVisible()&&await nav.getAttribute('aria-expanded')==='false')await nav.click();await host.locator('[data-page="combat"]').click();await host.locator('[data-combat-tab="leveling"]').click();await page.waitForTimeout(60);}
- await choose('standard');await page.setViewportSize({width:1366,height:768});await openCombat();await page.screenshot({path:`${output}/slink-layout-standard-1366x768.png`});
+ async function checkRows(group,expected){
+  const nav=host.locator('[data-page-panel="'+group+'"] .subnav');
+  const rows=await nav.evaluate(node=>{
+   const counts=new Map();
+   for(const button of node.querySelectorAll('button:not([hidden])')){
+    if(button.scrollWidth>button.clientWidth+1||button.getBoundingClientRect().right>node.getBoundingClientRect().right+1)
+     throw Error('Tool overflows: '+button.textContent);
+    counts.set(button.offsetTop,(counts.get(button.offsetTop)||0)+1);
+   }
+   return [...counts.values()];
+  });
+  assert.deepEqual(rows,expected,group+' at '+page.viewportSize().width+'px');
+ }
+ await choose('standard');
+ for(const [width,expected] of [[360,[3,3,3,2]],[390,[3,3,3,2]],[440,[4,4,3]],[1366,[6,5]]]){
+  await page.setViewportSize({width,height:900});
+  await openCombat();
+  await checkRows('combat',width===1366?[6]:[3,3]);
+  await host.locator('[data-page="quality-of-life"]').click();
+  await checkRows('quality-of-life',expected);
+  if(width===360||width===440)await page.screenshot({path:`${output}/slink-layout-tools-${width}.png`});
+ }
+ await page.setViewportSize({width:1366,height:768});await openCombat();await page.screenshot({path:`${output}/slink-layout-standard-1366x768.png`});
  await page.setViewportSize({width:1280,height:720});await host.locator('[data-page="access"]').click();await choose('compact');await openCombat();
+ await checkRows('combat',[6]);
  const compact=await menuGeometry();
  assert.ok(compact.headingTop>=compact.mainBottom-1,'Compact navigation consumes its own space above the dashboard');
  await page.screenshot({path:`${output}/slink-layout-compact-1280x720.png`});
@@ -55,6 +78,17 @@ try{
   await selector.click();
   assert.equal(await selector.getAttribute('aria-expanded'),'true');
   const expanded=await menuGeometry();
+  if(theme==='gothic'){
+   const fits=await host.evaluate(element=>{
+    const root=element.shadowRoot;
+    const frame=root.querySelector('.theme-content-shell').getBoundingClientRect();
+    const tools=root.querySelector('[data-page-panel="combat"] .subnav').getBoundingClientRect();
+    return tools.left>=frame.left-1 && tools.right<=frame.right+1;
+   });
+   assert.ok(fits,'Gothic tools fit inside the decorative frame');
+   await page.screenshot({path:`${output}/slink-layout-gothic-open.png`});
+  }
+  await checkRows('combat',theme==='gothic'?[2,2,2]:[3,3]);
   assert.ok(expanded.mainTop>=expanded.selectorBottom-1,theme+' category buttons follow the selector');
   assert.ok(expanded.tabsTop>=expanded.mainBottom-1,theme+' module buttons follow the category buttons');
   assert.ok(expanded.headingTop>=expanded.tabsBottom-1,theme+' moves the entire dashboard below navigation');
@@ -64,7 +98,10 @@ try{
  }
  await host.evaluate(element=>{element.removeAttribute('data-theme-ornament');element.removeAttribute('data-theme-image');});
  await selector.click();assert.equal(await selector.getAttribute('aria-expanded'),'true');assert.equal(await host.locator('[data-alert-count="category:quality-of-life"]').textContent(),'1');await host.locator('[data-page="quality-of-life"]').click();const pluginTab=host.locator('[data-quality-of-life-tab="fixtureAlerts"]');assert.equal(await pluginTab.locator('.nav-badge').textContent(),'1');await pluginTab.click();assert.equal(await selector.getAttribute('aria-expanded'),'false');
- assert.equal(await page.evaluate(()=>fixtureStore.get('slink-pda-dashboard:data:v1').settings.appearance.panelLayout),'super-compact');await selector.click();await host.locator('[data-page="access"]').click();await chooser.selectOption('automatic');await page.setViewportSize({width:1366,height:950});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='standard');
+ assert.equal(await page.evaluate(()=>fixtureStore.get('slink-pda-dashboard:data:v1').settings.appearance.panelLayout),'super-compact');await selector.click();await host.locator('[data-page="access"]').click();// Automatic layout deliberately waits until the expanded menu closes.
+ await chooser.selectOption('automatic');
+ if(await selector.getAttribute('aria-expanded')==='true')await selector.click();
+ await page.setViewportSize({width:1366,height:950});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='standard');
  await page.setViewportSize({width:1024,height:768});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='compact');
  await page.setViewportSize({width:1280,height:720});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='compact');
  await page.setViewportSize({width:1024,height:600});await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset?.layout==='super-compact');

@@ -56,7 +56,7 @@ assert.match(shell, /background-size:100% 100%/);
 assert.match(shell, /class="gothic-nav-structure"/);
 assert.match(shell, /class="gothic-health-roses"/);
 assert.match(shell, /border-image-source:var\(--s-theme-frame-image\)/);
-assert.match(shell, /\.theme-content-shell\{position:absolute;inset:8\.5% 15% 9%;z-index:4;display:grid;grid-template-rows:auto minmax\(0,1fr\) auto/);
+assert.match(shell, /\.theme-content-shell\{position:absolute;inset:8\.5% 15% 9%;z-index:4;display:grid;grid-template-columns:minmax\(0,1fr\);grid-template-rows:auto minmax\(0,1fr\);/);
 assert.match(shell, /\.primary-nav\{position:relative!important;right:auto!important;bottom:auto!important;left:auto!important/);
 assert.match(shell, /\.primary-nav button\{border:0!important;background:transparent!important/);
 assert.match(shell, /function lifeNumber/);
