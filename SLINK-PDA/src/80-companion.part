@@ -44,7 +44,7 @@
     const overlayStyle='position:fixed;inset:0;pointer-events:none;z-index:9500;overflow:hidden';
     host.style.cssText=overlayStyle;
     let idleBag=[];
-    let saintRequest=null,boop=null,saintRecent=[],sleeping=false,lastInput=Date.now();
+    let saintRequest=null,boop=null,saintRecent=[],sleeping=false,lastInput=Date.now(),lastInteraction=0;
     let dock=null, preferred=null, width=105, height=96, manualPauseUntil=0;
     host.hidden=true;
     const shadow=host.attachShadow({mode:'open'});
@@ -255,6 +255,25 @@
         if (visible()) loadSprite(id, config);
         return false;
       }
+      if(reaction?.invasion){
+        const layer=viewportLayer(),view=bounds();
+        if(!layer)return false;
+        jack.style.visibility='hidden';
+        const scale=Math.min(view.w/900,view.h/340,width/160);
+        const left=view.w-900*scale;
+        const top=clamp(y-view.t+height-296*scale,0,view.h-340*scale);
+        layer.save();
+        layer.scale(viewport.width/view.w,viewport.height/view.h);
+        layer.translate(left,top);
+        layer.scale(scale,scale);
+        saint.drawInvasion(layer,bitmap,phase.elapsed);
+        layer.restore();
+        if(!speech.hidden){
+          speech.style.left=(view.l+left+450*scale-x-speech.offsetWidth/2)+'px';
+          speech.style.top=(view.t+Math.max(0,top+85*scale-speech.offsetHeight)-y)+'px';
+        }
+        return true;
+      }
       const animated = visible() && !reduced() && !dock && (!dragging||dragging.protectedReaction) &&
         (!mouseOver||reaction?.saint) && !(state==='idle'&&(entry.idlePool||entry.saint&&sleeping&&id===idleId));
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
@@ -403,6 +422,12 @@
       stopIdleArtwork();
       global.clearTimeout(timer);timer=0;
       global.cancelAnimationFrame(frame);frame=0;global.cancelAnimationFrame(safetyFrame);safetyFrame=0;
+      if(reaction?.invasion){
+        jack.style.visibility='';
+        global.clearTimeout(speechTimer);
+        speech.hidden=true;
+        stopVoice();
+      }
       if(reaction?.exit)box.style.visibility='';
       approachingChat=null;clearViewport();reaction=null;state='idle';started=global.performance.now();box.style.transform=dock?'scale('+(.46*105/width)+')':'translate3d('+x+'px,'+y+'px,0)';
     }
@@ -483,7 +508,10 @@
         if(saint?.registry[id]?.cooldown&&Number.isFinite(at))saintTimes.set(id,at);
       }
     }catch{}
-    const saintReady=row=>row?.available&&loadArtwork&&(!row.wide||wideSaint())&&
+    // Never spend a daily encounter on a background tab, a nap or a stale download.
+    const invasionReady=()=>!sleeping&&lastInteraction>0&&Date.now()-lastInteraction<60_000&&
+      settings.movement!=='stay'&&visible()&&!dock&&!dragging&&!mouseOver&&wideSaint();
+    const saintReady=row=>row?.available&&loadArtwork&&(row.id!=='halloween-invasion'||invasionReady())&&(!row.wide||wideSaint())&&
       ![...row.phases,...row.required].some(id=>spriteErrors.has(id))&&
       (saintTimes.get(row.id)||0)+row.cooldown<=Date.now();
     function letterTarget(){
@@ -598,7 +626,7 @@
       const speak=settings.chatter||key||tap;
       const lines=wake&&speak?[[0,"Finally! Crime isn't going to commit itself.",2600]]:race&&speak?[[bend?4990:2340,'I meant to do that.',1800]]:speak?row.lines:[];
       const total=phases.reduce((sum,phase)=>sum+phase.duration,0);
-      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
+      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,invasion:row.id==='halloween-invasion',priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
         duration:bend?6250:winter==='snowball-ambush'?Math.max(total,3050):total,
         next:0,travel:chat?chat.duration:bend?4990:destination===x?0:travelDuration});
       return true;
@@ -658,7 +686,7 @@
       if(!entry?.reactions||!visible())return;
       const now=Date.now();
       if(entry.saint){
-        if(input)lastInput=now;
+        if(input)lastInteraction=lastInput=now;
         if(input&&sleeping){
           sleeping=false;
           if(!reaction){started=global.performance.now();paint();requestSaint('christmas-nap','',null,true);idle();}
@@ -784,7 +812,148 @@
       if(category!=='idle')animate(category==='ignored'?'ignored':'alert');else stop();
       return true;
     }
+    // A local player keeps test runs independent of live events, cooldowns and positioning.
+    let tester=null;
+    function syncTester(){
+      if(!loadArtwork||!allowed('admin.*')){
+        tester?.remove();
+        tester=null;
+        return;
+      }
+      if(tester)return;
+      const pane=doc.createElement('details');
+      pane.dataset.animationTester='';
+      pane.innerHTML=`<summary>Admin · Animation preview</summary>
+        <div style="display:grid;gap:8px;padding-block:8px;min-width:0">
+          <select aria-label="Animation to preview"></select>
+          <div style="display:flex;gap:6px"><button type="button">Play</button><button type="button" disabled>Stop</button></div>
+          <canvas width="900" height="340" aria-label="Animation preview" style="width:100%;background:#211e30;border-radius:8px" hidden></canvas>
+          <output aria-live="polite"></output>
+        </div>`;
+      const select=pane.querySelector('select'),stage=pane.querySelector('canvas'),caption=pane.querySelector('output');
+      const [playButton,stopButton]=pane.querySelectorAll('button');
+      const choices=[];
+      for(const item of catalogue.values()){
+        if(!item.sprites||!allowed(item.scope))continue;
+        const group=doc.createElement('optgroup');
+        group.label=item.name;
+        const add=row=>{
+          group.append(new Option(row.name,String(choices.length)));
+          choices.push({item,row});
+        };
+        if(item.saint){
+          for(const row of Object.values(saint.registry))if(row.available)add(row);
+        }else{
+          const extras=new Set(['crack']);
+          for(const cfg of Object.values(item.sprites))
+            for(const cue of (cfg.overlays||[]).flat())extras.add(cue.effectId);
+          for(const [id,cfg] of Object.entries(item.sprites)){
+            if(extras.has(id))continue;
+            const effects=[...new Set((cfg.overlays||[]).flat().map(cue=>cue.effectId))];
+            if(cfg.effects&&item.sprites.crack)effects.push('crack');
+            const name=id.replace(/([a-z])([A-Z])/g,'$1 $2').replaceAll('-',' ').replace(/\b\w/g,c=>c.toUpperCase());
+            add({id,name,phases:[id],effects});
+          }
+        }
+        if(group.children.length)select.append(group);
+      }
+      let generation=0,raf=0;
+      const images=new Map(),c=stage.getContext('2d');
+      function reset(){
+        generation++;
+        global.cancelAnimationFrame(raf);
+        for(const image of images.values())image.close();
+        images.clear();
+        stage.hidden=true;
+        caption.textContent='';
+        stopButton.disabled=true;
+        playButton.textContent='Play';
+      }
+      async function preview(){
+        reset();
+        const choice=choices[select.value];
+        if(!choice||!allowed('admin.*')||!allowed(choice.item.scope)||signal.aborted)return;
+        const {item,row}=choice,assets=item.sprites,token=generation;
+        const active=()=>token===generation&&!signal.aborted&&pane.open&&panel.open&&allowed('admin.*')&&allowed(item.scope);
+        const kart=item.saint&&row.id==='christmas-grand-prix';
+        const keys=new Set([...row.phases,...(row.effects||[]),...(kart?['kart-drive','kart-turn']:[])]);
+        stopButton.disabled=false;
+        playButton.textContent='Restart';
+        caption.textContent='Loading…';
+        try{
+          await Promise.all([...keys].map(async key=>{
+            const image=await loadArtwork(key,item.pack||item.id);
+            if(!active()){image.close();return;}
+            const cfg=assets[key];
+            if(image.width!==cfg.columns*(cfg.frameWidth??cfg.cell)||image.height!==cfg.rows*(cfg.frameHeight??cfg.cell)){
+              image.close();throw Error('Unexpected image size');
+            }
+            images.set(key,image);
+          }));
+          if(!active()){if(token===generation)reset();return;}
+          const clips=row.phases.map(key=>({key,ms:assets[key].durations.reduce((a,b)=>a+b,0)}));
+          const exit=row.id==='christmas-cancelled'?clips[0].ms:0;
+          const total=kart?6250:clips.reduce((sum,v)=>sum+v.ms,exit?800:0);
+          stage.hidden=false;
+          const start=global.performance.now();
+          function tick(now){
+            if(!active()){if(token===generation)reset();return;}
+            const t=Math.max(0,now-start);
+            c.clearRect(0,0,900,340);
+            if(t>=total){reset();caption.textContent='Finished · '+row.name;return;}
+            const line=row.lines?.find(([at,,len])=>t>=at&&t<at+len);
+            caption.textContent=line?.[1]||row.name;
+            if(row.id==='halloween-invasion')saint.drawInvasion(c,images.get(row.id),t);
+            else if(!exit||t<exit||t>=exit+800){
+              let elapsed=t-(exit&&t>=exit+800?800:0),key;
+              for(const clip of clips){
+                key=clip.key;
+                if(elapsed<clip.ms)break;
+                elapsed-=clip.ms;
+              }
+              const car=kart&&saint.kart(t);
+              if(car)key=car.id;
+              const cfg=assets[key],step=frameAt(cfg,elapsed,false),index=car?car.index:cfg.order?.[step]??step;
+              const size=car?130:300;
+              let left=car?750+car.dx:300,top=car?car.dy:20;
+              if(exit)left+=630*smooth(t<exit?1-(exit-t)/660:1-(t-exit-800)/660);
+              if(row.trigger==='movement'||key==='walk'||key==='swagger')left=560*smooth(t/total);
+              function tile(id,i,x,y,w,h=w){
+                const conf=assets[id],cw=conf.frameWidth??conf.cell,ch=conf.frameHeight??conf.cell;
+                c.drawImage(images.get(id),i%conf.columns*cw,Math.floor(i/conf.columns)*ch,cw,ch,x,y,w,h);
+              }
+              tile(key,index,left,top,size);
+              if(Number.isInteger(cfg.effects?.[index]))tile('crack',cfg.effects[index],left,top,size);
+              for(const cue of cfg.overlays?.[step]||[]){
+                const side=size*cue.scale;
+                if(assets[cue.effectId].viewport)tile(cue.effectId,cue.frameIndex,0,0,900,340);
+                else tile(cue.effectId,cue.frameIndex,left+cue.offsetX/512*size-side/2,top+cue.offsetY/512*size-side/2,side);
+              }
+              c.save();
+              if(car)saint.kartWake(c,t,left,top,1,size);
+              if(row.id==='stage-four-confetti'){
+                const fx='stage-four-confetti-effect',age=t-assets[fx].startAt;
+                if(age>=0&&age<assets[fx].durations.reduce((a,b)=>a+b,0))tile(fx,frameAt(assets[fx],age,false),0,0,900,340);
+              }else if(item.saint&&row.effects)saint.drawWinter(c,images,row.id,t,left,top,size,900,340);
+              c.restore();
+            }
+            raf=global.requestAnimationFrame(tick);
+          }
+          tick(start);
+        }catch{
+          if(token===generation){reset();caption.textContent='Preview unavailable. Check artwork access and try again.';}
+        }
+      }
+      select.onchange=stopButton.onclick=reset;
+      playButton.onclick=preview;
+      const close=()=>{if(!pane.open||!panel.open)reset();};
+      pane.ontoggle=close;
+      panel.addEventListener('toggle',close);
+      panel.append(pane);
+      tester={remove(){reset();panel.removeEventListener('toggle',close);pane.remove();}};
+    }
     function sync(){
+      syncTester();
       const eligible=[...catalogue.values()].filter(item=>allowed(item.scope));
       const preferredTheme=getTheme();
       const requested=settings.id??eligible.find(item=>item.theme&&item.theme===preferredTheme)?.id??eligible.find(item=>item.defaultEnabled)?.id;
@@ -872,7 +1041,7 @@
     }
     function onVisibility(){
       if(signal.aborted||!entry)return;
-      if(!visible()){saintRequest=null;chatObserver?.disconnect();observedChat=null;stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
+      if(!visible()){lastInteraction=0;saintRequest=null;chatObserver?.disconnect();observedChat=null;stop();clearSpeech();global.clearTimeout(timer);timer=0;return;}
       if(entry.saint&&host.hidden){
         const id=entry.spriteStates.idle;
         loadSprite(id,entry.sprites[id]);
@@ -985,7 +1154,7 @@
     global.addEventListener('hashchange',navigation,{signal});
     global.navigation?.addEventListener('currententrychange',navigation,{signal});
     global.addEventListener('focus',()=>{focused=true;onVisibility();},{signal});
-    global.addEventListener('blur',()=>{focused=false;onVisibility();},{signal});
+    global.addEventListener('blur',()=>{lastInteraction=0;focused=false;onVisibility();},{signal});
     const onResize=()=>{
       if(!entry||host.hidden||!visible())return;
       updateSize();
@@ -1011,7 +1180,7 @@
     doc.addEventListener('visibilitychange',onVisibility,{signal});
     motion.addEventListener('change',()=>{sync();stop();paint();idle();},{signal});
     sync();
-    return Object.freeze({sync,observe,react,reactChristmas,updateContext,onVisibility,destroy(){controller.abort();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
+    return Object.freeze({sync,observe,react,reactChristmas,updateContext,onVisibility,destroy(){controller.abort();tester?.remove();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
   }
   function efficiencyRows(rows, stackMode = false) {
     const categories={energyFull:'energy_full',nerveFull:'nerve_high',energyRefill:'energy_high',nerveRefill:'nerve_high',drugCooldown:'cooldown_ready',medicalCooldown:'cooldown_ready',boosterCooldown:'cooldown_ready'};
