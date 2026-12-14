@@ -11,7 +11,7 @@
     'stealing-christmas':Object.freeze({"key":"assets/companions/saint-slick/stealing-christmas.985f6164004304b2412f95c2ae5ad4ca6b8a03f14147d8e0e71e63fb7729fb5f.webp","sha256":"985f6164004304b2412f95c2ae5ad4ca6b8a03f14147d8e0e71e63fb7729fb5f","size":299660,"columns":4,"rows":4,"cell":384,"durations":[250,300,280,280,180,200,220,250,320,240,240,220,250,250,400,350],"mirror":false,"anchor":351}),
     'full-nerve':Object.freeze({"key":"assets/companions/saint-slick/full-nerve.6d8e00b5a778b760c08bf7db108105a524c61550c25a624679b0e74a7f720a55.webp","sha256":"6d8e00b5a778b760c08bf7db108105a524c61550c25a624679b0e74a7f720a55","size":280046,"columns":4,"rows":4,"cell":384,"durations":[250,220,200,300,250,300,400,350,250,350,320,400,250,220,300,650],"mirror":false,"anchor":351}),
     'overdose':Object.freeze({"key":"assets/companions/saint-slick/overdose.12d2fd58d25f4118a2ccc2bf7764e561ba3027000248c1af4eb17fa338352c43.webp","sha256":"12d2fd58d25f4118a2ccc2bf7764e561ba3027000248c1af4eb17fa338352c43","size":274480,"columns":4,"rows":4,"cell":384,"durations":[300,250,200,350,180,300,350,250,180,140,150,320,450,450,500,800],"mirror":false,"anchor":351}),
-    'reindeer-airlines':Object.freeze({"key":"assets/companions/saint-slick/reindeer-airlines.d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03.webp","sha256":"d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03","size":235290,"columns":4,"rows":3,"cell":384,"durations":[180,140,140,140,140,200,200,180,150,140,140,180],"mirror":false,"anchor":351}),
+    'reindeer-airlines':Object.freeze({"key":"assets/companions/saint-slick/reindeer-airlines.d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03.webp","sha256":"d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03","size":235290,"columns":4,"rows":3,"cell":384,"durations":[220,130,130,130,130,240,240,160,140,130,130,320],"mirror":false,"anchor":351}),
     'excess-cash':Object.freeze({"key":"assets/companions/saint-slick/excess-cash.2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a.webp","sha256":"2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a","size":377552,"columns":4,"rows":3,"cell":384,"durations":[220,240,300,240,220,300,300,450,220,220,300,600],"mirror":false,"anchor":351}),
     'full-energy':Object.freeze({"key":"assets/companions/saint-slick/full-energy.40fbd30d803186c2f1a51a8d702cfd9ed69141950a19d5e9b98085602dcaad08.webp","sha256":"40fbd30d803186c2f1a51a8d702cfd9ed69141950a19d5e9b98085602dcaad08","size":275626,"columns":4,"rows":3,"cell":384,"durations":[250,180,220,300,140,120,150,220,350,350,450,650],"mirror":false,"anchor":351}),
     'war-defeat':Object.freeze({"key":"assets/companions/saint-slick/war-defeat.6a61c8c27d1aa7d5ff3accf629d40b3c9a76d9a31ba88906669559e8dec1e154.webp","sha256":"6a61c8c27d1aa7d5ff3accf629d40b3c9a76d9a31ba88906669559e8dec1e154","size":324066,"columns":4,"rows":3,"cell":384,"durations":[350,350,400,500,500,300,350,220,300,450,500,650],"mirror":false,"anchor":351}),
@@ -21,22 +21,22 @@
     'nap-wake':Object.freeze({"key":"assets/companions/saint-slick/nap-wake.e7cb823e7969935ec3961314e03d1bf6cb167783f965c12c6545371f44063e58.webp","sha256":"e7cb823e7969935ec3961314e03d1bf6cb167783f965c12c6545371f44063e58","size":239418,"columns":4,"rows":3,"cell":384,"durations":[200,120,180,180,220,180,220,200,180,180,240,500],"mirror":false,"anchor":351}),
     'nap-enter':Object.freeze({"key":"assets/companions/saint-slick/nap-enter.226a2f49b3eb40f4c67680fb6f5b6edf7df2fbd73e1217c0c3dce1cafd00cb0c.webp","sha256":"226a2f49b3eb40f4c67680fb6f5b6edf7df2fbd73e1217c0c3dce1cafd00cb0c","size":233678,"columns":4,"rows":3,"cell":384,"durations":[260,220,180,350,230,180,180,220,240,250,320,350],"mirror":false,"anchor":351}),
     'christmas-nap':Object.freeze({"key":"assets/companions/saint-slick/christmas-nap.ba5b108c31d1c32fa3468cc47433fa0876a9c7387406c6acb09f12067633956b.webp","sha256":"ba5b108c31d1c32fa3468cc47433fa0876a9c7387406c6acb09f12067633956b","size":218024,"columns":4,"rows":3,"cell":384,"durations":[260,220,320,350,200,220,180,220,300,350,500,650],"mirror":false,"anchor":351}),
-    'tangled-tinsel':Object.freeze({"key":"assets/companions/saint-slick/tangled-tinsel.d3883ed528ef6f64d19ea4402b4bc374eb20cc2d8a07f85bd99ffe2681cada38.webp","sha256":"d3883ed528ef6f64d19ea4402b4bc374eb20cc2d8a07f85bd99ffe2681cada38","size":292130,"columns":4,"rows":3,"cell":384,"durations":[200,180,220,220,250,160,200,180,180,160,240,420],"mirror":false,"anchor":351}),
-    'chimney-entrance':Object.freeze({"key":"assets/companions/saint-slick/chimney-entrance.f3e3eafd5053b59f33c527857294438841ce92f87c2f89aac2551ddf6b807f29.webp","sha256":"f3e3eafd5053b59f33c527857294438841ce92f87c2f89aac2551ddf6b807f29","size":246286,"columns":4,"rows":3,"cell":384,"durations":[240,220,230,250,200,250,120,120,200,230,300,400],"mirror":false,"anchor":351}),
+    'tangled-tinsel':Object.freeze({"key":"assets/companions/saint-slick/tangled-tinsel.d3883ed528ef6f64d19ea4402b4bc374eb20cc2d8a07f85bd99ffe2681cada38.webp","sha256":"d3883ed528ef6f64d19ea4402b4bc374eb20cc2d8a07f85bd99ffe2681cada38","size":292130,"columns":4,"rows":3,"cell":384,"durations":[240,140,160,170,350,140,160,160,150,140,260,620],"mirror":false,"anchor":351}),
+    'chimney-entrance':Object.freeze({"key":"assets/companions/saint-slick/chimney-entrance.f3e3eafd5053b59f33c527857294438841ce92f87c2f89aac2551ddf6b807f29.webp","sha256":"f3e3eafd5053b59f33c527857294438841ce92f87c2f89aac2551ddf6b807f29","size":246286,"columns":4,"rows":3,"cell":384,"durations":[290,170,170,340,180,190,110,110,180,200,360,460],"mirror":false,"anchor":351}),
     'sneaky-santa':Object.freeze({"key":"assets/companions/saint-slick/sneaky-santa.ce70afd3d099b242dfe75759c2ba64fd052cbb67b084a00f7b4f0af0de3543f7.webp","sha256":"ce70afd3d099b242dfe75759c2ba64fd052cbb67b084a00f7b4f0af0de3543f7","size":227680,"columns":4,"rows":3,"cell":384,"durations":[240,180,180,240,380,380,250,140,180,180,220,300],"mirror":false,"anchor":351}),
     'snowball-ambush':Object.freeze({"key":"assets/companions/saint-slick/snowball-ambush.81c457a239fe26b3ea4ef3d93888fd6055dc4e475b65bd80955955e910f23da3.webp","sha256":"81c457a239fe26b3ea4ef3d93888fd6055dc4e475b65bd80955955e910f23da3","size":237146,"columns":4,"rows":3,"cell":384,"durations":[230,180,160,220,240,170,180,90,130,200,300,260],"mirror":false,"anchor":351}),
     'christmas-light-catastrophe':Object.freeze({"key":"assets/companions/saint-slick/christmas-light-catastrophe.5a15aac2d5f5aa9cbc40d05733d85bc7187f13f2f55d6cd4e3d5038658d77216.webp","sha256":"5a15aac2d5f5aa9cbc40d05733d85bc7187f13f2f55d6cd4e3d5038658d77216","size":372910,"columns":4,"rows":4,"cell":384,"durations":[250,220,220,250,200,160,200,300,250,230,280,400,400,350,450,650],"mirror":false,"anchor":351}),
     'letters-to-santa':Object.freeze({"key":"assets/companions/saint-slick/letters-to-santa.ea639b430afc3ab46121147871a112d62dacff4c8f30bca198f078d5d98cf8e5.webp","sha256":"ea639b430afc3ab46121147871a112d62dacff4c8f30bca198f078d5d98cf8e5","size":288446,"columns":4,"rows":4,"cell":384,"durations":[300,180,180,320,350,650,180,400,600,200,450,650,220,400,350,950],"mirror":false,"anchor":351}),
     'hot-cocoa-mishap':Object.freeze({"key":"assets/companions/saint-slick/hot-cocoa-mishap.f59ca3da0379eed361134fe2ccb442ab97e8801d035adc525b4f21b7d06738cf.webp","sha256":"f59ca3da0379eed361134fe2ccb442ab97e8801d035adc525b4f21b7d06738cf","size":263376,"columns":4,"rows":3,"cell":384,"durations":[260,220,260,300,400,160,180,320,350,400,300,500],"mirror":false,"anchor":351}),
-    'cookie-thief':Object.freeze({"key":"assets/companions/saint-slick/cookie-thief.34b53ecaea2267a142672db65ca5bcfab09ae867dc26a0a5674aabe2c50ccee2.webp","sha256":"34b53ecaea2267a142672db65ca5bcfab09ae867dc26a0a5674aabe2c50ccee2","size":235092,"columns":4,"rows":3,"cell":384,"durations":[330,330,330,330,330,330,330,330,330,330,330,330],"mirror":false,"anchor":351}),
+    'cookie-thief':Object.freeze({"key":"assets/companions/saint-slick/cookie-thief.34b53ecaea2267a142672db65ca5bcfab09ae867dc26a0a5674aabe2c50ccee2.webp","sha256":"34b53ecaea2267a142672db65ca5bcfab09ae867dc26a0a5674aabe2c50ccee2","size":235092,"columns":4,"rows":3,"cell":384,"durations":[360,250,220,400,430,180,150,200,410,240,310,960],"mirror":false,"anchor":351}),
     'war-victory':Object.freeze({"key":"assets/companions/saint-slick/war-victory.594d2e958a0b9735e66262df1ad676fecb336df84465b2fa96cf169625805d54.webp","sha256":"594d2e958a0b9735e66262df1ad676fecb336df84465b2fa96cf169625805d54","size":303084,"columns":4,"rows":3,"cell":384,"durations":[350,240,300,160,140,180,180,300,280,350,420,650],"mirror":false,"anchor":351}),
     'stage-four-confetti-search':Object.freeze({"key":"assets/companions/saint-slick/stage-four-confetti-search.559cf332499fa6e9f20a2dbe9b38275d401c1265039be8acc6d5a4576f983c51.webp","sha256":"559cf332499fa6e9f20a2dbe9b38275d401c1265039be8acc6d5a4576f983c51","size":374232,"columns":4,"rows":4,"cell":384,"durations":[280,380,200,260,330,200,220,260,220,250,460,180,230,180,240,440],"mirror":false,"anchor":351}),
     'stage-four-confetti-throw':Object.freeze({"key":"assets/companions/saint-slick/stage-four-confetti-throw.88696c73e785a47bf82ced89ed52509b5cd9141e17f64972af89f1888c927090.webp","sha256":"88696c73e785a47bf82ced89ed52509b5cd9141e17f64972af89f1888c927090","size":427300,"columns":4,"rows":4,"cell":384,"durations":[260,380,330,200,130,110,120,130,130,90,120,620,320,240,290,810],"mirror":false,"anchor":351}),
     'stage-four-confetti-effect':Object.freeze({"columns":4,"rows":4,"frameWidth":960,"frameHeight":540,"durations":[50,50,60,60,70,80,90,100,110,120,130,140,150,170,190,210],"sha256":"799c0732bf244efdbfaf25cc1fe6158b2eaf49cb231a0b50f938e8b93aeec281","size":535614,"pointerEvents":"none","triggerFrame":12,"startAt":6330,"key":"assets/companions/saint-slick/stage-four-confetti-effect.799c0732bf244efdbfaf25cc1fe6158b2eaf49cb231a0b50f938e8b93aeec281.webp"}),
-    'boop-slick-1':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-1.93a14e77d7407a7f4235b4a77ddeb1c86b80e8a705ce5a991a9d2a5ba84a7cb4.webp","sha256":"93a14e77d7407a7f4235b4a77ddeb1c86b80e8a705ce5a991a9d2a5ba84a7cb4","size":381400,"columns":4,"rows":4,"cell":384,"durations":[180,90,140,230,180,240,380,270,240,180,210,200,200,290,400,640],"mirror":false,"anchor":351}),
-    'boop-slick-2':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-2.813695122b819033eb88cdb4e2f1a51960344f320171afbf653386a07d4936aa.webp","sha256":"813695122b819033eb88cdb4e2f1a51960344f320171afbf653386a07d4936aa","size":351126,"columns":4,"rows":4,"cell":384,"durations":[170,130,150,350,190,130,90,90,110,170,250,280,290,210,260,760],"mirror":false,"anchor":351}),
-    'boop-slick-3':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-3.401c2d230e0fd5d13fca5bb82e0ccc03897efb4e01484e51c2c1fe3fec5b40aa.webp","sha256":"401c2d230e0fd5d13fca5bb82e0ccc03897efb4e01484e51c2c1fe3fec5b40aa","size":386500,"columns":4,"rows":4,"cell":384,"durations":[170,640,160,120,130,140,250,100,360,150,120,180,260,200,300,1100],"mirror":false,"anchor":351}),
-    'boop-slick-secret':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-secret.869d4245b07de8f93c726117b3e864b0b21c0c26d44a8339987033f460eb7c5f.webp","sha256":"869d4245b07de8f93c726117b3e864b0b21c0c26d44a8339987033f460eb7c5f","size":369540,"columns":4,"rows":4,"cell":384,"durations":[220,100,180,260,200,250,360,430,180,190,220,260,230,200,270,750],"mirror":false,"anchor":351}),
+    'boop-slick-1':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-1.93a14e77d7407a7f4235b4a77ddeb1c86b80e8a705ce5a991a9d2a5ba84a7cb4.webp","sha256":"93a14e77d7407a7f4235b4a77ddeb1c86b80e8a705ce5a991a9d2a5ba84a7cb4","size":381400,"columns":4,"rows":4,"cell":384,"durations":[120,80,110,200,120,160,520,190,150,120,190,170,180,230,400,1100],"mirror":false,"anchor":351}),
+    'boop-slick-2':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-2.813695122b819033eb88cdb4e2f1a51960344f320171afbf653386a07d4936aa.webp","sha256":"813695122b819033eb88cdb4e2f1a51960344f320171afbf653386a07d4936aa","size":351126,"columns":4,"rows":4,"cell":384,"durations":[130,100,110,420,160,100,80,90,90,130,210,360,220,180,290,1250],"mirror":false,"anchor":351}),
+    'boop-slick-3':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-3.401c2d230e0fd5d13fca5bb82e0ccc03897efb4e01484e51c2c1fe3fec5b40aa.webp","sha256":"401c2d230e0fd5d13fca5bb82e0ccc03897efb4e01484e51c2c1fe3fec5b40aa","size":386500,"columns":4,"rows":4,"cell":384,"durations":[130,740,140,100,110,110,300,80,420,120,100,150,180,190,290,1380],"mirror":false,"anchor":351}),
+    'boop-slick-secret':Object.freeze({"key":"assets/companions/saint-slick/boop-slick-secret.869d4245b07de8f93c726117b3e864b0b21c0c26d44a8339987033f460eb7c5f.webp","sha256":"869d4245b07de8f93c726117b3e864b0b21c0c26d44a8339987033f460eb7c5f","size":369540,"columns":4,"rows":4,"cell":384,"durations":[160,100,140,200,160,200,340,630,130,130,160,200,190,190,270,1090],"mirror":false,"anchor":351}),
     'winter-ball':Object.freeze({"columns":1,"rows":1,"frameWidth":458,"frameHeight":464,"key":"assets/companions/saint-slick/winter-ball.430a56caba1a05318c8bdfd7013bca686fd156ea8e91a9567c4622b822726f8d.webp","sha256":"430a56caba1a05318c8bdfd7013bca686fd156ea8e91a9567c4622b822726f8d","size":60328}),
     'winter-splat':Object.freeze({"columns":1,"rows":1,"frameWidth":570,"frameHeight":574,"key":"assets/companions/saint-slick/winter-splat.366dbee2c120823037bf7e0140dc044329938a3d67523c1a6f85c8cb1c590542.webp","sha256":"366dbee2c120823037bf7e0140dc044329938a3d67523c1a6f85c8cb1c590542","size":115408}),
     'winter-cloud':Object.freeze({"columns":1,"rows":1,"frameWidth":621,"frameHeight":608,"key":"assets/companions/saint-slick/winter-cloud.04c36299dec0b02182c824a444a86c0bb57da856f7491172cec2a4686eb13bca.webp","sha256":"04c36299dec0b02182c824a444a86c0bb57da856f7491172cec2a4686eb13bca","size":72502}),
@@ -52,6 +52,64 @@
     'race-crash':Object.freeze({"key":"assets/companions/saint-slick/race-crash.6946629cf927cdff37c1c7c91bdad0f87e2693b0287449468aa19f3eab4c5256.webp","sha256":"6946629cf927cdff37c1c7c91bdad0f87e2693b0287449468aa19f3eab4c5256","size":269228,"columns":4,"rows":3,"cell":384,"durations":[180,180,180,180,180,180,180,180,180,180,180,180],"mirror":true,"anchor":351}),
     'race-drive':Object.freeze({"key":"assets/companions/saint-slick/race-drive.5547a3748bd596ad9d237825c23e36a5c001ca390cc04b057524bbde10623c9c.webp","sha256":"5547a3748bd596ad9d237825c23e36a5c001ca390cc04b057524bbde10623c9c","size":270282,"columns":4,"rows":3,"cell":384,"durations":[120,120,120,120,120,120,120,120,120,120,120,120],"mirror":true,"anchor":351}),
   });
+  // Optical registration in source pixels. Scale stays constant through crouches.
+  // [scale, horizontal trim, floor]. Airborne actions retain a fixed floor.
+  const registration={
+    'christmas-cancelled-return':[1.18,0,351],
+    'christmas-cancelled-departure':[1.18,0,351],
+    'melting-snowman':[1.23,0,351],
+    'fourth-wall-break':[1.2,0,351],
+    'gift-surprise':[1.17,0,351],
+    'reindeer-revolt':[1.24,0,303],
+    'stealing-christmas':[1.16,0,[310,310,310,310,310,310,310,301,301,302,304,307,308,311,302,302]],
+    'full-nerve':[1.31,0,267],
+    'overdose':[1.15,0,273],
+    'reindeer-airlines':[1,0,309],
+    'excess-cash':[1,0,357],
+    'full-energy':[1,0,353],
+    'war-defeat':[1,0,[350,348,349,349,349,349,350,351,350,352,355,355]],
+    'hospital':[1,0,354],
+    'present-found':[1,0,[352,352,352,344,344,343,342,343,342,342,342,342]],
+    'caroling-disaster':[1,0,[350,349,349,349,348,348,348,348,349,349,349,351]],
+    'nap-wake':[1,0,[349,349,349,349,349,349,348,348,355,356,358,360]],
+    'nap-enter':[1,0,[349,350,350,350,351,351,351,351,353,352,353,353]],
+    'christmas-nap':[1,0,348],
+    'tangled-tinsel':[1.04,0,338],
+    'chimney-entrance':[1,-39,355],
+    'sneaky-santa':[1.035,0,[349,349,349,348,348,347,342,343,343,343,347,350]],
+    'snowball-ambush':[1.035,0,343],
+    'christmas-light-catastrophe':[1.14,0,[308,308,308,308,307,308,307,308,308,308,310,308,308,308,308,308]],
+    'letters-to-santa':[1.15,0,[351,352,352,354,355,349,349,355,345,346,352,356,348,348,348,352]],
+    'hot-cocoa-mishap':[1.06,0,333],
+    'cookie-thief':[1,0,355],
+    'war-victory':[1.06,0,351],
+    'stage-four-confetti-search':[1.16,0,351],
+    'stage-four-confetti-throw':[1.16,0,351],
+    'boop-slick-1':[1.21,13,351],
+    'boop-slick-2':[1.24,13,351],
+    'boop-slick-3':[1.18,13,351],
+    'boop-slick-secret':[1.22,13,351],
+    'christmas-swagger':[1.05,10,[343,343,343,343,343,344,343,344,345,345,349,346]],
+    'among-your-people':[1.06,0,333],
+    'christmas-town-expedition':[1,0,352],
+    'grumpy-idle':[1,0,356],
+    'naughty-list':[1,0,[350,350,350,350,361,360,358,360,358,352,351,350]],
+    'not-for-you':[1,0,350]
+  };
+  function placement(id,index,side=203){
+    const {cell,anchor}=sprites[id];
+    const [scale,dx,base]=registration[id]||[1,0,anchor];
+    const floor=Array.isArray(base)?base[index]:base;
+    const size=side*scale;
+    return {size,left:(side-size)/2+dx*side/cell,top:(anchor*side-floor*size)/cell};
+  }
+  // Step contacts at 300 ms intervals. Preserve forward motion through each plant.
+  function stride(ms,duration){
+    const count=Math.max(1,Math.round(duration/300));
+    const step=Math.min(1,Math.max(0,ms/duration))*count;
+    const u=step%1;
+    return (Math.floor(step)+u*.35+.65*u*u*(3-2*u))/count;
+  }
   const minute=60_000;
   const entries=[
     ['christmas-grand-prix','Christmas Grand Prix','race',70,5,['race-drive','race-crash'],'I meant to do that.'],
@@ -210,7 +268,9 @@
     return [id,Object.freeze({id,name,trigger,priority,cooldown:cooldown*minute,asset,available:Boolean(asset),
       phases:Object.freeze(phases),required:Object.freeze(required),effects:effects[id]&&Object.freeze(effects[id]),
       wide:id==='halloween-invasion'||id==='stealing-christmas',loop:trigger==='idle',
-      lines:id==='halloween-invasion'?[[2940,"What is this?",1470],[5000,"NO! No Halloween Town in Christmas!",1950],[7220,"Your season is OVER!",1640],[9150,"Out! OUT!",1670],[16080,"Much better.",1320]]:line?[[id==='christmas-grand-prix'?1450:0,line,3000]]:[]})];
+      lines:id==='unread-messages'?[[1850,'How many letters do you people have?!',4100]]:
+        id==='christmas-grand-prix'?[[4990,line,4500]]:
+        id==='halloween-invasion'?[[2940,"What is this?",1470],[5000,"NO! No Halloween Town in Christmas!",1950],[7220,"Your season is OVER!",1640],[9150,"Out! OUT!",1670],[16080,"Much better.",1320]]:line?[[0,line,3000]]:[]})];
   })));
   const events=Object.freeze(Object.fromEntries(Object.values(registry)
     .filter(row=>!['boop','ambient','movement','rare','uncommon'].includes(row.trigger)).map(row=>[row.trigger,row.id])));
@@ -281,7 +341,7 @@
     }
   }
   const clampTurn=ms=>Math.max(0,Math.min(1,(ms-1700)/1150));
-  function drawWinter(c,images,id,t,x,y,w,W,H){
+  function drawWinter(c,images,id,t,x,y,w,W,H,chat){
    const clamp=x=>Math.min(1,Math.max(0,x)),rise=x=>1-Math.exp(-Math.max(x,0))
    function random(i){let a=Math.sin(i*481.84+918)*8853.913;return a-Math.floor(a)}
    function dot(x,y,r,color,a=1){
@@ -389,13 +449,22 @@
 
    if(id==='snowball-ambush')snow(t,x+w*.94,y+w*.43)
    else if(id==='unread-messages'){
+     // Lift each envelope from the real button into the crouching glove.
+     if(chat){
+       for(const [start,end] of [[660,1330],[2160,2560],[3360,3810]]){
+         if(t<start||t>=end)continue;
+         const p=(t-start)/(end-start),u=p*p*(3-2*p);
+         stamp('mail',chat.x+(x+w*(chat.mirror ? .39 : .61)-chat.x)*u,
+           chat.y+(y+w*.78-chat.y)*u,w*.17,-.35*u,Math.min(1,p*8,(1-p)*6));
+       }
+     }
      const dir=x>W/2?-1:1;
      for(let j=0;j<3;j++){
        const u=(t-[2160,3360,4680][j])/1450;
        if(u<0||u>=1)continue;
        for(let i=0;i<=j;i++){
          const theta=6.4*u+i;
-         const px=x+w*(j===0 ? .9:.78-i*.18)+dir*(Math.min(510,W*.54)*(1-i*.17)*rise(1.6*u)+18*Math.sin(theta));
+         const px=x+w*(chat?.mirror?(j===0 ? .1:.22+i*.18):(j===0 ? .9:.78-i*.18))+dir*(Math.min(510,W*.54)*(1-i*.17)*rise(1.6*u)+18*Math.sin(theta));
          const py=y+w*(j===0 ? .28:.52+i*.06)+Math.min(H,540)*((1.55*u-1.16+.24*i)*u);
          stamp('mail',px,py,w*(.16+.25*rise(1.6*u)),.6*Math.sin(theta)+u*(i%2?4:-3),clamp((1-u)*4),.22+.78*Math.abs(Math.cos(theta*.83)));
        }
@@ -408,6 +477,6 @@
      local(id,t,0,0,336)
    }
   }
-  global.SLINK_SAINT_SLICK=Object.freeze({drawInvasion,kart,kartWake,drawWinter,registry,sprites,events,BOOP,nextBoop,chooseAmbient,ambientDelay,
+  global.SLINK_SAINT_SLICK=Object.freeze({placement,stride,drawInvasion,kart,kartWake,drawWinter,registry,sprites,events,BOOP,nextBoop,chooseAmbient,ambientDelay,
     id:'derpy-slick',pack:'saint-slick',theme:'slink-naughty-list',scope:'slink.theme.christmas2026'});
 })(globalThis);

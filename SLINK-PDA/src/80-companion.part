@@ -281,9 +281,15 @@
       const resting=entry?.saint&&!reaction&&id==='nap-enter';
       const looping = !reaction&&!resting || reaction.loop || phase?.loop;
       const step = frameAt(config, resting&&!animated?total:elapsed, looping), index=phase?.index??config.order?.[step]??step;
-      const size = 203, left = (220 - size) / 2, top = 194 - size * (config.anchor??234) / (config.anchor?config.cell:256);
+      const pose=entry.saint?saint.placement(id,index):null;
+      const size=pose?.size??203,left=8.5+(pose?.left??0);
+      const top=194-203*(config.anchor??234)/(config.anchor?config.cell:256)+(pose?.top??0);
+      const idleSheet=spriteSheets.get(idleId);
+      const mix=animated&&reaction?.settle&&idleSheet&&!sleeping
+        ?smooth(1-(reaction.duration-(global.performance.now()-started))/reaction.settle):0;
       ctx.save();
       if(facing<0&&config.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
+      if(mix)ctx.globalAlpha=1-mix;
       drawSheet(bitmap, config, index, size, left, top);
       if(animated)drawOverlays(sprites,config.overlays?.[step],size,left,top);
       const effect = reaction?.effect && sprites[reaction.effect];
@@ -294,6 +300,16 @@
         else loadSprite(reaction.effect, effect);
       }
       ctx.restore();
+      if(mix){
+        // Blend premultiplied colors without dimming the overlapping silhouettes.
+        const idle=sprites[idleId],home=saint.placement(idleId,0);
+        ctx.save();
+        if(facing<0&&idle.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
+        ctx.globalAlpha=mix;
+        ctx.globalCompositeOperation='lighter';
+        drawSheet(idleSheet,idle,0,home.size,8.5+home.left,194-203*idle.anchor/idle.cell+home.top);
+        ctx.restore();
+      }
       if(animated&&reaction?.bend&&settings.saintEffects!==false){
         const view=bounds(),layer=viewportLayer();
         if(layer){
@@ -318,7 +334,9 @@
           layer.scale(unit*viewport.width/view.w,unit*viewport.height/view.h);
           saint.drawWinter(layer,spriteSheets,reaction.winter,reaction.chat?elapsed:ms,
             (x-view.l+left*width/220)/unit,(y-view.t+top*height/200)/unit,
-            size*width/220/unit,view.w/unit,view.h/unit);
+            size*width/220/unit,view.w/unit,view.h/unit,reaction.chat&&{
+              x:(reaction.chat.center-view.l)/unit,y:(reaction.chat.top-view.t+3)/unit,
+              mirror:facing<0&&config.mirror!==false});
           layer.restore();
         }
       }
@@ -447,7 +465,7 @@
         let reach=0,dy=0,squash=0,edge=0,tilt=0;
         if(sequence?.chat){
           const {target,top,left}=sequence.chat,rect=target.getBoundingClientRect();
-          if(!target.isConnected||!rect.width||Math.abs(rect.top-top)>4||Math.abs(rect.left-left)>4){
+          if(!target.isConnected||!rect.width||Math.abs(rect.top-top)>4||Math.abs(rect.left-left)>4||Math.abs(rect.left+rect.width/2-sequence.chat.center)>4){
             stop();paint();idle();return;
           }
         }
@@ -460,7 +478,7 @@
         }
         if(sequence?.travel){
           const kart=sequence.bend&&saint.kart(Math.max(0,ms));
-          const travel=smooth(ms/sequence.travel);
+          const travel=sequence.striding?saint.stride(ms,sequence.travel):smooth(ms/sequence.travel);
           const [nextX,nextY]=kart
             ?fit(from+sequence.bend*kart.dx,fromY+sequence.bend*kart.dy)
             :fit(from+(destination-from)*travel,fromY+(destinationY-fromY)*travel);
@@ -527,7 +545,8 @@
       if(settings.movement==='stay'&&distance>3)return null;
       const blocked=obstacles().concat(rect);
       if(!safeRect(Math.min(x,a),Math.min(y,b),width+Math.abs(x-a),height+Math.abs(y-b),blocked))return null;
-      return {x:a,y:b,target,top:rect.top,left:rect.left,duration:distance<4?0:clamp(distance*3,400,2300)};
+      return {x:a,y:b,target,top:rect.top,left:rect.left,center:rect.left+rect.width/2,
+        duration:distance<4?0:clamp(Math.ceil(distance/60)*300,600,3600)};
     }
     function hairpinScale(){
       if(!wideSaint()||settings.movement==='stay')return 0;
@@ -543,7 +562,7 @@
         if(elapsed<phase.duration)return {...phase,elapsed:elapsed+(phase.offset||0)};
         elapsed-=phase.duration;
       }
-      return {...reaction.phases.at(-1),elapsed:reaction.phases.at(-1).duration-1};
+      return {...reaction.phases.at(-1),elapsed:reaction.phases.at(-1).duration-1+(reaction.phases.at(-1).offset||0)};
     }
     const saintSeen=new Set();
     try{for(const id of JSON.parse(global.sessionStorage.getItem('slink.saint-slick.events')||'[]').slice(-96))saintSeen.add(id);}catch{}
@@ -607,9 +626,10 @@
       }
       const expedition=row.id==='christmas-town';
       const race=row.id==='christmas-grand-prix';
+      const swagger=row.id==='christmas-swagger';
       const maxTravel=race||expedition
         ? (wideSaint()?(expedition?120:200):0)
-        : row.trigger==='movement'?95:0;
+        : swagger?Math.min(48,width*.34):row.trigger==='movement'?95:0;
       const travelDistance=settings.movement==='stay'?0:maxTravel;
       const blocked=obstacles();
       // The sleigh faces right and has lettering, so only use the rightward route.
@@ -624,10 +644,16 @@
       else if(destination!==x)facing=Math.sign(destination-x);
       if(!speech.hidden)clearSpeech();
       const speak=settings.chatter||key||tap;
-      const lines=wake&&speak?[[0,"Finally! Crime isn't going to commit itself.",2600]]:race&&speak?[[bend?4990:2340,'I meant to do that.',1800]]:speak?row.lines:[];
+      const lines=wake&&speak?[[0,"Finally! Crime isn't going to commit itself.",2600]]:!speak?[]:
+        race?[[bend?row.lines[0][0]:2340,...row.lines[0].slice(1)]]:
+        chat?row.lines.map(([at,text,length])=>[chat.duration+at-phases.at(-1).offset,text,length]):row.lines;
       const total=phases.reduce((sum,phase)=>sum+phase.duration,0);
-      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,invasion:row.id==='halloween-invasion',priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
-        duration:bend?6250:winter==='snowball-ambush'?Math.max(total,3050):total,
+      // Keep cue times intact. Give brief reactions room to land after the last action.
+      const settle=row.id==='halloween-invasion'||row.loop?0:160;
+      const pause=row.id==='chimney-entrance'?520:total<3200&&!swagger&&!wake?380:0;
+      const duration=race&&speak?lines[0][0]+lines[0][2]:
+        bend?6250:Math.max(total+pause,winter==='snowball-ambush'?3050:0);
+      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,settle,duration,striding:swagger||Boolean(chat),invasion:row.id==='halloween-invasion',priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
         next:0,travel:chat?chat.duration:bend?4990:destination===x?0:travelDuration});
       return true;
     }
@@ -893,7 +919,7 @@
           if(!active()){if(token===generation)reset();return;}
           const clips=row.phases.map(key=>({key,ms:assets[key].durations.reduce((a,b)=>a+b,0)}));
           const exit=row.id==='christmas-cancelled'?clips[0].ms:0;
-          const total=kart?6250:clips.reduce((sum,v)=>sum+v.ms,exit?800:0);
+          const total=kart?row.lines[0][0]+row.lines[0][2]:clips.reduce((sum,v)=>sum+v.ms,exit?800:0);
           stage.hidden=false;
           const start=global.performance.now();
           function tick(now){
@@ -914,10 +940,13 @@
               const car=kart&&saint.kart(t);
               if(car)key=car.id;
               const cfg=assets[key],step=frameAt(cfg,elapsed,false),index=car?car.index:cfg.order?.[step]??step;
-              const size=car?130:300;
+              const side=car?130:300,pose=item.saint?saint.placement(key,index,side):null;
+              const size=pose?.size??side;
               let left=car?750+car.dx:300,top=car?car.dy:20;
               if(exit)left+=630*smooth(t<exit?1-(exit-t)/660:1-(t-exit-800)/660);
               if(row.trigger==='movement'||key==='walk'||key==='swagger')left=560*smooth(t/total);
+              if(key==='christmas-swagger')left=250+100*saint.stride(t,total);
+              if(pose){left+=pose.left;top+=pose.top;}
               function tile(id,i,x,y,w,h=w){
                 const conf=assets[id],cw=conf.frameWidth??conf.cell,ch=conf.frameHeight??conf.cell;
                 c.drawImage(images.get(id),i%conf.columns*cw,Math.floor(i/conf.columns)*ch,cw,ch,x,y,w,h);
