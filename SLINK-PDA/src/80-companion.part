@@ -478,7 +478,7 @@
         }
         if(sequence?.travel){
           const kart=sequence.bend&&saint.kart(Math.max(0,ms));
-          const travel=sequence.striding?saint.stride(ms,sequence.travel):smooth(ms/sequence.travel);
+          const travel=sequence.sneaking?saint.sneak(ms):sequence.striding?saint.stride(ms,sequence.travel):smooth(ms/sequence.travel);
           const [nextX,nextY]=kart
             ?fit(from+sequence.bend*kart.dx,fromY+sequence.bend*kart.dy)
             :fit(from+(destination-from)*travel,fromY+(destinationY-fromY)*travel);
@@ -626,14 +626,14 @@
       }
       const expedition=row.id==='christmas-town';
       const race=row.id==='christmas-grand-prix';
-      const swagger=row.id==='christmas-swagger';
+      const swagger=row.id==='christmas-swagger',sneaking=row.id==='sneaky-santa';
       const maxTravel=race||expedition
         ? (wideSaint()?(expedition?120:200):0)
-        : swagger?Math.min(48,width*.34):row.trigger==='movement'?95:0;
+        : swagger?Math.min(48,width*.34):sneaking?Math.min(52,width*.42):0;
       const travelDistance=settings.movement==='stay'?0:maxTravel;
       const blocked=obstacles();
-      // The sleigh faces right and has lettering, so only use the rightward route.
-      const routes=expedition?[x+travelDistance]:[x+travelDistance,x-travelDistance];
+      // Both sheets face right and cannot be mirrored. Stay put when that path is blocked.
+      const routes=expedition||sneaking?[x+travelDistance]:[x+travelDistance,x-travelDistance];
       // Frame 8 is the impact. Keep the sleigh in place for that frame and the recovery.
       const travelDuration=expedition
         ? entry.sprites[phases[0].id].durations.slice(0,7).reduce((sum,ms)=>sum+ms,0)
@@ -650,10 +650,9 @@
       const total=phases.reduce((sum,phase)=>sum+phase.duration,0);
       // Keep cue times intact. Give brief reactions room to land after the last action.
       const settle=row.id==='halloween-invasion'||row.loop?0:160;
-      const pause=row.id==='chimney-entrance'?520:total<3200&&!swagger&&!wake?380:0;
       const duration=race&&speak?lines[0][0]+lines[0][2]:
-        bend?6250:Math.max(total+pause,winter==='snowball-ambush'?3050:0);
-      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,settle,duration,striding:swagger||Boolean(chat),invasion:row.id==='halloween-invasion',priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
+        bend?6250:saint.playbackDuration(row.id,total);
+      animate('saint',destination,chat?.y??y,{saint:true,phases,exit,settle,duration,sneaking,striding:swagger||Boolean(chat),invasion:row.id==='halloween-invasion',priority:row.priority,lines,assets,bend,winter,chat,boop:Boolean(tap),
         next:0,travel:chat?chat.duration:bend?4990:destination===x?0:travelDuration});
       return true;
     }
@@ -919,7 +918,9 @@
           if(!active()){if(token===generation)reset();return;}
           const clips=row.phases.map(key=>({key,ms:assets[key].durations.reduce((a,b)=>a+b,0)}));
           const exit=row.id==='christmas-cancelled'?clips[0].ms:0;
-          const total=kart?row.lines[0][0]+row.lines[0][2]:clips.reduce((sum,v)=>sum+v.ms,exit?800:0);
+          const span=clips.reduce((sum,v)=>sum+v.ms,exit?800:0);
+          const total=kart?row.lines[0][0]+row.lines[0][2]:item.saint?saint.playbackDuration(row.id,span):span;
+          const enter=exit?assets[clips[1].key].durations.slice(0,4).reduce((a,b)=>a+b,0):0;
           stage.hidden=false;
           const start=global.performance.now();
           function tick(now){
@@ -931,7 +932,7 @@
             caption.textContent=line?.[1]||row.name;
             if(row.id==='halloween-invasion')saint.drawInvasion(c,images.get(row.id),t);
             else if(!exit||t<exit||t>=exit+800){
-              let elapsed=t-(exit&&t>=exit+800?800:0),key;
+              let elapsed=Math.min(t,span-1)-(exit&&t>=exit+800?800:0),key;
               for(const clip of clips){
                 key=clip.key;
                 if(elapsed<clip.ms)break;
@@ -943,9 +944,10 @@
               const side=car?130:300,pose=item.saint?saint.placement(key,index,side):null;
               const size=pose?.size??side;
               let left=car?750+car.dx:300,top=car?car.dy:20;
-              if(exit)left+=630*smooth(t<exit?1-(exit-t)/660:1-(t-exit-800)/660);
+              if(exit)left+=630*smooth(t<exit?1-(exit-t)/660:1-(t-exit-800)/enter);
               if(row.trigger==='movement'||key==='walk'||key==='swagger')left=560*smooth(t/total);
               if(key==='christmas-swagger')left=250+100*saint.stride(t,total);
+              if(key==='sneaky-santa')left=240+120*saint.sneak(t);
               if(pose){left+=pose.left;top+=pose.top;}
               function tile(id,i,x,y,w,h=w){
                 const conf=assets[id],cw=conf.frameWidth??conf.cell,ch=conf.frameHeight??conf.cell;
