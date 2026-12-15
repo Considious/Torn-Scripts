@@ -35,7 +35,8 @@
     ).map(row=>[row.shortcode.toLowerCase(),row]));
     const motePacks=Object.freeze({
         gobfather:Object.freeze({name:'GobFather',permission:'Candy Cartel',scope:'slink.theme.candy-cartel'}),
-        'jack-o-slink':Object.freeze({name:'Jack O’ Slink',permission:'Halloween 2026',scope:'slink.theme.halloween'})
+        'jack-o-slink':Object.freeze({name:'Jack O’ Slink',permission:'Halloween 2026',scope:'slink.theme.halloween'}),
+        'saint-slick':Object.freeze({name:'Saint Slick',permission:'Christmas 2026',scope:'slink.theme.christmas2026'})
     });
     const moteOrigin='https://assets.sharedliveintelligencenetwork.app';
     let loadingMotes;
@@ -55,7 +56,7 @@
                     typeof row.title!=='string'||!row.title.trim()||row.title.length>90||rows.has(row.shortcode))throw Error('Slinkmotes catalog contains an invalid sticker.');
                 rows.set(row.shortcode,Object.freeze({...family,pack,shortcode:row.shortcode,title:row.title,
                     animated:asset[2]==='gif',imageUrl:moteOrigin+'/api/'+row.image,
-                    previewUrl:still?moteOrigin+'/api/'+row.preview:''}));
+                    previewUrl:still?moteOrigin+'/api/'+row.preview:pack==='saint-slick'?moteOrigin+'/api/'+row.image:''}));
             }
             for(const [code,row] of rows)motes.set(code,row);
         }).finally(()=>{loadingMotes=null;});
@@ -77,7 +78,7 @@
         // Keep legacy URLs valid in chat history, but only offer the HD remakes.
         return [...motes.values()].filter(row=>{
             if((row.pack==='gobfather'||row.pack==='jack-o-slink')&&!row.shortcode.startsWith(':'+row.pack+'.hd-'))return false;
-            return !term||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term);
+            return !term||row.pack==='saint-slick'&&'saint slick derpy slick christmas'.includes(term)||row.shortcode.toLowerCase().includes(term)||row.title.toLowerCase().includes(term);
         });
     }
     function firstMote(text) {

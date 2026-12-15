@@ -26,7 +26,7 @@
     '/shops.php?step=bigals':'Big Al’s', '/shops.php?step=jewelry':'Jewelry'
   });
   function wheelIcon(value){
-    return typeof value==='string'&&/^assets\/stickers\/(?:gobfather|jack-o-slink)\/[a-z0-9-]+\.[a-f0-9]{64}\.(?:png|gif|webp)$/.test(value)?value:'';
+    return typeof value==='string'&&/^assets\/stickers\/(?:gobfather|jack-o-slink|saint-slick)\/[a-z0-9-]+\.[a-f0-9]{64}\.(?:png|gif|webp)$/.test(value)?value:'';
   }
   function wheelHotkey(value){
     const key=typeof value?.key==='string'?value.key.toLowerCase():'';

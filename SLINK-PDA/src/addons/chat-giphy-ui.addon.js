@@ -118,7 +118,9 @@
       try{await navigator.clipboard.writeText(share);status.textContent='Link copied. Paste it into chat and send when ready.';}
       catch{status.textContent='Copy the selected link below and paste it into chat.';$('[data-link]').focus();$('[data-link]').select();}
       };
-      actions.append(play,copy);tile.append(actions);return tile;
+      // GIF-only stickers already animate in the lazy-loaded preview.
+      if(!row.pack||!row.animated||still!==full)actions.append(play);
+      actions.append(copy);tile.append(actions);return tile;
     }
     async function renderMotes(text){
       if(!active())return;

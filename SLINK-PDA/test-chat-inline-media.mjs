@@ -22,7 +22,8 @@ const catalog={schema:1,rows:[
   {shortcode:':gobfather.hat-tip:',title:'Hat tip',image:asset('gobfather','hat-tip','gif'),preview:asset('gobfather','hat-tip','png')},
   {shortcode:':jack-o-slink.laugh:',title:'Laugh',image:asset('jack-o-slink','laugh','png'),preview:null},
   {shortcode:':gobfather.hd-disgusted:',title:'HD Disgusted',image:asset('gobfather','hd-disgusted-animated','gif'),preview:asset('gobfather','hd-disgusted','png')},
-  {shortcode:':jack-o-slink.hd-coffee:',title:'HD Coffee',image:asset('jack-o-slink','hd-coffee-animated','gif'),preview:asset('jack-o-slink','hd-coffee','png')}
+  {shortcode:':jack-o-slink.hd-coffee:',title:'HD Coffee',image:asset('jack-o-slink','hd-coffee-animated','gif'),preview:asset('jack-o-slink','hd-coffee','png')},
+  {shortcode:':saint-slick.busted:',title:'Busted',image:asset('saint-slick','busted-animated','gif'),preview:null}
 ]};
 let monitoring=true,loads=0,checks=0;
 ctx.SLINK_PDA_PLUGIN_API={
@@ -35,7 +36,20 @@ const stickers=ctx.SLINK_CHAT_MEDIA;
 await Promise.all([stickers.loadMotes(),stickers.loadMotes()]);
 assert.equal(loads,1,'Picker and colon shortcut share one in-flight catalog request');
 assert.equal(checks,0,'Previewing packs does not reverify theme permissions');
-assert.equal(stickers.searchMotes().length,2,'Both packs are visible without a theme permission');
+assert.equal(stickers.searchMotes().length,3,'All packs are visible without theme permission');
+const [slick]=stickers.searchMotes('Saint Slick');
+assert.equal(slick,stickers.searchMotes('derpy')[0]);
+assert.equal(slick,stickers.searchMotes(':saint-slick.busted:')[0]);
+assert.equal(slick.animated,true);
+assert.equal(slick.previewUrl,slick.imageUrl);
+assert.equal(slick.imageUrl,'https://assets.sharedliveintelligencenetwork.app/api/'+catalog.rows[4].image);
+assert.equal(R(slick.imageUrl),slick.imageUrl);
+assert.equal(stickers.firstMote(slick.shortcode),null);
+await assert.rejects(stickers.authorizeMote(slick),/Christmas 2026|does not have permission/);
+scopes.add('slink.theme.christmas2026');
+assert.equal(await stickers.authorizeMote(slick),true);
+scopes.delete('slink.theme.christmas2026');
+await assert.rejects(stickers.authorizeMote(slick),/Christmas 2026|does not have permission/);
 for(const legacy of catalog.rows.slice(0,2)){
   assert.equal(stickers.searchMotes(legacy.title).length,0);
   const url='https://assets.sharedliveintelligencenetwork.app/api/'+legacy.image;
