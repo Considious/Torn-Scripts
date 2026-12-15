@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-fc77180d1a9fdb1b8d29425ca3b43ce7d1c349068c163571068bc08e8f973277",
+  "revision": "sha256-68c0c53a504a9aa7da42e6e4e1fe4ec54c864bc4a9dac7fef7f989fec7e46b7c",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -56,15 +56,6 @@
   ],
   "startupAddons": [
     {
-      "source": "src/addons/faction-node-client.js"
-    },
-    {
-      "source": "src/addons/faction-node-ui.js"
-    },
-    {
-      "source": "src/addons/faction-node-settings.js"
-    },
-    {
       "source": "src/addons/money-property.addon.js"
     },
     {
@@ -111,9 +102,6 @@
     },
     {
       "source": "src/addons/chat.addon.js"
-    },
-    {
-      "source": "src/addons/faction-rooms.addon.js"
     },
     {
       "source": "src/addons/qol-core.js"
@@ -201,5 +189,5 @@
     }
   ],
   "channel": "main",
-  "clientVersion": "0.4.312"
+  "clientVersion": "0.4.313"
 }

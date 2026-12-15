@@ -1,7 +1,7 @@
 (function(g){
  'use strict';
  const G=60_000,H=60*G,MAX=6000;
- const names={access:'Access',alerts:'Efficiency alerts',market:'Market Watch',mugging:'Mugging',leveling:'Leveling',war:'War',bounties:'Bounties',targets:'Target List',merits:'Merits',faction:'Faction tools',travel:'Travel tools',racing:'Racing',company:'Company',crimes:'Crime helpers',stats:'Player Stats',intelligence:'Player intelligence',qol:'Page Tools',money:'Money & Property',stocks:'Stocks',bank:'Bank',missions:'Mission Rewards',events:'Events',museums:'Museums',officers:'Faction Officers',rooms:'Faction Rooms',shared:'Shared data',maintenance:'SLINK Maintenance',legacy:'Earlier client version',external:'Other scripts'};
+ const names={access:'Access',alerts:'Efficiency alerts',market:'Market Watch',mugging:'Mugging',leveling:'Leveling',war:'War',bounties:'Bounties',targets:'Target List',merits:'Merits',faction:'Faction tools',travel:'Travel tools',racing:'Racing',company:'Company',crimes:'Crime helpers',stats:'Player Stats',intelligence:'Player intelligence',qol:'Page Tools',money:'Money & Property',stocks:'Stocks',bank:'Bank',missions:'Mission Rewards',events:'Events',museums:'Museums',officers:'Faction Officers',shared:'Shared data',maintenance:'SLINK Maintenance',legacy:'Earlier client version',external:'Other scripts'};
  const priorities={high:'Direct / urgent',alerts:'Critical alerts',market:'Market checks',normal:'Normal',low:'Background',preferred:'Preferred',deferred:'Deferred',contribution:'Shared maintenance'};
  const preferenceNames={preferred:'Prefer',normal:'Normal',deferred:'Defer'};
  const selectable=Object.keys(names).filter(key=>!['access','alerts','market','maintenance','external','legacy','shared'].includes(key));
@@ -127,7 +127,7 @@
   const endpoint=safeEndpoint(input.endpoint);
   const identity=String(input.script||''),usesSLINK=/^(slink\b|$)/i.test(identity)||String(input.id||'').startsWith('slink-');
   const rules=[
-   ['missions',/\bmissions?\b/i],['rooms',/faction rooms/i],['officers',/faction officer/i],
+   ['missions',/\bmissions?\b/i],['officers',/faction officer/i],
    ['mugging',/mugging|mug targets|\bmug\b|\bstake\b/i],['targets',/target list|target monitor|\btgt\b/i],
    ['shared',/shared data/i],['market',/market watch|market polling/i],
    ['war',/\bwar\b|retal|chain watcher/i],['leveling',/leveling|\blvl\b|\bpoll\b/i],

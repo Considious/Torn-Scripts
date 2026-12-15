@@ -1,6 +1,6 @@
 {
   "name": "slink-pda-dashboard",
-  "version": "0.4.312",
+  "version": "0.4.313",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,11 +9,9 @@
     "test:native-auto-recovery": "node test-native-auto-recovery.mjs && node test-native-cursor-window.mjs && node test-native-reset-capability.mjs && node test-native-manual-recovery.mjs && node test-native-storage-compat.mjs",
     "test:native-cursor-window": "node test-native-reset-capability.mjs && node test-native-cursor-window.mjs && node test-native-manual-recovery.mjs && node test-native-storage-compat.mjs",
     "test:market-media-browser": "node qa/market-media-access.browser.mjs",
-    "test:room-management-isolation": "node qa/room-management-isolation.browser.mjs",
     "test:native-manual-recovery": "node test-native-manual-recovery.mjs",
     "test:native-diagnostic": "node test-native-storage-diagnostic.mjs",
     "test:lazy-ui": "node test-lazy-panels-cache.mjs",
-    "test:faction-node": "node --test test-faction-node-native.mjs",
     "test:storage-startup": "node test-full-browser-storage.mjs && node test-storage-bridge-lifecycle.mjs && node test-native-storage-compat.mjs && node test-storage-queue-timeout.mjs",
     "test:giphy": "node test-chat-giphy.mjs",
     "test:startup-hotfix": "node test-loader-recovery.mjs && node test-dom-performance.mjs",
@@ -23,7 +21,7 @@
     "build:distribution": "node build-distribution.mjs",
     "test:distribution": "node --test test-distribution-build.mjs",
     "check": "node build.mjs --check",
-    "test": "node --test test-fixture-browser.mjs test-shared-core.mjs test-crime-settings.mjs && node test-market-budget.mjs && node build.mjs --check && node test-page-activity.mjs && node test-page-resume.mjs && node test-permissions.mjs && node test-form-state.mjs && node test-quality-of-life.mjs && node test-abroad-stocks.mjs && node test-money-property.mjs && node test-events.mjs && node test-mugging-shared-stats.mjs && node test-storage-ack.mjs && node test-native-storage-roundtrip.mjs && node test-settings-write-isolation.mjs && node test-storage-resilience.mjs && node test-alert-snooze-persistence.mjs && node test-shoplifting-unique-parity.mjs && node test-runtime-readiness.mjs && node test-theme-assets.mjs && node --test test-faction-node-native.mjs && node test-market-permission-gates.mjs && node test-museum-market-lifecycle.mjs",
+    "test": "node --test test-fixture-browser.mjs test-shared-core.mjs test-crime-settings.mjs && node test-market-budget.mjs && node build.mjs --check && node test-page-activity.mjs && node test-page-resume.mjs && node test-permissions.mjs && node test-form-state.mjs && node test-quality-of-life.mjs && node test-abroad-stocks.mjs && node test-money-property.mjs && node test-events.mjs && node test-mugging-shared-stats.mjs && node test-storage-ack.mjs && node test-native-storage-roundtrip.mjs && node test-settings-write-isolation.mjs && node test-storage-resilience.mjs && node test-alert-snooze-persistence.mjs && node test-shoplifting-unique-parity.mjs && node test-runtime-readiness.mjs && node test-theme-assets.mjs && node test-market-permission-gates.mjs && node test-museum-market-lifecycle.mjs",
     "test:alert-controls": "node test-alert-controls.mjs",
     "test:native-read-recovery": "node test-native-read-recovery.mjs",
     "test:travel-run": "node --test test-travel-run.mjs",

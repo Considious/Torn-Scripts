@@ -8,7 +8,7 @@ import { checkInstalledUserscript } from './pda-userscript.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const addonGroupStarts = [
-  'src/addons/money-property.addon.js',
+  'src/addons/christmas-words.js',
   'src/addons/chat-giphy.addon.js',
   'src/addons/qol-core.js',
   'src/addons/inline-status.addon.js',

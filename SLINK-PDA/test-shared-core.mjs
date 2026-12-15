@@ -85,7 +85,7 @@ test('signed session checks support explicit expiry and refresh windows', () => 
   assert.equal(isCurrentSession(session,1000,99),true);
 });
 
-test('Chat and Faction Rooms share chat discovery while retaining their scopes and cleanup', () => {
+test('Chat observers share discovery while retaining their scopes and cleanup', () => {
   const observers=[];
   const { observeChatRoot } = context({MutationObserver:class {
     constructor(callback){this.emit=callback;this.targets=new Map();observers.push(this);}

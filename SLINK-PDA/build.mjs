@@ -46,14 +46,6 @@ if (!loaderSource.includes('JSON.stringify({...bootstrap,sourceRevision:e.revisi
 }
 new Script(loaderSource, { filename:loaderPath });
 checkInstalledUserscript(loaderSource, loaderPath);
-if(process.argv.includes('--faction-node-test')){
-  const testSource=loaderSource.replace(/^\/\/ @name\s+.+$/m,'// @name         SLINK Faction Node Test')
-    .replace('// @connect      api.torn.com','// @connect      slink-chat-central-test.richard-johnson554.workers.dev\n// @connect      slink-faction-node-46978-test.richard-johnson554.workers.dev\n// @connect      api.torn.com')
-    .replaceAll('Torn-Scripts/main/SLINK-PDA/','Torn-Scripts/feature/faction-node-v1/SLINK-PDA/')
-    .replaceAll('slink-pda-dashboard:runtime-cache:v1','slink-pda-faction-node-test:runtime-cache:v1');
-  new Script(testSource,{filename:'SLINK_PDA_Faction_Node_Test.user.js'});
-  await writeFile(resolve(root,'SLINK_PDA_Faction_Node_Test.user.js'),testSource,'utf8');
-}
 if (!loaderSource.includes('https://assets.sharedliveintelligencenetwork.app/pda/manifest.json') ||
     !loaderSource.includes('slink-pda-dashboard:runtime-cache:v1') ||
     loaderSource.includes('SLINK_PDA_Runtime.js?v=') ||
