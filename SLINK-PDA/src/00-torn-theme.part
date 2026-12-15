@@ -44,10 +44,13 @@ ${S} body{
 }
 ${S}[data-slink-torn-background] body{background-image:var(--slt-blood),var(--slt-roses),var(--slt-frame),var(--slt-image)!important;background-position:center top!important;background-size:100% auto!important;background-repeat:no-repeat!important;}
 ${S}[data-slink-torn-background="slink-naughty-list"] body{
+  /* Fade to the exact page color before the image runs out, even with fractional sizing. */
+  --slt-wall-fade:linear-gradient(transparent 73%,rgba(13,15,17,.12) 81%,rgba(13,15,17,.6) 91%,#0d0f11 98%);
+  background-color:#0d0f11!important;
   --slt-wall-top:var(--slt-naughty-header,clamp(88px,30vw,124px));
-  background-image:linear-gradient(transparent 92%,var(--slt-bg)),var(--slt-image)!important;
+  background-image:var(--slt-wall-fade),var(--slt-image)!important;
   background-position:center var(--slt-wall-top)!important;
-  background-size:100% 200vw,100% auto!important;
+  background-size:100% 200vw,100vw auto!important;
   background-attachment:scroll!important;
 }
 ${S}[data-slink-torn-background] .backdrops-container{visibility:hidden!important;}
