@@ -43,6 +43,13 @@ ${S} body{
   background-color:var(--slt-bg)!important;color:var(--slt-text)!important;
 }
 ${S}[data-slink-torn-background] body{background-image:var(--slt-blood),var(--slt-roses),var(--slt-frame),var(--slt-image)!important;background-position:center top!important;background-size:100% auto!important;background-repeat:no-repeat!important;}
+${S}[data-slink-torn-background="slink-naughty-list"] body{
+  --slt-wall-top:var(--slt-naughty-header,clamp(88px,30vw,124px));
+  background-image:linear-gradient(transparent 92%,var(--slt-bg)),var(--slt-image)!important;
+  background-position:center var(--slt-wall-top)!important;
+  background-size:100% 200vw,100% auto!important;
+  background-attachment:scroll!important;
+}
 ${S}[data-slink-torn-background] .backdrops-container{visibility:hidden!important;}
 ${S}[data-slink-torn-background] :is(.content-wrapper,#mainContainer,.content){background-color:transparent!important;}
 ${S} :is(#topHeaderBanner,.header-wrapper-top,.header-wrapper-bottom,#sidebar){background-color:var(--slt-panel)!important;}
@@ -115,7 +122,34 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
     const root=document.documentElement;
     const validPage=()=>global.location?.hostname==='www.torn.com'&&!document.body?.classList.contains('mediawiki');
     const eligible=()=>!activity||activity.eligible();
+    // Track only Torn's masthead. Never move native UI or the companion panel.
+    let headerObserver=null;
+    function clearHeader(){
+      headerObserver?.disconnect();headerObserver=null;
+      root.style?.removeProperty('--slt-naughty-header');
+    }
+    function syncHeader(){
+      if(root.getAttribute('data-slink-torn-background')!=='slink-naughty-list'){clearHeader();return;}
+      if(headerObserver||!global.ResizeObserver)return;
+      const bars=[document.getElementById('topHeaderBanner'),document.querySelector('.header-wrapper-top'),document.querySelector('.header-wrapper-bottom')].filter(Boolean);
+      if(!bars.length)return;
+      const measure=()=>{
+        if(!headerObserver)return;
+        const bottom=Math.max(...bars.map(bar=>{
+          const rect=bar.getBoundingClientRect();
+          if(!rect.height)return 0;
+          const fixed=['fixed','sticky'].includes(global.getComputedStyle(bar).position);
+          return rect.bottom+(fixed?0:global.scrollY);
+        }));
+        if(bottom>0&&bottom<260)root.style.setProperty('--slt-naughty-header',Math.ceil(bottom)+'px');
+        else root.style.removeProperty('--slt-naughty-header');
+      };
+      headerObserver=new global.ResizeObserver(measure);
+      for(const bar of bars)headerObserver.observe(bar);
+      measure();
+    }
     function remove(){
+      clearHeader();
       observer?.disconnect();current=null;
       for(const name of [ATTRIBUTE,PREVIEW_ATTRIBUTE,'data-slink-torn-palette','data-slink-torn-background','data-slink-torn-frames','data-slink-torn-chat'])root.removeAttribute(name);
       document.getElementById(STYLE_ID)?.remove();
@@ -127,9 +161,10 @@ ${S}[data-slink-torn-chat] #chatRoot textarea{background-color:var(--slt-control
       if(style.textContent!==current.css)style.textContent=current.css;
       root.removeAttribute(PREVIEW_ATTRIBUTE);
       const flags={[ATTRIBUTE]:'on','data-slink-torn-palette':/^[a-z0-9-]+$/.test(snapshot.theme?.id||'')?snapshot.theme.id:null,'data-slink-torn-background':current.options.background&&current.hasImage
-          ? (['halloween-2026','slink-candy-cartel'].includes(snapshot.wallpaperTheme)?snapshot.wallpaperTheme:'on') : null,
+          ? (['halloween-2026','slink-candy-cartel','slink-naughty-list'].includes(snapshot.wallpaperTheme)?snapshot.wallpaperTheme:'on') : null,
         'data-slink-torn-frames':current.options.frames&&current.hasFrame?'on':null,'data-slink-torn-chat':current.options.chat?'on':null};
       for(const [name,value]of Object.entries(flags))if(value===null){if(root.hasAttribute(name))root.removeAttribute(name);}else if(root.getAttribute(name)!==value)root.setAttribute(name,value);
+      syncHeader();
     }
     function watch(){
       observer?.disconnect();if(!current||gaveUp||destroyed||!eligible())return;
