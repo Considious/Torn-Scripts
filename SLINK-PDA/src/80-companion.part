@@ -48,8 +48,13 @@
     let dock=null, preferred=null, width=105, height=96, manualPauseUntil=0;
     host.hidden=true;
     const shadow=host.attachShadow({mode:'open'});
-    shadow.innerHTML='<style>:host([hidden]){display:none!important}#position{position:absolute;left:0;top:0;width:105px;height:96px}#jack{display:block;position:absolute;inset:0;padding:0;border:0;background:none;cursor:grab;touch-action:none;pointer-events:auto;color:white}#jack[hidden],#speech[hidden]{display:none}canvas{width:100%;height:100%;pointer-events:none}#speech{position:absolute;width:min(165px,43vw);border:1px solid var(--slt-border,#ec974b);background:var(--slt-surface,#211620);color:var(--slt-text,#fff2e1);border-radius:10px;padding:8px;font:13px/1.3 system-ui;pointer-events:auto;cursor:pointer;box-shadow:0 3px 12px #0009}</style><div id="position"><button type="button" id="jack"><canvas width="220" height="200"></canvas></button><button type="button" id="speech" hidden></button></div>';
+    shadow.innerHTML='<style>:host([hidden]){display:none!important}#position{position:absolute;left:0;top:0;width:105px;height:96px}#jack{display:block;position:absolute;inset:0;padding:0;border:0;background:none;cursor:grab;touch-action:none;pointer-events:auto;color:white}#jack[hidden],#speech[hidden]{display:none}canvas{width:100%;height:100%;pointer-events:none}#dream{position:absolute;width:48%;height:auto;animation:drift 2.3s ease-in-out infinite alternate}@keyframes drift{from{transform:translateY(2px);opacity:.66}to{transform:translateY(-6px);opacity:1}}#speech{box-sizing:border-box;overflow-wrap:anywhere;position:absolute;width:min(165px,43vw);border:1px solid var(--slt-border,#ec974b);background:var(--slt-surface,#211620);color:var(--slt-text,#fff2e1);border-radius:10px;padding:8px;font:13px/1.3 system-ui;pointer-events:auto;cursor:pointer;box-shadow:0 3px 12px #0009}</style><div id="position"><button type="button" id="jack"><canvas width="220" height="200"></canvas></button><button type="button" id="speech" hidden></button></div>';
     const box=shadow.querySelector('#position'), jack=shadow.querySelector('#jack'), speech=shadow.querySelector('#speech'), canvas=shadow.querySelector('canvas'), ctx=canvas.getContext('2d');
+    // The small sleep overlay animates independently, so AFK mode needs no repaint loop.
+    const dream=doc.createElement('canvas');
+    dream.id='dream';dream.width=128;dream.height=96;dream.hidden=true;
+    dream.setAttribute('aria-hidden','true');
+    if(saint){saint.drawNap(dream.getContext('2d'),0,0,128);box.append(dream);}
     doc.body.append(host);
     const panel=doc.createElement('details');globalThis.SLINK_TORN_COMPONENTS?.card(panel);
     
@@ -279,8 +284,15 @@
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
       const elapsed = animated ? Math.max(0,phase?.elapsed??global.performance.now() - started)/(reaction?.pace??1) : 0;
       const resting=entry?.saint&&!reaction&&id==='nap-enter';
-      const looping = !reaction&&!resting || reaction.loop || phase?.loop;
+      const looping = !reaction&&!resting || reaction?.loop || phase?.loop;
       const step = frameAt(config, resting&&!animated?total:elapsed, looping), index=phase?.index??config.order?.[step]??step;
+      const asleep=resting&&elapsed>=total-350||id==='christmas-nap'&&step>=8;
+      if(entry.saint&&asleep&&animated&&settings.saintEffects!==false){
+        const view=bounds();
+        dream.style.left=x+width*1.26<=view.l+view.w?'76%':'-24%';
+        dream.style.top=y-view.t>=height*.28+6?'-28%':'7%';
+        dream.hidden=false;
+      }
       const pose=entry.saint?saint.placement(id,index):null;
       const size=pose?.size??203,left=8.5+(pose?.left??0);
       const top=194-203*(config.anchor??234)/(config.anchor?config.cell:256)+(pose?.top??0);
@@ -290,7 +302,18 @@
       ctx.save();
       if(facing<0&&config.mirror!==false){ctx.translate(220,0);ctx.scale(-1,1);}
       if(mix)ctx.globalAlpha=1-mix;
-      drawSheet(bitmap, config, index, size, left, top);
+      const team=entry.saint&&id==='reindeer-airlines'&&viewportLayer();
+      if(team){
+        // Paint outside the ordinary button without expanding its pointer target.
+        const view=bounds(),stage=saint.flight(x,y,width,height,view);
+        const {columns,cell}=config;
+        team.save();
+        team.scale(viewport.width/view.w,viewport.height/view.h);
+        team.globalAlpha=1-mix;
+        team.drawImage(bitmap,index%columns*cell,Math.floor(index/columns)*cell,cell,cell,
+          stage.left-view.l,stage.top-view.t,stage.side,stage.side);
+        team.restore();
+      }else drawSheet(bitmap, config, index, size, left, top);
       if(animated)drawOverlays(sprites,config.overlays?.[step],size,left,top);
       const effect = reaction?.effect && sprites[reaction.effect];
       const effectFrame = config.effects?.[index];
@@ -351,6 +374,7 @@
     }
     function paint(reach=0,dy=0,squash=0,glow=false,tilt=0){
       if(entry?.saint)stopIdleArtwork();
+      dream.hidden=true;
       if(!ctx||(!entry?.saint&&!art?.naturalWidth))return;
       ctx.clearRect(0,0,220,200);ctx.save();
       clearViewport();
@@ -437,6 +461,7 @@
       },Math.max(entry.saint?(!sleeping&&!reduced()?Math.min(saint.ambientDelay(),Math.max(500,300_000-Date.now()+lastInput)):saint.ambientDelay()):4000+Math.random()*5000,manualPauseUntil-global.performance.now()));
     }
     function stop(){
+      dream.hidden=true;
       stopIdleArtwork();
       global.clearTimeout(timer);timer=0;
       global.cancelAnimationFrame(frame);frame=0;global.cancelAnimationFrame(safetyFrame);safetyFrame=0;
@@ -570,7 +595,7 @@
       const row=saint?.registry[id],key=evidence?id+':'+evidence:'';
       if(saintRequest&&Date.now()>saintRequest.until)saintRequest=null;
       if(!entry?.saint||!saintReady(row)||signal.aborted||!visible()||dock||dragging||host.hidden||
-          (settings.alerts==='silent'&&evidence&&!tap)||reaction?.priority>=row.priority||
+          (settings.alerts==='silent'&&evidence&&!tap)||(reaction?.priority>=row.priority&&!(tap&&reaction.boop))||
           saintRequest?.row.priority>=row.priority||key&&saintSeen.has(key))return false;
       if(reduced())return false;
       if(id==='unread-messages'&&!letterTarget())return false;
@@ -586,7 +611,8 @@
     function dispatchSaint(){
       if(!saintRequest||!entry?.saint)return false;
       const {row,key,tap,clips,wake,until,assets,effects}=saintRequest;
-      if(Date.now()>until||!visible()||reduced()||!saintReady(row)||dock||dragging||reaction?.priority>=row.priority||
+      if(tap&&dragging&&!dragging.moved)return false;
+      if(Date.now()>until||!visible()||reduced()||!saintReady(row)||dock||dragging||(reaction?.priority>=row.priority&&!(tap&&reaction.boop))||
           (settings.alerts==='silent'&&key&&!tap)){saintRequest=null;return false;}
       if(jack.hidden||clips.some(id=>!spriteSheets.has(id))||row.required.some(id=>!spriteSheets.has(id)))return false;
       if(assets.some(id=>!spriteSheets.has(id)&&!spriteErrors.has(id)))return false;
@@ -659,12 +685,21 @@
     const localVoice=()=>global.speechSynthesis?.getVoices?.()?.find(voice=>voice.localService&&/^en(?:-|$)/i.test(voice.lang));
     function showLine(line, duration=5200, voiced=false){
       if(!canReact()&&!(entry?.saint&&reaction?.saint&&mouseOver&&visible()&&!host.hidden&&!jack.hidden&&!dock&&!dragging))return false;
-      const {l,t,w,h}=bounds(), bw=Math.min(165,w*.43), bh=64;
-      const candidates=[[x+width-13,y-16],[x-bw+10,y-16],[x+3,y-bh],[x+3,y+height-2]];
-      const spot=candidates.map(([a,b])=>[clamp(a,l,l+w-bw),clamp(b,t,t+h-bh)]).find(([a,b])=>safeRect(a,b,bw,bh));
-      if(!spot)return false;
+      const {l,t,w,h}=bounds(),gap=9;
+      speech.style.visibility='hidden';
+      speech.textContent=line;speech.hidden=false;
+      const bw=speech.offsetWidth,bh=speech.offsetHeight;
+      // Clamp along the free axis only. At a screen edge, switch sides instead
+      // of pushing the bubble back over the face.
+      const cx=clamp(x+(width-bw)/2,l,l+w-bw),cy=clamp(y+(height-bh)/2,t,t+h-bh);
+      const candidates=[[cx,y-bh-gap],[x+width+gap,cy],[x-bw-gap,cy],[cx,y+height+gap]];
+      const blocked=obstacles();
+      if(reaction?.chat)blocked.push(reaction.chat.target.getBoundingClientRect());
+      const spot=candidates.find(([a,b])=>a>=l&&b>=t&&a+bw<=l+w&&b+bh<=t+h&&safeRect(a,b,bw,bh,blocked));
+      speech.style.visibility='';
+      if(!spot){clearSpeech();return false;}
       lastLine=line;lastTalk=Date.now();
-      speech.textContent=line;speech.style.left=(spot[0]-x)+'px';speech.style.top=(spot[1]-y)+'px';speech.hidden=false;
+      speech.style.left=(spot[0]-x)+'px';speech.style.top=(spot[1]-y)+'px';
       const expire=()=>{global.clearTimeout(speechTimer);speechTimer=global.setTimeout(clearSpeech,duration);};
       resumeSpeech=expire;expire();
       if(voiced&&settings.voice&&global.SpeechSynthesisUtterance&&!global.speechSynthesis?.speaking){
@@ -942,18 +977,22 @@
               if(car)key=car.id;
               const cfg=assets[key],step=frameAt(cfg,elapsed,false),index=car?car.index:cfg.order?.[step]??step;
               const side=car?130:300,pose=item.saint?saint.placement(key,index,side):null;
-              const size=pose?.size??side;
+              const flight=key==='reindeer-airlines'?saint.flight(300,20,300,300,{l:0,t:0,w:900,h:340}):null;
+              const size=flight?.side??pose?.size??side;
               let left=car?750+car.dx:300,top=car?car.dy:20;
               if(exit)left+=630*smooth(t<exit?1-(exit-t)/660:1-(t-exit-800)/enter);
               if(row.trigger==='movement'||key==='walk'||key==='swagger')left=560*smooth(t/total);
               if(key==='christmas-swagger')left=250+100*saint.stride(t,total);
               if(key==='sneaky-santa')left=240+120*saint.sneak(t);
-              if(pose){left+=pose.left;top+=pose.top;}
+              if(flight){left=flight.left;top=flight.top;}
+              else if(pose){left+=pose.left;top+=pose.top;}
               function tile(id,i,x,y,w,h=w){
                 const conf=assets[id],cw=conf.frameWidth??conf.cell,ch=conf.frameHeight??conf.cell;
                 c.drawImage(images.get(id),i%conf.columns*cw,Math.floor(i/conf.columns)*ch,cw,ch,x,y,w,h);
               }
               tile(key,index,left,top,size);
+              if(key==='christmas-nap'&&step>=8&&settings.saintEffects!==false)
+                saint.drawNap(c,left+size*.76,top+12+5*Math.sin(t/600),110);
               if(Number.isInteger(cfg.effects?.[index]))tile('crack',cfg.effects[index],left,top,size);
               for(const cue of cfg.overlays?.[step]||[]){
                 const side=size*cue.scale;
@@ -1160,11 +1199,13 @@
         settings.positions[entry.id]={x:(x-l)/Math.max(1,w-width),y:(y-t)/Math.max(1,h-height),manual:true};
         write();place(x,y);paint();
       }
-      else if(event.type==='pointerup'&&!dragStart.protectedReaction){
-        const tap=entry?.saint&&event.isTrusted&&global.performance.now()-dragStart.at<=saint.BOOP.maxHold&&hitSaintFace(event)
-          ?saint.nextBoop(boop,Date.now()):null;
-        if(entry?.saint&&saintRequest?.tap&&hitSaintFace(event)){idle();return;}
-        if(!tap||!requestSaint(tap.id,'',tap)){acknowledge();open();onVisibility();}
+      else if(event.type==='pointerup'&&(!dragStart.protectedReaction||reaction?.boop)){
+        const face=entry?.saint&&event.isTrusted&&global.performance.now()-dragStart.at<=saint.BOOP.maxHold&&hitSaintFace(event);
+        if(face&&saintRequest?.tap){dispatchSaint();idle();return;}
+        const tap=face?saint.nextBoop(boop,Date.now()):null;
+        // A bounce during a boop must neither open the dashboard nor queue another action.
+        if(face&&!tap){idle();return;}
+        if((!tap||!requestSaint(tap.id,'',tap))&&!dragStart.protectedReaction){acknowledge();open();onVisibility();}
       }
       idle();
     }

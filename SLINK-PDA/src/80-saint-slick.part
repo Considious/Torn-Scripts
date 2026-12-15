@@ -12,7 +12,7 @@
     'full-nerve':Object.freeze({"key":"assets/companions/saint-slick/full-nerve.6d8e00b5a778b760c08bf7db108105a524c61550c25a624679b0e74a7f720a55.webp","sha256":"6d8e00b5a778b760c08bf7db108105a524c61550c25a624679b0e74a7f720a55","size":280046,"columns":4,"rows":4,"cell":384,"durations":[280,190,140,240,170,240,460,300,170,270,260,550,140,140,330,920],"mirror":false,"anchor":351}),
     'overdose':Object.freeze({"key":"assets/companions/saint-slick/overdose.12d2fd58d25f4118a2ccc2bf7764e561ba3027000248c1af4eb17fa338352c43.webp","sha256":"12d2fd58d25f4118a2ccc2bf7764e561ba3027000248c1af4eb17fa338352c43","size":274480,"columns":4,"rows":4,"cell":384,"durations":[300,250,200,350,180,300,350,250,180,140,150,320,450,450,500,800],"mirror":false,"anchor":351}),
     'reindeer-airlines':Object.freeze({"key":"assets/companions/saint-slick/reindeer-airlines.d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03.webp","sha256":"d73248c7a6c0a199b70194a1c8afe2a1b6afdc908cf11266f1ffcf78cc01fa03","size":235290,"columns":4,"rows":3,"cell":384,"durations":[220,130,130,130,130,240,240,160,140,130,130,320],"mirror":false,"anchor":351}),
-    'excess-cash':Object.freeze({"key":"assets/companions/saint-slick/excess-cash.2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a.webp","sha256":"2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a","size":377552,"columns":4,"rows":3,"cell":384,"durations":[230,160,180,160,170,240,240,580,180,180,330,890],"mirror":false,"anchor":351}),
+    'excess-cash':Object.freeze({"key":"assets/companions/saint-slick/excess-cash.2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a.webp","sha256":"2a5850678db953219b3863b1237d7056e086bde35fae3fecf30690223230a58a","size":377552,"columns":4,"rows":3,"cell":384,"durations":[230,160,180,160,170,240,240,580,180,180,330,1910],"mirror":false,"anchor":351}),
     'full-energy':Object.freeze({"key":"assets/companions/saint-slick/full-energy.40fbd30d803186c2f1a51a8d702cfd9ed69141950a19d5e9b98085602dcaad08.webp","sha256":"40fbd30d803186c2f1a51a8d702cfd9ed69141950a19d5e9b98085602dcaad08","size":275626,"columns":4,"rows":3,"cell":384,"durations":[280,130,200,390,110,90,110,170,270,320,420,950],"mirror":false,"anchor":351}),
     'war-defeat':Object.freeze({"key":"assets/companions/saint-slick/war-defeat.6a61c8c27d1aa7d5ff3accf629d40b3c9a76d9a31ba88906669559e8dec1e154.webp","sha256":"6a61c8c27d1aa7d5ff3accf629d40b3c9a76d9a31ba88906669559e8dec1e154","size":324066,"columns":4,"rows":3,"cell":384,"durations":[390,240,290,640,480,210,250,180,230,350,510,880],"mirror":false,"anchor":351}),
     'hospital':Object.freeze({"key":"assets/companions/saint-slick/hospital.785d19b7a29d8ed883a69a264f5b5b7480f603410903a6e6bf9e2ac52b0312bb.webp","sha256":"785d19b7a29d8ed883a69a264f5b5b7480f603410903a6e6bf9e2ac52b0312bb","size":322438,"columns":4,"rows":3,"cell":384,"durations":[460,340,270,220,210,170,610,240,320,670,420,880],"mirror":false,"anchor":351}),
@@ -127,6 +127,23 @@
     if(id==='snowball-ambush')return Math.max(total,3050);
     if(id==='sneaky-santa'||id==='tangled-tinsel'||id==='reindeer-airlines')return total+380;
     return total;
+  }
+  // Keep the seated rider close to idle scale. The team extends to his right.
+  function flight(x,y,width,height,view){
+    const side=Math.min(width*1.6,view.w,view.h/.7);
+    const left=Math.max(view.l,Math.min(x+width/2-side*.28,view.l+view.w-side));
+    const floor=Math.max(view.t+side*.7,Math.min(y+height*.97,view.t+view.h));
+    return {left,top:floor-side*309/384,side};
+  }
+  function drawNap(c,x,y,w){
+    c.save();
+    c.translate(x,y);c.scale(w/64,w/64);
+    c.strokeStyle='#172439';c.fillStyle='#dcf6ff';c.lineWidth=3;c.lineJoin='round';
+    for(const [a,b,size] of [[5,43,14],[21,32,20],[42,23,24]]){
+      c.font='bold '+size+'px system-ui';
+      c.strokeText('Z',a,b);c.fillText('Z',a,b);
+    }
+    c.restore();
   }
   const minute=60_000;
   const entries=[
@@ -281,6 +298,7 @@
   }
   // Keep speech separate from artwork. Leave silent beats for the reveal and impact.
   const dialogue={
+    'excess-cash':[[200,'You have so much money, I hope no one mugs you...',4200]],
     'gift-surprise':[[400,'Ooooh! Something for ME?',1620],[2800,'Very funny.',1420]],
     'fourth-wall-break':[[820,'Wait a minute...',1440],[2630,'Is that ME?',1720]],
     'melting-snowman':[[780,'Look at my magnificent creation!',1980],[3170,'NOOOOO!',1110],[4520,'Anyway...',1200]],
@@ -300,7 +318,7 @@
   })));
   const events=Object.freeze(Object.fromEntries(Object.values(registry)
     .filter(row=>!['boop','ambient','movement','rare','uncommon'].includes(row.trigger)).map(row=>[row.trigger,row.id])));
-  const BOOP=Object.freeze({window:30_000,interval:2000,cooldown:15_000,secret:.02,maxHold:500});
+  const BOOP=Object.freeze({window:30_000,interval:180,secret:.02,maxHold:500});
   const ambientDelay=()=>2*minute+Math.random()*3*minute;
   function chooseAmbient({movement,wide,recent,eligible,random=Math.random}) {
     const weights={sleep:4,ambient:70,movement:20,uncommon:8,rare:2};
@@ -317,10 +335,10 @@
     return options[Math.floor(random()*options.length)].id;
   }
   function nextBoop(previous,now,random=Math.random) {
-    if(previous&&(now-previous.at<BOOP.interval||now<previous.cooldown))return null;
+    if(previous&&now-previous.at<BOOP.interval)return null;
     const step=previous&&now-previous.at<BOOP.window?previous.step%3+1:1;
     const secret=registry['boop-slick-secret'].available&&random()<BOOP.secret;
-    return {id:secret?'boop-slick-secret':'boop-slick-'+step,step,at:now,cooldown:step===3?now+BOOP.cooldown:0};
+    return {id:secret?'boop-slick-secret':'boop-slick-'+step,step,at:now};
   }
   // Normalized hairpin measured from the starting tire contact point.
   function kart(ms){
@@ -503,6 +521,6 @@
      local(id,t,0,0,336)
    }
   }
-  global.SLINK_SAINT_SLICK=Object.freeze({placement,stride,sneak,playbackDuration,drawInvasion,kart,kartWake,drawWinter,registry,sprites,events,BOOP,nextBoop,chooseAmbient,ambientDelay,
+  global.SLINK_SAINT_SLICK=Object.freeze({flight,drawNap,placement,stride,sneak,playbackDuration,drawInvasion,kart,kartWake,drawWinter,registry,sprites,events,BOOP,nextBoop,chooseAmbient,ambientDelay,
     id:'derpy-slick',pack:'saint-slick',theme:'slink-naughty-list',scope:'slink.theme.christmas2026'});
 })(globalThis);
