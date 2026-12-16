@@ -185,7 +185,7 @@ test('Cloudflare launcher preserves the source version and uses Cloudflare insta
   assert.match(launcher, /@updateURL\s+https:\/\/assets\.sharedliveintelligencenetwork\.app\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@downloadURL\s+https:\/\/assets\.sharedliveintelligencenetwork\.app\/pda\/dashboard\.user\.js/);
   assert.match(launcher, /@connect\s+assets\.sharedliveintelligencenetwork\.app/);
-  assert.match(launcher, /@run-at\s+document-start/);
+  assert.match(launcher, /@run-at\s+document-end/);
   assert.match(launcher, /Copy report/);
   assert.match(launcher, /verifiedBundles/);
   assert.doesNotMatch(launcher, /DISTRIBUTION_LAUNCHER_VERSION/);
@@ -636,4 +636,53 @@ test('a confirmed CSP block suppresses later browser attempts in the same docume
   await assert.rejects(context.download(origin+'/pda/manifest.json'));
   assert.equal(browserCalls,1);
   assert.equal(nativeCalls,3);
+});
+
+test('document-end runs a guarded snapshot on absent, partial or rejected storage',async()=>{
+ const release=await buildDistribution(original);
+ const key='slink-pda-dashboard:data:mirror:v1';
+ const data={settings:{theme:'restored'},_savedAt:10};
+ const mirror=JSON.stringify({schema:1,data});
+ for(const mode of ['absent','partial','rejected']){
+  let late;
+  const tab=await startLauncher(release,{nativeFailure:mode==='rejected',documentState:{readyState:'complete',visibilityState:'visible'},
+   configureContext(ctx){
+    ctx.localStorage.setItem(key,mirror);
+    late=ctx.PDA_storage;
+    if(mode==='absent')delete ctx.PDA_storage;
+    if(mode==='partial')ctx.PDA_storage={get:late.get};
+   }});
+  assert.equal(tab.banner,undefined);
+  assert.equal(tab.executions.length,1);
+  const boot=JSON.parse(tab.executions[0].split('globalThis.__SLINK_PDA_BOOTSTRAP__=')[1].split(';\n')[0]);
+  assert.equal(boot.storageBackend,'read-only');
+  assert.equal(boot.settingsFailure,mode==='rejected'?'read-failed':'interface-unavailable');
+  assert.deepEqual(boot['slink-pda-dashboard:data:v1'],data);
+  tab.context.PDA_storage=late;
+  const send=tab.callbacks.get(boot.storageWriteEvent);
+  assert.equal(typeof send,'function');
+  send({detail:JSON.stringify({id:17,key:'slink-pda-dashboard:data:v1',value:{settings:{theme:'bad'}}})});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(tab.writes,[]);
+  assert.equal(tab.context.localStorage.getItem(key),mirror);
+ }
+});
+
+test('a cached runtime without snapshot protection upgrades before read-only startup',async()=>{
+ const files=new Map();
+ for(const path of [...original.fragments,...original.startupAddons.map(a=>a.source)]){
+  files.set(path,(await readFile(new URL(path,import.meta.url),'utf8')).replaceAll('SLINK_READ_ONLY_SNAPSHOT','previous'));
+ }
+ const source=[original.fragments.map(path=>files.get(path)).join(''),...original.startupAddons.map(a=>files.get(a.source))].join(boundary);
+ const old=await buildDistribution({...original,revision:'sha256-'+sha256(source)},path=>files.get(path));
+ const cacheRecords=new Map();
+ await startLauncher(old,{cacheRecords});
+ const current=await buildDistribution(original);
+ const tab=await startLauncher(current,{cacheRecords,configureContext(ctx){
+  delete ctx.PDA_storage;
+  ctx.localStorage.setItem('slink-pda-dashboard:data:mirror:v1',JSON.stringify({schema:1,data:{settings:{theme:'stored'}}}));
+ }});
+ assert.equal(tab.executions.length,1);
+ assert.ok(tab.executions[0].includes('SLINK_READ_ONLY_SNAPSHOT'));
+ assert.ok(tab.executions[0].includes(current.manifest.revision));
 });

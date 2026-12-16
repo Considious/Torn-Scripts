@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.313
+// @version      0.4.314
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -30,7 +30,7 @@
 // @connect      slinkcontributionworker.richard-johnson554.workers.dev
 // @connect      slinkwarworker.richard-johnson554.workers.dev
 // @connect      slinkmuggingworker.richard-johnson554.workers.dev
-// @run-at       document-start
+// @run-at       document-end
 // ==/UserScript==
 // Restore colors only. The runtime below still waits for DOMContentLoaded.
 (function restoreTornPalette() {
@@ -135,7 +135,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery','settingsFailure'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.313',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.314',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -272,7 +272,7 @@ function showFailure(error){
  if(typeof globalThis.CustomEvent==='function'&&globalThis.crypto?.randomUUID){
   const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400000?value:0;
   const snapshot=()=>({
-   version:'0.4.313',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
+   version:'0.4.314',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
     4*Number(!!diagnostic.outstandingOperationUnresolved)+8*Number(!!diagnostic.nativeBridgeAvailable)+
     16*Number(manifest)+32*Number(!!diagnostic.cachedRuntimeRecoveryAttempted)+
     64*Number(!!diagnostic.fallbackOrRetryAttempted)+128*Number(!!diagnostic.storageLockWaitMs),
@@ -330,6 +330,13 @@ async function readPersistedData(native=nativeStorage(),nativeExpected=false){
  function unavailable(reason){
   readPersistedData.failure=reason;
   readPersistedData.backend='read-only';
+  // Only an existing settings snapshot can open the dashboard in recovery.
+  // Never migrate a browser value or turn an unreadable record into defaults.
+  const supported=!Object.hasOwn(saved||{},'data')||saved.schema===1;
+  if((nativeExpected||native)&&supported&&isRecord(mirror)&&isRecord(mirror.settings)&&hasData(mirror)){
+   readPersistedData.warning='Read-only recovery. Showing a saved copy that may be out of date. Changes will not be saved. Reload Torn to reconnect.';
+   return mirror;
+  }
   return null;
  }
  if(nativeExpected&&!native)return unavailable('interface-unavailable');
@@ -397,6 +404,13 @@ async function collectBootstrap(){
    return readPersistedData(native,expected);
   });
   if(readPersistedData.backend==='read-only'){
+   if(nativeData){
+    // Skip the remaining native reads and target migration for this document.
+    return {[n]:nativeData,[i]:nativeData.caches?.ownBattleStats||null,[l]:{},[c]:{},
+     [u]:{ops:[],error:'Targets are unavailable during read-only recovery.'},
+     storageBackend:'read-only',storageWarning:readPersistedData.warning,
+     settingsFailure:readPersistedData.failure,storageWriteEvent:m};
+   }
    throw Object.assign(Error('Saved settings could not be verified.'),{code:'SLINK_SETTINGS_UNAVAILABLE',settingsFailure:readPersistedData.failure});
   }
   const readableStore=native;
@@ -1038,7 +1052,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.313';
+const DIST_LAUNCHER_VERSION='0.4.314';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1498,7 +1512,11 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.313',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.314',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
+if(bootstrap.storageBackend==='read-only'&&!e.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT')){
+ throw Object.assign(Error('Connect to download the SLINK recovery update.'),{startupPhase:'bootstrap',code:'SLINK_RECOVERY_UPDATE_REQUIRED'});
+}
+await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalThis.__SLINK_PDA_BOOTSTRAP__='+JSON.stringify({...bootstrap,sourceRevision:e.revision,clientVersion:e.clientVersion})+';';sources.push(t+'\n'+e.runtimeSource.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Runtime.js\n')}e.addonSources.forEach((source,e)=>{sources.push(source.split('###PDA-APIKEY###').join(r)+'\n//# sourceURL=SLINK_PDA_Direct_Addon_'+(e+1)+'.js\n')}),sources.push(`globalThis.__SLINK_PDA_ADDONS_READY__=true;\n(() => {\nconst slinkReadyHost=document.getElementById(${JSON.stringify(a)});\nif(slinkReadyHost){
  slinkReadyHost.dataset.slinkAddonsReady='true';
  // Evaluation can finish after the launcher's readiness deadline.
  if(slinkReadyHost.dataset.slinkReady==='true')document.getElementById(${JSON.stringify(o)})?.remove();
@@ -1682,7 +1700,11 @@ function loadRuntime(force=false){
   const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
   let selected=cached,downloadError;
   if(retry)sessionSet(g,'');
-  if(!retryBundle&&(!cached||!retry&&(force||staged&&staged.revision!==cached.revision))){
+  // Older runtimes can write browser settings outside the launcher bridge.
+  // Refresh them once, retaining their offline path for healthy native reads.
+  const needsGuard=cached&&!cached.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT');
+  if(needsGuard)staged=null;
+  if(!retryBundle&&(!cached||needsGuard||!retry&&(force||staged&&staged.revision!==cached.revision))){
    try{
     await waitForForeground();
     const manifest=!force&&staged||await readSourceManifest();

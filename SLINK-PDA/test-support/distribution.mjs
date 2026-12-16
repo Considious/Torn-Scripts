@@ -176,7 +176,12 @@ export async function startLauncher(release, { corrupt = false, cache = null, na
   await context.testUpdate;
   await Promise.allSettled(background);
   assert.deepEqual(saved.get(settingsKey), settings);
-  if (executions.length) assert.ok(reads.includes(settingsKey), 'The runtime bootstrap must use the existing settings key');
+  if (executions.length && !reads.includes(settingsKey)) {
+    const boot=JSON.parse(executions[0].split('globalThis.__SLINK_PDA_BOOTSTRAP__=')[1].split(';\n')[0]);
+    assert.equal(boot.storageBackend,'read-only');
+    assert.deepEqual(boot[settingsKey],JSON.parse(local.get('slink-pda-dashboard:data:mirror:v1')).data);
+    assert.deepEqual(writes,[]);
+  }
   assert.ok(!writes.includes(settingsKey), 'A launcher update must not replace the inherited settings');
   return {requests,executions,writes,reads,saved,cacheKey,counts,cacheRecords,context,callbacks,session,get banner(){return banner;},
     get retryButton(){return elements.get('slink-pda-runtime-retry');},

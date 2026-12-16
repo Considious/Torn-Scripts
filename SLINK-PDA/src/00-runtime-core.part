@@ -864,18 +864,26 @@ typeof global.__SLINK_PDA_STORAGE_BRIDGE__.channel==='string'
 );
 const pendingStorageWrites=new Map(), failedStorageWrites=new Map(), latestStorageWrites=new Map();
 let storageAutoRecoveryNotice=typeof PDA_BOOTSTRAP!=='undefined'&&PDA_BOOTSTRAP.storageAutoRecovery?.status==='recovered'?PDA_BOOTSTRAP.storageAutoRecovery:null;
+function rejectSnapshotWrite(){
+ const failed=Promise.reject(Error('Read-only recovery. Changes cannot be saved on this page. [SLINK_READ_ONLY_SNAPSHOT]'));
+ // Background cache and UI updates may deliberately ignore the promise.
+ failed.catch(()=>{});
+ return failed;
+}
 let storageMirrorWarning=PDA_BOOTSTRAP.storageWarning||null;
 let storageWriteSequence=0, storageBackendName=PDA_BOOTSTRAP.storageBackend||'unknown';
 let acknowledgedDataBase=null,acknowledgedDataSequence=0;
 let pdaTargetRecords=null;
 let pdaPreferenceTimer=null;
 function queuePdaSettingsSave() {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return;
 global.clearTimeout(pdaPreferenceTimer);
 pdaPreferenceTimer=global.setTimeout(()=>{pdaPreferenceTimer=null;writeDataState();},500);
 }
 // Cache observations are not preference edits. Coalesce them without changing
 // the acknowledged native writer used by explicit settings/access saves.
 function schedulePdaCacheSave() {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return;
 const queue=schedulePdaCacheSave.state ||= {dirty:false,timer:null,task:null,holds:0,paused:false};
 queue.dirty=true;
 if (queue.timer!==null || queue.task || queue.holds || queue.paused) return;
@@ -931,6 +939,7 @@ if (value.ok===true) {storageBackendName=value.backend || 'unknown';pending.reso
 else pending.reject(new Error('SLINK storage write failed. '+String(value.error || 'Retry from Access.')));
 });
 async function flushPdaStorage() {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return rejectSnapshotWrite();
 await flushPdaCacheSave();
 if(pdaPreferenceTimer!==null){global.clearTimeout(pdaPreferenceTimer);pdaPreferenceTimer=null;await writeDataState();}
 if (pdaTargetRecords) await pdaTargetRecords.flush();
@@ -947,6 +956,7 @@ async function diagnosePdaStorage() {
  });
 }
 async function recoverPdaSettings(confirmed,reset=false) {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return rejectSnapshotWrite();
  if(confirmed!==true)throw Error('Settings recovery requires your confirmation.');
  if(!PDA_STORAGE_WRITE_EVENT)throw Error('Update the installed PDA script before using native recovery.');
  if(pendingStorageWrites.size)throw Error('A save is still pending. Wait for it to finish before recovering.');
@@ -975,6 +985,7 @@ async function recoverPdaSettings(confirmed,reset=false) {
  updateStorageNotice();return receipt;
 }
 async function retryPdaStorage() {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return rejectSnapshotWrite();
 // An explicit retry may reopen a failed native-storage circuit. The launcher
 // refuses this while an earlier timed-out operation is still outstanding.
 if(PDA_STORAGE_WRITE_EVENT)document.dispatchEvent(new CustomEvent(PDA_STORAGE_WRITE_EVENT,{detail:JSON.stringify({action:'retry'})}));
@@ -1113,6 +1124,7 @@ chosenAt = savedAt;
 return chosen || fallback;
 }
 function writeDataMirror(value) {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return;
 const record = storedRecord(value);
 if (!record) return;
 try {
@@ -1155,6 +1167,7 @@ return parsed === null ? fallback : parsed;
 return fallback;
 }
 function storageWrite(key, value, base) {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return rejectSnapshotWrite();
 const snapshot=JSON.parse(JSON.stringify(value));
 if([DATA_STORAGE_KEY,OWN_BATTLE_STATS_STORAGE_KEY,STORAGE_KEY,ALERT_SNOOZE_STORAGE_KEY].includes(key)){
 storageWrite.records ||= new Map();
@@ -1204,6 +1217,7 @@ updateStorageNotice();
 return promise;
 }
 function storageDelete(key) {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return;
 storageWrite.records?.delete(key);
 try { if (typeof GM_API.remove === 'function') GM_API.remove(key); } catch {}
 if (key === DATA_STORAGE_KEY && PDA_STORAGE_WRITE_EVENT) {
@@ -1473,6 +1487,7 @@ if(playerId&&row&&typeof row==='object')shared[String(playerId)]=mergePlayerInte
 Object.defineProperty(bounty,'statuses',{configurable:true,enumerable:false,writable:true,value:shared});
 }
 function writeDataState() {
+if (typeof PDA_BOOTSTRAP!=='undefined' && PDA_BOOTSTRAP.storageBackend==='read-only') return rejectSnapshotWrite();
 if (dataState.caches.playerIntelligence) trimPlayerIntelligenceCache();
 const cacheQueue=schedulePdaCacheSave.state;
 if (cacheQueue) { global.clearTimeout(cacheQueue.timer);cacheQueue.timer=null;cacheQueue.dirty=false;cacheQueue.paused=false; }
@@ -1541,7 +1556,7 @@ write:request=>storageWrite(TARGET_RECORDS_KEY,request),
 onChange:targets=>{dataState.caches.targetList=targets;}
 });
 dataState.caches.targetList=pdaTargetRecords.snapshot();
-if(pdaTargetRecords.status().error)failedStorageWrites.set(TARGET_RECORDS_KEY,{value:{},error:pdaTargetRecords.status().error});
+if(PDA_BOOTSTRAP.storageBackend!=='read-only'&&pdaTargetRecords.status().error)failedStorageWrites.set(TARGET_RECORDS_KEY,{value:{},error:pdaTargetRecords.status().error});
 } catch {
 pdaTargetRecords=global.SLINK_PDA_TARGET_RECORDS.create({snapshot:{error:'Target journal could not be read. Reload to retry; existing data was not changed.'},legacy:dataState.caches.targetList,write:()=>Promise.reject(Error('Target journal unavailable.'))});
 failedStorageWrites.set(TARGET_RECORDS_KEY,{value:{},error:pdaTargetRecords.status().error});
@@ -1549,7 +1564,7 @@ failedStorageWrites.set(TARGET_RECORDS_KEY,{value:{},error:pdaTargetRecords.stat
 }
 let pdaTargetRefresh=null,pdaTargetReadAt=0;
 function refreshPdaTargetRecords() {
-if(!pdaTargetRecords || !pdaDomActive())return Promise.resolve();
+if(PDA_BOOTSTRAP.storageBackend==='read-only'||!pdaTargetRecords || !pdaDomActive())return Promise.resolve();
 if(pdaTargetRefresh)return pdaTargetRefresh;
 if(Date.now()-pdaTargetReadAt<2000)return Promise.resolve();
 pdaTargetReadAt=Date.now();

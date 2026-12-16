@@ -26,7 +26,7 @@ export function buildCloudflareLauncher(source, origin) {
   if (!/^\/\/ @updateURL\s+https:\/\/[^\s]+\/pda\/dashboard\.user\.js$/m.test(source) ||
       !/^\/\/ @downloadURL\s+https:\/\/[^\s]+\/pda\/dashboard\.user\.js$/m.test(source) ||
       !source.includes("const compiledManifestUrl = '" + stableDistributionOrigin + "/pda/manifest.json';") ||
-      !/^\/\/ @run-at\s+document-start/m.test(source) ||
+      !/^\/\/ @run-at\s+document-end/m.test(source) ||
       /githubusercontent\.com|cdn\.jsdelivr\.net\/gh\//i.test(source)) {
     throw Error('PDA launcher must use Cloudflare distribution.');
   }

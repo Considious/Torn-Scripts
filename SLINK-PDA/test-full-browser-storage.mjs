@@ -32,3 +32,18 @@ assert.equal(ctx.storageRead('data',{}).apiKey,'synthetic-new-intent','Unsaved c
 fail=false;await ctx.writeDataState();assert.equal(native.get('data').apiKey,'synthetic-new-intent');
 ctx.storageDelete('data');assert.equal(ctx.storageWrite.records.has('data'),false,'Explicit deletion must not resurrect the in-page recovery record');
 console.log('Full browser storage: entered keys/default settings/alert choices retained; native failures still reject; explicit retry preserves intent; deletion clears only in-page recovery.');
+
+{
+ const mutations=[];
+ const recovery=vm.createContext({PDA_BOOTSTRAP:{storageBackend:'read-only'},PDA_STORAGE_WRITE_EVENT:'',
+  document:{},global:{localStorage:{setItem:()=>mutations.push('set'),removeItem:()=>mutations.push('remove')}},
+  GM_API:{set:()=>mutations.push('gm-set'),remove:()=>mutations.push('gm-remove')}});
+ vm.runInContext(bridge+helpers+merge+write,recovery);
+ for (const action of [()=>recovery.writeDataState(),()=>recovery.storageWrite('ui',{}),
+   ()=>recovery.flushPdaStorage(),()=>recovery.retryPdaStorage(),()=>recovery.recoverPdaSettings(true,true)]){
+  await assert.rejects(action(),/SLINK_READ_ONLY_SNAPSHOT/);
+ }
+ recovery.storageDelete('data');
+ recovery.writeDataMirror({settings:{}});
+ assert.deepEqual(mutations,[]);
+}

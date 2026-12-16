@@ -158,7 +158,12 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{native:new Error('fixture bridge error')});
- await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ const result=await f.context.collectBootstrap();
+ assert.equal(result.storageBackend,'read-only');
+ assert.equal(result.settingsFailure,'read-failed');
+ assert.equal(result[settingsKey].settings.theme,'verified');
+ assert.match(result.storageWarning,/Read-only recovery/);
+ assert.equal(f.raw.get(mirrorKey),mirrorEnvelope(retained));
  assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.deepEqual(f.nativeWrites,[]);
 }
@@ -180,7 +185,12 @@ const mirrorEnvelope=value=>JSON.stringify({schema:1,data:value});
 }
 {
  const f=browserFixture([[mirrorKey,mirrorEnvelope(retained)]],{expectsNative:true});
- await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ const result=await f.context.collectBootstrap();
+ assert.equal(result.storageBackend,'read-only');
+ assert.equal(result.settingsFailure,'interface-unavailable');
+ assert.equal(result[settingsKey].settings.theme,'verified');
+ assert.match(result.storageWarning,/Read-only recovery/);
+ assert.equal(f.raw.get(mirrorKey),mirrorEnvelope(retained));
  assert.equal(f.context.collectBootstrap.backend,'read-only');
  assert.equal(f.raw.has(settingsKey),false);
 }
@@ -300,3 +310,10 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  assert.equal(evaluateCalls,1,'Cleanup must not re-evaluate an already-ready runtime');
 }
 console.log('Readiness deadlines preserve genuine failures and clear stale errors when the runtime recovers.');
+
+for(const text of ['{','{}','{"schema":2,"data":{"settings":{}}}','{"schema":1,"data":{"settings":[]}}']){
+ const f=browserFixture([[mirrorKey,text]],{expectsNative:true});
+ await assert.rejects(f.context.collectBootstrap(),{code:'SLINK_SETTINGS_UNAVAILABLE'});
+ assert.equal(f.raw.get(mirrorKey),text);
+ assert.deepEqual(f.nativeWrites,[]);
+}

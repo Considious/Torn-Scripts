@@ -564,6 +564,7 @@ overlay.innerHTML = `<div class="gothic-nav-structure" aria-hidden="true"><i></i
 <button type="button" data-page="access">Access<span class="nav-badge" data-alert-count="category:access" hidden></span></button>
 </nav>
 <main class="scroll">
+${PDA_BOOTSTRAP.storageBackend==='read-only'?'<p role="status" data-recovery-notice>Read-only recovery · Saved copy may be out of date. Changes will not be saved. Reload Torn to reconnect.</p>':''}
 <button class="nav-shortcut" type="button" data-nav-shortcut aria-label="Return to dashboard navigation">↑ Navigation</button>
 <section class="page" data-page-panel="combat">
 <div class="page-head"><div><h1>Combat</h1><p>Leveling, bounties, permission-gated Mugging, saved targets, War, and your private daily stats in one mobile workspace.</p></div><div class="page-actions"><button type="button" data-action="refresh-active">Refresh</button></div></div>

@@ -1,0 +1,59 @@
+// Synthetic Torn page, local compiled assets, no user data or external requests.
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { launchFixtureBrowser } from '../test-support/fixture-browser.cjs';
+import { buildDistribution, buildCloudflareLauncher } from '../build-distribution.mjs';
+import { wrapInstalledUserscript } from '../pda-userscript.mjs';
+const require=createRequire(import.meta.url);
+const {chromium}=require(process.env.SLINK_PLAYWRIGHT_MODULE||'playwright');
+const root=new URL('../',import.meta.url);
+const read=file=>readFile(new URL(file,root),'utf8');
+const source=JSON.parse(await read('source-manifest.json'));
+const {files,manifest}=await buildDistribution(source);
+const origin='https://assets.sharedliveintelligencenetwork.app';
+const launcher=wrapInstalledUserscript(buildCloudflareLauncher(await read(source.output),origin));
+const browser=await launchFixtureBrowser(chromium,{headless:true,executablePath:process.env.SLINK_BROWSER_EXECUTABLE});
+try{
+ for(const mode of ['missing','rejected']){
+  const page=await browser.newPage(),errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.route('**/*',route=>route.request().isNavigationRequest()
+   ?route.fulfill({contentType:'text/html',body:'<!doctype html><body></body>'})
+   :route.fulfill({json:{}}));
+  await page.goto('https://www.torn.com/');
+  await page.evaluate(({files,manifest,launcher,mode})=>{
+   window.writes=[];
+   const mirror='slink-pda-dashboard:data:mirror:v1';
+   const snapshot=JSON.stringify({schema:1,data:{settings:{theme:'fixture'},_savedAt:10,caches:{}}});
+   localStorage.setItem(mirror,snapshot);
+   window.unchanged=()=>localStorage.getItem(mirror)===snapshot&&!localStorage.getItem('slink-pda-dashboard:settings:v1');
+   window.GM_setValue=window.GM_deleteValue=()=>writes.push('gm');
+   window.PDA_httpGet=async url=>{
+    const name=new URL(url).pathname.split('/').pop();
+    return {status:200,responseText:name==='manifest.json'?JSON.stringify(manifest):files[name]};
+   };
+   window.PDA_evaluateJavascript=async source=>(0,eval)(source);
+   window.store={get:async()=>{throw Error('Synthetic read failure');},set:async()=>writes.push('native')};
+   if(mode==='rejected')window.__pdaStorageFactory=()=>store;
+   (0,eval)(launcher);
+  },{files:Object.fromEntries(files),manifest,launcher,mode});
+  try{
+   await page.waitForFunction(()=>document.querySelector('#slink-pda-dashboard-host')?.dataset.slinkAddonsReady==='true'||document.querySelector('#slink-pda-runtime-load-error'),null,{timeout:15000});
+   const result=await page.evaluate(async()=>{
+    const dashboard=window.SLINK_PDA_DASHBOARD;
+    if(!dashboard)return {error:document.querySelector('#slink-pda-runtime-load-error')?.textContent};
+    window.PDA_storage=store;
+    dashboard.open();
+    let rejected=false;
+    try{await dashboard.storage.flush();}catch(e){rejected=e.message.includes('SLINK_READ_ONLY_SNAPSHOT');}
+    const host=document.querySelector('#slink-pda-dashboard-host');
+    return {backend:dashboard.storage.status().backend,ready:host.dataset.slinkReady,open:dashboard.isOpen(),writes,unchanged:unchanged(),rejected,
+     notice:!!host.shadowRoot?.querySelector('[data-recovery-notice]')};
+   });
+   assert.deepEqual(result,{backend:'read-only',ready:'true',open:true,writes:[],unchanged:true,rejected:true,notice:true});
+   assert.deepEqual(errors,[]);
+   console.log(mode,'read-only dashboard opened, recovery copy intact, no persistence');
+  }finally{if(errors.length)console.error(errors.slice(0,4));await page.close();}
+ }
+}finally{await browser.close();}
