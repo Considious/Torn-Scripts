@@ -91,6 +91,53 @@ try{
    await page.locator('.pocket-card[aria-label="Magic 8 Ball"]').waitFor({timeout:2500});
    await card.getByText('Ask the 8 Ball').click({timeout:2000});
    assert.doesNotMatch(await card.locator('output').textContent(),/Think of/);
+   await page.evaluate(()=>{
+    const api=SLINK_PDA_PLUGIN_API.quickWheel;
+    const mount=document.createElement('section');
+    mount.style.cssText='position:fixed;inset:0;overflow:auto;background:black;z-index:2147483647';
+    api.themeRoot().append(mount);
+    window.mountTestWheel=()=>{
+     mount.replaceChildren();
+     const editor=SLINK_QUICK_WHEEL.create({document,...api,save:async wheel=>{window.savedWheel=wheel;}});
+     editor.update(SLINK_QOL.normalize({wheel:window.savedWheel}),true);
+     editor.mountEditor(mount);
+     mount.querySelector('details').open=true;
+    };
+    mountTestWheel();
+   });
+   const editor=page.locator('.qw-editor:visible');
+   const row=i=>editor.locator('[data-qw-top-slot="'+i+'"]');
+   const action=slot=>slot.locator(':scope > .qw-fields select');
+   const name=slot=>slot.locator(':scope > .qw-fields input');
+   const url=slot=>slot.getByLabel('Link URL',{exact:true});
+   await action(row(1)).selectOption('link');
+   await name(row(1)).fill('Dump');
+   await url(row(1)).fill('https://www.torn.com/dump.php');
+   await editor.evaluate(el=>el.append(document.createElement('input')));
+   for(let i=2;i<=6;i++){
+    assert.equal(await action(row(i)).inputValue(),'','Slot '+i+' must stay empty');
+    assert.equal(await name(row(i)).inputValue(),'');
+   }
+   await action(row(2)).selectOption('link');
+   await name(row(2)).fill('Other');
+   await url(row(2)).fill('/city.php');
+   await action(row(2)).selectOption('');
+   await action(row(3)).selectOption('wheel');
+   const child=row(3).locator('details fieldset');
+   await action(child.first()).selectOption('link');
+   await name(child.first()).fill('Sub');
+   await url(child.first()).fill('https://www.torn.com/forums.php');
+   await action(row(4)).selectOption('module');
+   await row(4).getByLabel('Module',{exact:true}).selectOption('calculator');
+   await editor.getByText('Save Quick Wheel',{exact:true}).click();
+   assert.equal(await editor.locator('[role=status]').textContent(),'Quick Wheel saved.');
+   await page.evaluate(()=>mountTestWheel());
+   assert.equal(await name(row(1)).inputValue(),'Dump');
+   assert.equal(await url(row(1)).inputValue(),'https://www.torn.com/dump.php');
+   assert.equal(await action(row(2)).inputValue(),'');
+   assert.equal(await name(child.first()).inputValue(),'Sub');
+   assert.equal(await action(child.nth(1)).inputValue(),'');
+   assert.equal(await row(4).getByLabel('Module',{exact:true}).inputValue(),'calculator');
    assert.deepEqual(errors,[]);
    console.log(mode,'read-only dashboard opened, recovery copy intact, no persistence');
   }finally{if(errors.length)console.error(errors.slice(0,4));await page.close();}

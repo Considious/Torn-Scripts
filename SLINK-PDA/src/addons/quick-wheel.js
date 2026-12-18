@@ -326,6 +326,7 @@
       }
       function update(initialValue){
         targetArea.replaceChildren();
+        target=undefined;children=[];
         label.disabled=!kind.value;
         chosenIcon.hidden=!kind.value||nested;
         const value=initialValue?.target||'';
@@ -375,7 +376,7 @@
         const type=kind.value==='location'?'link':kind.value;
         const entry={type,name:label.value,icon:iconKey};
         if(type==='wheel')return {...entry,slots:children.map(child=>child.read())};
-        const value=target.value.trim();
+        const value=target?.value?.trim();
         if(!value||(type==='link'&&!Q.safeUrl(value)))throw Error('Slot '+(index+1)+' needs a valid destination.');
         return {...entry,target:value};
       }};

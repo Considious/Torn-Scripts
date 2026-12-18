@@ -148,6 +148,9 @@ if (!control?.matches?.(selector)) return '';
 // module.  Keeping a second "draft" copy here can overwrite the freshly
 // rendered model value after bulk actions such as Enable all / Disable all.
 if (control.matches('[data-ui-autosave="true"]')) return '';
+// Quick Wheel reattaches its live editor with its own draft and save handler.
+// Replaying fields by repeated labels would copy one slot into every ring.
+if (control.closest?.('.qw-editor')) return '';
 const prefix = scope(control);
 if (control.id) return `${prefix}|id:${control.id}`;
 if (control.name) return `${prefix}|name:${control.name}`;

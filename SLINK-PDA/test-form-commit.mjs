@@ -16,6 +16,7 @@ class Element {
  querySelectorAll(selector){return this.controls.filter(control=>control.matches(selector));}
  querySelector(selector){return this.querySelectorAll(selector)[0]||null;}
  closest(selector){
+  if(selector==='.qw-editor')return null;
   if(selector.includes('data-ui-explicit-commit'))return form;
   if(selector.includes('button')&&this.tagName==='BUTTON')return this;
   if(selector.includes('data-slink-module-id')||selector.includes('data-module-root'))return form;
