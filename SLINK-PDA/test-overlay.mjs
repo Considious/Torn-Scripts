@@ -184,7 +184,7 @@ for (const mode of ['bubble','bar','chat']) {
     state:{page:'efficiency',minimizedMode:mode},host:{removeAttribute:() => {}},
     pdaChatButton:{focus:() => calls.push('chat-focus')},
     pdaChainWatcher:{sync:()=>calls.push('sync-chain')},
-    pdaCompanion:{onVisibility:() => calls.push('companion-visibility')},
+    closeHeaderTools(){},pdaCompanion:{onVisibility:() => calls.push('companion-visibility')},
     shadow:{querySelector:() => ({focus:() => calls.push('close-focus')})},
     moduleState:{alerts:{data:{}}},dataState:{caches:{}},
     syncPdaChatButtonVisibility:() => calls.push('sync-chat'),

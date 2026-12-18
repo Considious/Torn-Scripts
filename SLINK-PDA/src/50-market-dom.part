@@ -1317,6 +1317,7 @@ tornJson('/v2/user/personalstats?cat=all', 'SLINK PDA Merit progress'),
 tornJson('/v2/torn?selections=medals,honors', 'SLINK PDA award catalog')
 ]);
 current.data = dataState.caches.merits = { at:Date.now(), data:{ player, personalStats, catalog } };
+applyPrayerDefault(current.data.data,current.data.at);
 writeDataState();
 } catch (error) { current.error = errorMessage(error); }
 finally { current.busy = false; renderMerits(); }

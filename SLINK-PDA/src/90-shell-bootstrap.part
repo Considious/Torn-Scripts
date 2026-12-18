@@ -533,6 +533,21 @@ button:active{filter:brightness(1.25);transform:translateY(1px)}
 :host([data-theme-brand="true"]) .brand-mark{background:center/contain no-repeat var(--s-theme-brand-icon)!important;color:transparent;box-shadow:none;text-shadow:none}
 @media(max-width:700px){:host([data-theme-icons="true"]) .primary-nav button::before{position:static;display:block;margin:0 auto 1px;transform:none}:host([data-theme-icons="true"]) .subnav button::before{display:none}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+.pocket-tools{display:flex;gap:3px;flex:none}
+.pocket-tools button{padding:0;display:grid;place-items:center;width:32px;height:34px;min-width:0;min-height:0;border:1px solid transparent;background:transparent;color:inherit}
+.pocket-tools button[aria-expanded=true]{border-color:var(--s-accent)}
+.pocket-tools svg{width:21px;height:21px;pointer-events:none}
+.pocket-card{position:absolute;right:10px;width:min(274px,calc(100% - 20px));max-height:calc(100% - 90px);overflow:auto;z-index:500;padding:12px;border:1px solid var(--s-border);border-radius:16px;background:var(--s-bg);color:inherit;box-shadow:0 12px 36px #0008}
+.pocket-card>div:first-child{display:flex;align-items:center;gap:6px}
+.pocket-card small{flex:1;text-align:right;color:var(--s-muted);overflow-wrap:anywhere}
+.pocket-card output{display:block;margin:10px 0;padding:12px;background:#0002;border-radius:10px;font:600 23px monospace;overflow-wrap:anywhere;text-align:right}
+.pocket-card .pocket-answer{text-align:center;font-family:inherit;line-height:1.4;font-size:17px}
+.pocket-card .pocket-speech{border:1px solid var(--s-accent);border-top-right-radius:0}
+.pocket-pad{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+.pocket-pad button,.pocket-card>button{min-height:42px;padding:4px;font-size:16px}
+.pocket-card>button{width:100%}
+.pocket-card .pocket-op{border-color:var(--s-accent);background:color-mix(in srgb,var(--s-accent) 20%,var(--s-bg))}
+@media(max-width:540px){.overlay .topbar{gap:4px;padding-inline:6px}.topbar .brand strong{font-size:12px}.topbar .brand span,.topbar .prototype,.topbar .close-label{display:none}.topbar .close{min-width:32px;padding:0}.topbar .brand-mark{display:none}}
 `;
 const launcher = document.createElement('button');
 launcher.type = 'button';
@@ -552,6 +567,10 @@ overlay.innerHTML = `<div class="gothic-nav-structure" aria-hidden="true"><i></i
 <div class="brand-mark" aria-hidden="true">SL</div>
 <div class="brand"><strong>SLINK Dashboard</strong><span>Shared Live Intelligence NetworK · PDA shell ${BUILD}</span></div>
 <span class="prototype">PDA MODULE BUILD</span>
+<div class="pocket-tools">
+<button type="button" data-tool="calc" aria-label="Calculator" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="3"/><rect x="7" y="5" width="10" height="4" rx="1"/><path stroke-linecap="round" d="M8 12h.1m3.9 0h.1m3.9 0h.1M8 15h.1m3.9 0h.1m3.9 0v3M8 18h.1m3.9 0h.1"/></svg></button>
+<button type="button" data-tool="ball" aria-label="Magic 8 Ball" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#101018" stroke="#b8bfcc"/><circle cx="12" cy="11" r="7" fill="white"/><text x="12" y="15" font-size="12" font-family="Arial,sans-serif" font-weight="bold" fill="#101018" text-anchor="middle">8</text></svg></button>
+</div>
 <span class="companion-perch" data-companion-perch hidden aria-hidden="true"></span>
 <button class="close" type="button" data-action="close" aria-label="Minimize dashboard" title="Minimize SLINK to the movable bubble"><span aria-hidden="true">−</span><span class="close-label">Minimize</span></button>
 </header>
@@ -608,6 +627,91 @@ global.SLINK_ERROR_REPORTS?.install(shadow,{client:'PDA',surface:'dashboard',ver
 document.getElementById('slink_pda_chat_button')?.remove();
 const companionPerch=overlay.querySelector('[data-companion-perch]');
 var pdaCompanion;
+function installHeaderTools(){
+ const tools=overlay.querySelector('.pocket-tools');
+ const buttons=[...tools.querySelectorAll('button')];
+ const card=document.createElement('section');
+ card.className='pocket-card';
+ card.hidden=true;
+ card.setAttribute('role','dialog');
+ overlay.append(card);
+ let active=null;
+ function close(restore=false){
+  if(!active)return;
+  active.setAttribute('aria-expanded','false');
+  if(restore)active.focus();
+  active=null;
+  card.hidden=true;
+ }
+ function calculator(){
+  card.insertAdjacentHTML('beforeend','<output aria-live="polite">0</output><div class="pocket-pad"></div>');
+  const display=card.querySelector('output'),pad=card.querySelector('.pocket-pad');
+  let value='0',left=null,operation='',replace=false;
+  const operations={'+':(a,b)=>a+b,'−':(a,b)=>a-b,'×':(a,b)=>a*b,'÷':(a,b)=>a/b};
+  const format=n=>Number.isFinite(n)?String(Number(n.toPrecision(12))):'Error';
+  function press(k){
+   if(value==='Error'||k==='AC'){value='0';left=null;operation='';replace=false;}
+   if(/^[0-9.]$/.test(k)){
+    if(replace){value='0';replace=false;}
+    if(k==='.'&&!value.includes('.'))value+='.';
+    else if(k!=='.'&&value.length<13)value=value==='0'?k:value+k;
+   }else if(k==='⌫'){
+    if(!replace)value=value.slice(0,-1).replace(/^-$|^$/,'0');
+   }else if(k==='±'||k==='%'){
+    value=format(k==='±'?-Number(value):Number(value)/100);
+    replace=false;
+   }else if(k==='='||operations[k]){
+    if(operation&&!replace)value=format(operations[operation](left,Number(value)));
+    operation=k==='='||value==='Error'?'':k;
+    left=operation?Number(value):null;
+    replace=true;
+   }
+   display.textContent=value;
+   card.querySelector('small').textContent=operation?left+' '+operation:'';
+  }
+  for(const k of 'AC ⌫ % ÷ 7 8 9 × 4 5 6 − 1 2 3 + ± 0 . ='.split(' ')){
+   const key=document.createElement('button');
+   key.type='button';key.textContent=k;
+   if(operations[k]||k==='=')key.className='pocket-op';
+   if(k==='⌫')key.setAttribute('aria-label','Backspace');
+   key.onclick=()=>press(k);
+   pad.append(key);
+  }
+ }
+ function ask(){
+  const answers=['It is certain.','Without a doubt.','Yes, definitely.','You may rely on it.','Most likely.','Outlook good.','Yes.','Signs point to yes.','As I see it, yes.','It is decidedly so.','Reply hazy, try again.','Ask again later.','Better not tell you now.','Cannot predict now.','Concentrate and ask again.','Don’t count on it.','My reply is no.','My sources say no.','Outlook not so good.','Very doubtful.'];
+  const answer=answers[Math.floor(Math.random()*answers.length)];
+  const speaker=pdaCompanion?.answerBall?.(answer);
+  card.querySelector('small').textContent=speaker?speaker+' says':'Magic 8 Ball';
+  card.querySelector('output').textContent=answer;
+  card.querySelector('output').classList.toggle('pocket-speech',Boolean(speaker));
+ }
+ for(const button of buttons)button.onclick=()=>{
+  const same=button===active;
+  close();
+  if(same)return;
+  active=button;
+  button.setAttribute('aria-expanded','true');
+  const label=button.getAttribute('aria-label');
+  card.setAttribute('aria-label',label);
+  card.innerHTML='<div><strong></strong><small></small><button type="button" aria-label="Close tool">×</button></div>';
+  card.querySelector('strong').textContent=label;
+  card.querySelector('button').onclick=()=>close(true);
+  if(button.dataset.tool==='calc')calculator();
+  else{
+   card.insertAdjacentHTML('beforeend','<output aria-live="polite" class="pocket-answer">Think of a yes or no question.</output><button type="button" class="pocket-op">Ask the 8 Ball</button>');
+   card.lastElementChild.onclick=ask;
+  }
+  card.style.top=(tools.getBoundingClientRect().bottom-overlay.getBoundingClientRect().top+6)+'px';
+  card.hidden=false;
+  card.querySelector('button').focus({preventScroll:true});
+ };
+ overlay.addEventListener('pointerdown',event=>{if(!card.contains(event.target)&&!tools.contains(event.target))close();});
+ overlay.addEventListener('keydown',event=>{if(active&&event.key==='Escape'){event.stopPropagation();close(true);}});
+ return close;
+}
+const closeHeaderTools=installHeaderTools();
+
 try{pdaCompanion=global.SLINK_COMPANIONS?.create({
 allowed:scope=>hasThemeScope(scope),getTheme:()=>host.dataset.theme,open:openDashboard,
 dockTarget:()=>overlay.hidden?null:companionPerch,avoidElements:()=>[launcher],
@@ -1108,6 +1212,7 @@ void loadActiveModule(false);
 global.setTimeout(() => shadow.querySelector('[data-action="close"]')?.focus({ preventScroll: true }), 0);
 }
 function closeDashboard() {
+closeHeaderTools();
 dashboardOpen = false;
 pdaChainWatcher.sync();
 host.removeAttribute('data-keyboard-open');
@@ -1350,6 +1455,7 @@ const enabled = action === 'alerts-enable-all';
 const types = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
 for (const definition of PDA_ALERT_TYPES) if (isPdaCrimeAlert(definition.id) === (activeModuleName() === 'crimes')) types[definition.id] = enabled;
 dataState.settings.alerts.enabledTypes = types;
+if(activeModuleName()!=='crimes')dataState.settings.alerts.prayerManual=true;
 dataState.settings.alerts.tradeUpdatesSince = types.tradeUpdates ? (dataState.settings.alerts.tradeUpdatesSince || Date.now()) : 0;
 reconcileAlertNotifications(moduleState.alerts.data);
 await savePdaChanges();
@@ -1375,7 +1481,8 @@ if (id.startsWith('abroad:')) {
 PDA_ABROAD.snooze(id, minutes);
 return;
 }
-dataState.settings.alerts.snoozedUntil[id] = Date.now() + minutes * 60_000;
+dataState.settings.alerts.snoozedUntil[id] = id==='prayer'&&button.hasAttribute('data-prayed')
+ ? (Math.floor(Date.now()/43200000)+1)*43200000 : Date.now() + minutes * 60_000;
 reconcileAlertNotifications(moduleState.alerts.data || dataState.caches.alerts);
 renderAlerts();
 if (id.startsWith('war-retal:')) renderWar(true);
@@ -1756,7 +1863,15 @@ if (action === 'pin-merit') {
 const key = String(event.target.closest('[data-merit-key]')?.dataset.meritKey || '');
 const pinned = new Set(dataState.settings.merits.pinned || []);
 if (pinned.has(key)) pinned.delete(key);
-else if (pinned.size < 3) pinned.add(key);
+else if (pinned.size < 3) {
+ pinned.add(key);
+ const award=forgivenAward(moduleState.merits.data?.data);
+ if(award?.key===key&&!award.earned){
+  dataState.settings.alerts.prayerManual=false;
+  dataState.settings.alerts.enabledTypes.prayer=true;
+  delete dataState.settings.alerts.snoozedUntil.prayer;
+ }
+}
 dataState.settings.merits.pinned = [...pinned];
 await savePdaChanges();
 renderMerits();
@@ -1840,6 +1955,7 @@ const id = String(event.target.dataset.alertType || '');
 if (PDA_ALERT_TYPES.some(definition => definition.id === id)) {
 dataState.settings.alerts.enabledTypes = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
 dataState.settings.alerts.enabledTypes[id] = event.target.checked === true;
+if(id==='prayer')dataState.settings.alerts.prayerManual=true;
 if (id === 'tradeUpdates') dataState.settings.alerts.tradeUpdatesSince = event.target.checked ? Date.now() : 0;
 if (PDA_ALERT_TYPES.find(definition => definition.id === id)?.mode === 'live') {
 dataState.caches.crimeUniques = { ...(dataState.caches.crimeUniques || {}), nextLiveAt:0 };
@@ -2219,6 +2335,19 @@ registerPdaPlugin({
 });
 pdaChainWatcher.apply(chainPrefs());
 startScheduler();
+// Align to TCT boundaries. The ordinary Alerts scheduler handles page resumes.
+function schedulePrayerBoundary(){
+ const interval=43200000;
+ global.setTimeout(()=>{
+  schedulePrayerBoundary();
+  if(!pdaPagePresent||!pdaDomActive()||!dataState.settings.alerts.enabledTypes.prayer||
+     dataState.settings.monitoring.alerts===false||!currentApiKey()||!hasScope('slink.adhd.alerts')||!validSession('permission'))return;
+  const previous=dataState.settings.alerts.lastPrayerKey;
+  reconcileAlertNotifications(moduleState.alerts.data||dataState.caches.alerts);
+  if(previous!==dataState.settings.alerts.lastPrayerKey){writeDataState();renderAlerts();}
+ },interval-Date.now()%interval);
+}
+schedulePrayerBoundary();
 if (currentApiKey() && termsAccepted('permission')) global.setTimeout(() => void ensureAutomaticPermissionSession(false), 1_000);
 if (dataState.settings.mugging.enabled && hasScope('slink.mugging')) global.setTimeout(() => void runMuggingContribution(true), 3_000);
 global.setTimeout(() => void loadThemeCatalog(false), 2_000);

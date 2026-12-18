@@ -42,6 +42,7 @@ const { chromium } = require(process.env.SLINK_PLAYWRIGHT_MODULE || 'playwright'
         assert.deepEqual(await jack.boundingBox(),side);
         await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
       }
+      assert.equal(await page.evaluate(()=>jackCompanion.answerBall('Yes.')),'Jack O’ Slink');
       await page.locator('#close').click();
       await page.waitForFunction(x=>[...document.body.children].find(node=>node.shadowRoot?.getElementById('jack'))?.shadowRoot.getElementById('jack').getBoundingClientRect().left===x,original.x);
       assert.deepEqual(await jack.boundingBox(),original);

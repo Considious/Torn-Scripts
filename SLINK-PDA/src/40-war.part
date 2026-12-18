@@ -700,6 +700,39 @@ function updateTradeEvents(previous, events, since, now) {
   return [...rows.values()].sort((a,b)=>b.at-a.at).slice(0,100);
 }
 
+function forgivenAward(data){
+ for(const kind of ['honor','medal']){
+  const list=data?.catalog?.[kind+'s'];
+  const award=Array.isArray(list)&&list.find(item=>String(item.name).trim().toLowerCase()==='forgiven');
+  if(!award||!(Number(award.id)>0))continue;
+  const owned=data.player?.[kind+'s'];
+  if(!Array.isArray(owned))return null;
+  return {key:kind+':'+award.id,earned:owned.some(row=>Number(row?.id??row)===Number(award.id))};
+ }
+ return null;
+}
+function applyPrayerDefault(data,at){
+ const award=forgivenAward(data);
+ if(!award)return;
+ const alerts=dataState.settings.alerts;
+ if(Number(alerts.prayerCheckedAt)>at)return;
+ alerts.prayerCheckedAt=at;
+ if(!alerts.prayerManual)alerts.enabledTypes.prayer=!award.earned;
+}
+async function refreshPrayerDefault(){
+ const alerts=dataState.settings.alerts,merits=dataState.caches.merits;
+ if(alerts.prayerManual)return;
+ if(merits?.at)applyPrayerDefault(merits.data,merits.at);
+ if(Date.now()-Number(alerts.prayerCheckedAt||0)<43200000||dataState.settings.monitoring.merits===false||!hasScope(MERITS_SCOPE))return;
+ const at=Date.now();
+ if(at-Number(moduleState.alerts.prayerAttempt||0)<3600000)return;
+ moduleState.alerts.prayerAttempt=at;
+ const [player,catalog]=await Promise.all([
+  runMonitoredPdaRequest('alerts',tornJson,'/v2/user?selections=medals,honors','SLINK PDA prayer progress'),
+  runMonitoredPdaRequest('alerts',tornJson,'/v2/torn?selections=medals,honors','SLINK PDA award catalog')
+ ]);
+ if(dataState.settings.monitoring.alerts!==false&&dataState.settings.monitoring.merits!==false)applyPrayerDefault({player,catalog},at);
+}
 function alertRows(snapshot) {
 const body = snapshot?.body || {};
 const fetchedAt = Number(snapshot?.at) || 0;
@@ -709,7 +742,7 @@ const external=()=>[...warRetalAlertRows(), ...stakeoutAlertRows(), ...PDA_ABROA
 if(dataState.settings.monitoring.alerts===false)return external().filter(alert=>Number(snoozed[alert.id]||0)<=Date.now());
 const rows = [];
 const add = (id, active, title, detail, links = [], metadata = {}) => {
-if (id !== 'timer24' && !snapshotFresh) return;
+if (id !== 'timer24' && id !== 'prayer' && !snapshotFresh) return;
 if (dataState.settings.alerts.enabledTypes?.[id] === false) return;
 if (Number(dataState.settings.alerts.stackModeSince) > 0 && ['energyFull', 'energyRefill'].includes(id)) return;
 if (active && Number(snoozed[id] || 0) <= Date.now()) rows.push({ id, title, detail, links, ...metadata });
@@ -739,6 +772,8 @@ if (alert.at > Number(dataState.settings.alerts.tradeUpdatesSince) && alert.dete
 add(alert.id,true,alert.title,alert.detail,alert.links);
 }
 }
+const prayerSlot=Math.floor(Date.now()/43200000);
+add('prayer',dataState.settings.alerts.enabledTypes?.prayer===true,'Time to pray',`${prayerSlot%2?'12:00':'00:00'} TCT · Visit the Church to pray.`,[['Church','https://www.torn.com/church.php']],{notificationKey:'prayer:'+prayerSlot});
 add('timer24', timerEnd > 0 && timerEnd <= Date.now(), '24-hour timer finished', 'Your countdown has finished. Dismiss it or start another timer.');
 add('drugCooldown', drug === 0, 'Drug cooldown is clear', 'You can take a drug now.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
 add('medicalCooldown', medical === 0, 'Medical cooldown is clear', 'Fill a blood bag or use medical supplies.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
@@ -878,11 +913,16 @@ showFallbackSystemAlert(alert, title, text, href);
 }
 function reconcileAlertNotifications(snapshot) {
 const active = alertRows(snapshot);
-const currentIds = active.map(alert => alert.id);
+const currentIds = active.map(alert => alert.notificationKey || alert.id);
 const prior = dataState.caches.alertNotificationIds;
 if (Array.isArray(prior)) {
 const priorIds = new Set(prior.map(String));
-active.filter(alert => !priorIds.has(alert.id)).forEach(showSystemAlert);
+active.filter(alert => alert.id!=='prayer'&&!priorIds.has(alert.notificationKey||alert.id)).forEach(showSystemAlert);
+}
+const prayer=active.find(alert=>alert.id==='prayer');
+if(prayer&&dataState.settings.alerts.lastPrayerKey!==prayer.notificationKey){
+ dataState.settings.alerts.lastPrayerKey=prayer.notificationKey;
+ showSystemAlert(prayer);
 }
 dataState.caches.alertNotificationIds = currentIds;
 updateAlertIndicator(active.length, active);
@@ -990,7 +1030,7 @@ ${crimes&&activePdaCrime==='hustling'?`<label><input class="slink-switch" role="
 ${crimes&&activePdaCrime==='scamming'?`<label><input class="slink-switch" role="switch" type="checkbox" data-scamming-helper-enabled ${dataState.settings.alerts.scammingHelperEnabled===true?'checked':''}> Show Scamming guidance in Torn</label><p>Shows the current tile, Torn’s visible landing range, and whether Capitalize is available. Never sends a reply.</p>`:''}
 ${crimes&&PDA_CRIME_GUIDES[activePdaCrime]?'<p class="slink-crime-guide">'+PDA_CRIME_GUIDES[activePdaCrime]+'</p>':''}
 ${!crimes||activePdaCrime==='uniques'?alertSettingsHtml(crimes):''}
-<div class="alert-list">${alerts.length ? alerts.map(alert => `<article class="alert" data-halloween-kind="${escapeHtml(globalThis.SLINK_HALLOWEEN_THEME?.alertKind(alert.id)||'')}" data-naughty-refill="${alert.id==='energyRefill'?'energy':alert.id==='nerveRefill'?'nerve':''}" data-naughty-alert="${escapeHtml(globalThis.SLINK_CHRISTMAS_THEME?.alertKind(alert.id)||'')}"><div><strong>${escapeHtml(alert.title)}</strong><span>${escapeHtml(alert.detail)}</span></div><div class="target-actions">${alert.links.map(([label, href]) => actionLink(label, href)).join('')}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="5">Snooze 5m</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="60">Snooze 1h</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="720">Snooze 12h</button></div></article>`).join('') : moduleMessage('Nothing needs your attention right now.')}</div>
+<div class="alert-list">${alerts.length ? alerts.map(alert => `<article class="alert" data-halloween-kind="${escapeHtml(globalThis.SLINK_HALLOWEEN_THEME?.alertKind(alert.id)||'')}" data-naughty-refill="${alert.id==='energyRefill'?'energy':alert.id==='nerveRefill'?'nerve':''}" data-naughty-alert="${escapeHtml(globalThis.SLINK_CHRISTMAS_THEME?.alertKind(alert.id)||'')}"><div><strong>${escapeHtml(alert.title)}</strong><span>${escapeHtml(alert.detail)}</span></div><div class="target-actions">${alert.links.map(([label, href]) => actionLink(label, href)).join('')}${alert.id==='prayer'?'<button type="button" data-action="snooze-alert" data-alert-id="prayer" data-prayed>Prayed</button>':''}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="5">Snooze 5m</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="60">Snooze 1h</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="720">Snooze 12h</button></div></article>`).join('') : moduleMessage('Nothing needs your attention right now.')}</div>
 </article></div>`;
 globalThis.SLINK_CANDY_THEME?.refresh(host);
 globalThis.SLINK_HALLOWEEN_THEME?.refresh(host);
@@ -1070,6 +1110,17 @@ cityShops
 };
 current.error = [cityError ? `City item reminder: ${cityError}` : '',
 tradeUpdates && (tradeEventsUnavailable || !events) ? 'Trade updates are unavailable. Personal events require a Limited or higher Torn API key.' : ''].filter(Boolean).join(' · ');
+// Keep optional award lookups independent of the normal alert refresh.
+const prayerBefore=dataState.settings.alerts.enabledTypes.prayer;
+const checkedBefore=dataState.settings.alerts.prayerCheckedAt;
+void refreshPrayerDefault().then(()=>{
+ if(dataState.settings.monitoring.alerts===false||!pdaDomActive())return;
+ if(prayerBefore!==dataState.settings.alerts.enabledTypes.prayer||checkedBefore!==dataState.settings.alerts.prayerCheckedAt){
+  reconcileAlertNotifications(current.data);
+  writeDataState();
+  renderAlerts();
+ }
+}).catch(()=>{});
 endStackIfSpent(current.data);
 reconcileAlertNotifications(current.data);
 writeDataState();

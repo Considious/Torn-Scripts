@@ -1252,7 +1252,13 @@
     doc.addEventListener('visibilitychange',onVisibility,{signal});
     motion.addEventListener('change',()=>{sync();stop();paint();idle();},{signal});
     sync();
-    return Object.freeze({sync,observe,react,reactChristmas,updateContext,onVisibility,destroy(){controller.abort();tester?.remove();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
+    function answerBall(line){
+      if(!entry||!visible()||host.hidden||jack.hidden||signal.aborted)return '';
+      // The dock clips artwork, so the tool presents the attributed speech bubble.
+      if(!dock)showLine(line);
+      return entry.name;
+    }
+    return Object.freeze({answerBall,sync,observe,react,reactChristmas,updateContext,onVisibility,destroy(){controller.abort();tester?.remove();chatObserver?.disconnect();stop();stopVoice();releaseArtwork();global.cancelAnimationFrame(safetyFrame);global.clearTimeout(timer);global.clearTimeout(speechTimer);if(dock)dock.hidden=true;host.remove();panel.remove();}});
   }
   function efficiencyRows(rows, stackMode = false) {
     const categories={energyFull:'energy_full',nerveFull:'nerve_high',energyRefill:'energy_high',nerveRefill:'nerve_high',drugCooldown:'cooldown_ready',medicalCooldown:'cooldown_ready',boosterCooldown:'cooldown_ready'};

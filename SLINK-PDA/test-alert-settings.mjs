@@ -25,7 +25,7 @@ const context = {};
 vm.createContext(context);
 vm.runInContext(core.slice(start, end) + '\nthis.alerts={PDA_ALERT_TYPES,PDA_CITY_SHOP_TARGETS,normalizePdaAlertTypes};', context);
 const { PDA_ALERT_TYPES, PDA_CITY_SHOP_TARGETS, normalizePdaAlertTypes } = context.alerts;
-assert(PDA_ALERT_TYPES.length === 33, 'Expected all built-in and city-stock PDA alert types.');
+assert(PDA_ALERT_TYPES.length === 34, 'Expected all built-in and city-stock PDA alert types.');
 assert(PDA_CITY_SHOP_TARGETS.length === 6, 'Expected the six extension-matched city stock targets.');
 const ids = PDA_ALERT_TYPES.map(definition => definition.id);
 assert(new Set(ids).size === ids.length, 'Alert type IDs must be unique.');

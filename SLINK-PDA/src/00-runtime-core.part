@@ -131,6 +131,7 @@ const PDA_ALERT_TYPES = Object.freeze([
 { id:'stockBenefits', label:'Stock benefit ready', group:'Benefits' },
 { id:'playerAddiction', label:'Player addiction', group:'Benefits' },
 { id:'googlePlayPoints', label:'Weekly Google Play Points', group:'Reminders' },
+{ id:'prayer', label:'Prayer · 00:00 and 12:00 TCT', group:'Reminders', defaultEnabled:false },
 { id:'timer24', label:'24-hour timer finished', group:'Reminders' },
 { id:'searchCashUnique', crimeId:1, label:'Search for Cash unique windows', group:'Crime uniques', mode:'live' },
 { id:'bootleggingUniques', crimeId:2, label:'Bootlegging unique progress', group:'Crime uniques', mode:'tracking' },

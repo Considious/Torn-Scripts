@@ -9,7 +9,7 @@ const settings = { stackModeSince:now, snoozedUntil:{}, timer24EndsAt:0 };
 const notifications = [];
 const context = vm.createContext({
   Date:{ now:() => now },
-  dataState:{ settings:{ alerts:settings }, caches:{ alertNotificationIds:[] } },
+  dataState:{ settings:{ alerts:settings, monitoring:{} }, caches:{ alertNotificationIds:[] } },
   WEEK_MS:7 * 86_400_000,
   utcDay:() => Math.floor(now / 86_400_000),
   number:String, duration:String,
@@ -56,3 +56,56 @@ assert(context.alertRows(freshCooldown).some(a => a.id === 'boosterCooldown'), '
 assert(!context.alertRows({ at:now, body:{ cooldowns:{ booster:3600 } } }).some(a => a.id === 'boosterCooldown'), 'A positive Torn cooldown must not alert.');
 assert(!context.alertRows({ at:now - 11 * 60_000, body:{ cooldowns:{ booster:0 } } }).some(a => a.id === 'boosterCooldown'), 'A stale cached zero must not claim a booster is ready.');
 console.log('PDA fresh-energy transitions, alert rearming, cooldown freshness, independent timer and notification deduplication passed.');
+
+for(const name of ['forgivenAward','applyPrayerDefault'])vm.runInContext(extract(name),context);
+settings.enabledTypes={prayer:false};
+const catalog={honors:[{name:'Forgiven',id:41}]};
+context.applyPrayerDefault({catalog,player:{}},now);
+assert.equal(settings.enabledTypes.prayer,false);
+context.applyPrayerDefault({catalog,player:{honors:[]}},now);
+assert.equal(settings.enabledTypes.prayer,true);
+const midnight=(Math.floor(now/86400000)+1)*86400000;
+const count=()=>notifications.filter(id=>id==='prayer').length;
+for(const [time,expected] of [[midnight,1],[midnight+43199999,1],[midnight+43200000,2],[midnight+86400000,3]]){
+ now=time;
+ context.reconcileAlertNotifications(null);
+ context.reconcileAlertNotifications(null);
+ assert.equal(count(),expected);
+}
+context.applyPrayerDefault({catalog,player:{honors:[{id:41}]}},now);
+assert.equal(settings.enabledTypes.prayer,false);
+settings.prayerManual=true;
+context.applyPrayerDefault({catalog,player:{honors:[]}},now);
+assert.equal(settings.enabledTypes.prayer,false);
+now+=43200000;
+context.reconcileAlertNotifications(null);
+assert.equal(count(),3);
+settings.enabledTypes.prayer=true;
+context.applyPrayerDefault({catalog,player:{honors:[41]}},now);
+context.reconcileAlertNotifications(null);
+assert.equal(count(),4);
+console.log('Prayer defaults, completion, manual overrides and 00/12 UTC windows passed.');
+const shell=fs.readFileSync(new URL('./src/90-shell-bootstrap.part',import.meta.url),'utf8');
+const pin=shell.slice(shell.indexOf("if (action === 'pin-merit')"),shell.indexOf("if (action === 'merit-page')"));
+context.dataState.settings.merits={pinned:[]};
+context.moduleState={merits:{data:{data:{player:{honors:[]},catalog}}}};
+context.action='pin-merit';
+context.event={target:{closest:()=>({dataset:{meritKey:'honor:41'}})}};
+context.savePdaChanges=async()=>{};
+context.renderMerits=()=>{};
+settings.enabledTypes.prayer=false;
+settings.snoozedUntil.prayer=now+60000;
+await vm.runInContext('(async()=>{'+pin+'})()',context);
+assert.equal(settings.enabledTypes.prayer,true);
+assert.equal(settings.prayerManual,false);
+assert.equal(settings.snoozedUntil.prayer,undefined);
+const snooze=shell.slice(shell.indexOf("if (action === 'snooze-alert')"),shell.indexOf("if (action === 'hide-city-until-reset')"));
+context.action='snooze-alert';
+context.moduleState.alerts={};
+context.renderAlerts=()=>{};
+context.event={target:{closest:()=>({dataset:{alertId:'prayer'},hasAttribute:name=>name==='data-prayed'})}};
+await vm.runInContext('(async()=>{'+snooze+'})()',context);
+assert.equal(settings.snoozedUntil.prayer,(Math.floor(now/43200000)+1)*43200000);
+assert(!context.alertRows(null).some(a=>a.id==='prayer'));
+now=settings.snoozedUntil.prayer;
+assert(context.alertRows(null).some(a=>a.id==='prayer'));

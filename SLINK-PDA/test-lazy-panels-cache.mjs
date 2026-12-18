@@ -42,7 +42,7 @@ const view=vm.createContext({
   global:{setTimeout(){}},host:{style:{setProperty:(key,value)=>{effects[key]=value;}},removeAttribute(){}},
   SLINK_THEME_APPEARANCE:{attach:()=>({bind(){contrastBinds++;}})},
   launcher:{dataset:{},style:{setProperty(){}},setAttribute(){},querySelector:()=>({}),focus(){}},
-  pdaCompanion:null,syncPdaChatButtonVisibility(){},syncPanelLayoutSetting(){},lockTornScroll(){},unlockTornScroll(){},selectPage(){},loadActiveModule(){},clampLauncher(){},
+  pdaChainWatcher:{sync(){}},closeHeaderTools(){},pdaCompanion:null,syncPdaChatButtonVisibility(){},syncPanelLayoutSetting(){},lockTornScroll(){},unlockTornScroll(){},selectPage(){},loadActiveModule(){},clampLauncher(){},
   syncPdaMuggingScores(){},applyPermissionGates(){},renderAlerts(){},syncThemeHealthAssets(){},renderAccess(){},
   renderLeveling(){},renderBounties(){},renderMugging(){},renderTargetList(){},renderWar(){},renderStats(){},
   renderMarket(){},renderMerits(){},renderDollarBazaars(){},renderRacing(){},renderCompany(){},renderMuseums(){},PDA_ABROAD:{render(){}},

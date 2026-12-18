@@ -52,6 +52,23 @@ try{
      notice:!!host.shadowRoot?.querySelector('[data-recovery-notice]')};
    });
    assert.deepEqual(result,{backend:'read-only',ready:'true',open:true,writes:[],unchanged:true,rejected:true,notice:true});
+   await page.setViewportSize({width:320,height:640});
+   const header=page.locator('.topbar');
+   const card=page.locator('.pocket-card');
+   await header.locator('[data-tool=calc]').click({timeout:3000});
+   const calc=async sequence=>{
+    for(const key of sequence)await card.getByRole('button',{name:key,exact:true}).click({timeout:2000});
+    return card.locator('output').textContent();
+   };
+   assert.equal(await calc(['1','2','÷','3','=']),'4');
+   assert.equal(await calc(['÷','0','=']),'Error');
+   assert.equal(await calc(['AC','0','.','1','+','0','.','2','=']),'0.3');
+   await header.locator('[data-tool=ball]').click({timeout:3000});
+   await card.getByText('Ask the 8 Ball').click({timeout:2000});
+   assert.doesNotMatch(await card.locator('output').textContent(),/Think of/);
+   await card.getByRole('button',{name:'Close tool'}).click({timeout:2000});
+   assert.equal(await card.isVisible(),false);
+   assert.equal(await header.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
    assert.deepEqual(errors,[]);
    console.log(mode,'read-only dashboard opened, recovery copy intact, no persistence');
   }finally{if(errors.length)console.error(errors.slice(0,4));await page.close();}
