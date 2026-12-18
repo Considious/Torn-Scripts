@@ -69,6 +69,28 @@ try{
    await card.getByRole('button',{name:'Close tool'}).click({timeout:2000});
    assert.equal(await card.isVisible(),false);
    assert.equal(await header.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+   await page.evaluate(()=>{
+    SLINK_PDA_DASHBOARD.close();
+    const wheel=SLINK_QUICK_WHEEL.create({document,...SLINK_PDA_PLUGIN_API.quickWheel});
+    wheel.update(SLINK_QOL.normalize({wheel:{enabled:true,slots:[
+     {type:'module',target:'calculator'},
+     {type:'wheel',name:'Tools',slots:[{type:'module',target:'magic-8-ball'}]}
+    ]}}),true);
+   });
+   const launch=page.locator('.qw-launch:visible');
+   const slot=n=>page.locator('.qw-dialog[open] [data-qw-slot="'+n+'"]');
+   await launch.click({timeout:2500});
+   await slot(1).click({timeout:2500});
+   await card.waitFor({state:'visible',timeout:2500});
+   assert.equal(await card.getAttribute('aria-label'),'Calculator');
+   assert.equal(await calc(['2','+','3','=']),'5');
+   await page.evaluate(()=>SLINK_PDA_DASHBOARD.close());
+   await launch.click({timeout:2500});
+   await slot(2).click({timeout:2500});
+   await slot(1).click({timeout:2500});
+   await page.locator('.pocket-card[aria-label="Magic 8 Ball"]').waitFor({timeout:2500});
+   await card.getByText('Ask the 8 Ball').click({timeout:2000});
+   assert.doesNotMatch(await card.locator('output').textContent(),/Think of/);
    assert.deepEqual(errors,[]);
    console.log(mode,'read-only dashboard opened, recovery copy intact, no persistence');
   }finally{if(errors.length)console.error(errors.slice(0,4));await page.close();}

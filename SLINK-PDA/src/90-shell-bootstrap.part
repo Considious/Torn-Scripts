@@ -686,10 +686,10 @@ function installHeaderTools(){
   card.querySelector('output').textContent=answer;
   card.querySelector('output').classList.toggle('pocket-speech',Boolean(speaker));
  }
- for(const button of buttons)button.onclick=()=>{
-  const same=button===active;
+ for(const button of buttons)button.onclick=()=>button===active?close():open(button);
+ function open(button){
+  if(button===active)return;
   close();
-  if(same)return;
   active=button;
   button.setAttribute('aria-expanded','true');
   const label=button.getAttribute('aria-label');
@@ -708,9 +708,9 @@ function installHeaderTools(){
  };
  overlay.addEventListener('pointerdown',event=>{if(!card.contains(event.target)&&!tools.contains(event.target))close();});
  overlay.addEventListener('keydown',event=>{if(active&&event.key==='Escape'){event.stopPropagation();close(true);}});
- return close;
+ return {close,open:id=>open(buttons.find(button=>button.dataset.tool===id))};
 }
-const closeHeaderTools=installHeaderTools();
+const {close:closeHeaderTools,open:openHeaderTool}=installHeaderTools();
 
 try{pdaCompanion=global.SLINK_COMPANIONS?.create({
 allowed:scope=>hasThemeScope(scope),getTheme:()=>host.dataset.theme,open:openDashboard,
@@ -2533,6 +2533,12 @@ quickWheel:Object.freeze({
   themeRoot:()=>shadow,
   loadCatalog:()=>requestJson('https://assets.sharedliveintelligencenetwork.app/api/assets/stickers/catalog-v2.json',{timeout:8000}),
   openModule(id){
+    if(id==='calculator'||id==='magic-8-ball'){
+      if(overlay.hidden)openDashboard();
+      // Let the modal wheel close and dashboard focus settle before focusing the tool.
+      global.setTimeout(()=>{if(!overlay.hidden)openHeaderTool(id==='calculator'?'calc':'ball');},0);
+      return;
+    }
     const tab=id==='page-tools'?'pageTools':id;
     if(!canAccessModule(tab))throw Error('This SLINK module is unavailable on your account.');
     const page=tab==='war'?'combat':tab==='market'?'efficiency':'quality-of-life';

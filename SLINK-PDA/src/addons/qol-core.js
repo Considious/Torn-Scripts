@@ -17,7 +17,7 @@
   function safeUrl(value){try{const u=new URL(String(value||''),'https://www.torn.com');return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:null;}catch{return null;}}
   const wheelModules = Object.freeze({
     'page-tools':'Page tools', war:'War', market:'Market', racing:'Racing',
-    museums:'Museums', company:'Company', chat:'Chat'
+    museums:'Museums', company:'Company', chat:'Chat', calculator:'Calculator', 'magic-8-ball':'Magic 8 Ball'
   });
   const wheelLocations = Object.freeze({
     '/index.php':'Home', '/item.php':'Items', '/city.php':'City', '/properties.php':'Properties',

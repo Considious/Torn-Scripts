@@ -31,4 +31,13 @@ check(()=>assert.equal(Q.normalize({favorites:[{id:'points-energy',source:'inven
 check(()=>assert.equal(Q.move(s.favorites,'armory:206',-1,Q.favoriteKey)[0].source,'armory'));
 check(()=>assert.equal(Q.catalog({items:{1:{name:'Test',market_value:123}}})[0].price,123));
 check(()=>assert.equal(Q.catalog({items:Q.catalog({items:{1:{name:'Test',market_value:123}}})})[0].price,123));
+check(()=>{
+ const module=target=>({type:'module',target});
+ const wheel=Q.normalizeWheel({enabled:true,slots:[module('war'),module('calculator'),{type:'wheel',slots:[module('magic-8-ball')]}]});
+ assert.equal(wheel.slots[0].target,'war');
+ assert.equal(Q.wheelModules[wheel.slots[1].target],'Calculator');
+ assert.equal(Q.wheelModules[wheel.slots[2].slots[0].target],'Magic 8 Ball');
+ assert.deepEqual(Q.normalizeWheel(wheel),wheel);
+ assert.ok(Q.normalizeWheel().slots.every(slot=>slot===null));
+});
 console.log(checks+' core checks passed');
