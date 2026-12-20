@@ -478,7 +478,7 @@
         if (settings.vibration) global.navigator?.vibrate?.(90);
       }
       if (companions) {
-        const available=fresh.find(row=>C.reactionFallback('town-'+row.info.kind));
+        const available=fresh.find(row=>row.info.kind==='present')||fresh.find(row=>C.reactionFallback('town-'+row.info.kind));
         if (available) options.react?.(C.signal('town-'+available.info.kind,available.id));
       }
     }

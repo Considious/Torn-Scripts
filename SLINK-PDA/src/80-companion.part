@@ -20,6 +20,8 @@
     progress:{priority:1,cooldown:10*60_000,fallback:'alert',duration:5800,signal:true},
     celebration:{priority:2,cooldown:5*60_000,fallback:'alert',duration:4800,context:true,signal:true},
     entrance:{priority:1,cooldown:10*60_000,fallback:'alert',duration:3000,signal:true},
+    overdose:{context:true},
+    race:{context:true},
     hospital:{priority:6,cooldown:20*60_000,fallback:'alert',duration:8500,context:true},
     unread:{priority:2,cooldown:10*60_000,fallback:'alert',duration:7900,context:true},
     abroad:{priority:1,cooldown:20*60_000,fallback:'sleep',duration:5600,context:true},
@@ -651,6 +653,14 @@
           pendingContext.delete(context);
           if(initialAlert(context))try{global.sessionStorage.setItem('slink.saint-slick.active.'+context,'1');}catch{}
         }
+        if(signals.get(row.trigger)?.evidence===key.slice(row.id.length+1))signals.delete(row.trigger);
+        if(row.trigger.startsWith('alert-')){
+          for(const [source,episode] of episodes){
+            if(key!==row.id+':'+source+':'+episode.token+':'+row.trigger.at(-1))continue;
+            episode.stage=Number(row.trigger.at(-1));
+            try{global.sessionStorage.setItem('slink.saint-slick.episode.'+source,JSON.stringify(episode));}catch{}
+          }
+        }
         saintSeen.add(key);
         if(saintSeen.size>96)saintSeen.delete(saintSeen.values().next().value);
         try{global.sessionStorage.setItem('slink.saint-slick.events',JSON.stringify([...saintSeen]));}catch{}
@@ -838,10 +848,12 @@
       if(root)updateContext({unread:chatIndicator().count>=2});
       else if(entry?.saint)pendingContext.delete('unread');
     }
-    function initialAlert(event){return ['fullEnergy','fullNerve','unread'].includes(event);}
+    function initialAlert(event){return ['overdose','hospital','cash','fullEnergy','fullNerve','unread','abroad','race'].includes(event);}
     function updateContext(values){
+      if(entry?.saint&&values?.overdose)values={...values,hospital:false};
       for(const [event,active] of Object.entries(values||{})){
         if(!reactionRules[event]?.context||typeof active!=='boolean')continue;
+        if((event==='race'||event==='overdose')&&!entry?.saint)continue;
         const known=contextStates.has(event);
         if(contextStates.get(event)===active)continue;
         contextStates.set(event,active);
@@ -856,17 +868,32 @@
       }
       dispatchContext();
     }
+    // Keep one short-lived, confirmed event of each kind while the stage is busy.
+    const signals=new Map();
+    function signalSaint(event,evidence){
+      const id=saint.events[event],row=saint.registry[id];
+      if(!id||!saintReady(row)||reduced()||settings.alerts==='silent'||
+          settings.alerts==='minimal'||saintSeen.has(id+':'+evidence))return false;
+      if(!signals.has(event))signals.set(event,{id,evidence,until:Date.now()+120_000});
+      dispatchContext();
+      return true;
+    }
     function dispatchContext(){
       if(!canReact()||settings.alerts==='silent'||approachingChat)return;
       if(entry.saint){
-        for(const event of ['hospital','cash','fullEnergy','fullNerve','unread','abroad']){
+        for(const event of ['overdose','hospital','cash','fullEnergy','fullNerve','unread','abroad','race']){
           if(!pendingContext.has(event))continue;
           const id=saint.events[event],row=saint.registry[id];
-          if(settings.alerts==='minimal'&&event!=='hospital'||reduced()||!saintReady(row)){
+          if(settings.alerts==='minimal'&&!['hospital','overdose'].includes(event)||reduced()||!saintReady(row)){
             pendingContext.delete(event);continue;
           }
           if(reaction?.priority>=row.priority||saintRequest?.row.priority>=row.priority&&Date.now()<=saintRequest.until)continue;
           if(requestSaint(id,event+':'+Date.now(),null,false,event))return true;
+        }
+        for(const [event,{id,evidence,until}] of signals){
+          if(until<Date.now()||settings.alerts==='minimal'||reduced()||saintSeen.has(id+':'+evidence)){
+            signals.delete(event);
+          }else if(requestSaint(id,evidence))return true;
         }
         return false;
       }
@@ -1091,6 +1118,7 @@
       field('size').value=['small','normal','large'].includes(settings.size)?settings.size:'normal';
       updateSize();
       if(entry===next&&initialized){onVisibility();return;}
+      signals.clear();
       stop();clearSpeech();chatObserver?.disconnect();observedChat=null;global.clearTimeout(timer);timer=0;pending=null;outstanding.clear();reactionTimes.clear();idleBag=[];queuedVictory=null;woke=false;rapid=false;routeKey=undefined;preferred=null;initialized=true;entry=next;art=null;saintRequest=null;boop=null;sleeping=false;releaseArtwork();host.hidden=true;moveToDock(null);
       if(!entry)return;
       jack.setAttribute('aria-label',entry.name+' — Open SLINK. Drag to move.');
@@ -1110,16 +1138,59 @@
       };
       image.src=asset(entry);
     }
+    // One escalation per stage for a continuous group of ignored reminders.
+    // Only observed reminders advance. Clear on dismissal, snooze or replacement.
+    const episodes=new Map();
+    function escalate(source,rows,now){
+      const storageKey='slink.saint-slick.episode.'+source;
+      const current=new Set(rows.map(row=>String(row.id)));
+      let episode=episodes.get(source);
+      if(!episodes.has(source))try{episode=JSON.parse(global.sessionStorage.getItem(storageKey));}catch{}
+      // Keep only the original reminders that have remained active throughout.
+      // A newly added reminder must never inherit an older reminder's stage.
+      const continuous=Array.isArray(episode?.ids)&&episode.start<=now&&episode.last>=now-15*60_000
+        ?episode.ids.filter(id=>current.has(id)):[];
+      if(!continuous.length&&episode){
+        if(saintRequest?.key.includes(':'+source+':'+episode.token+':'))saintRequest=null;
+        episodes.delete(source);
+        try{global.sessionStorage.removeItem(storageKey);}catch{}
+        episode=null;
+      }
+      if(!current.size)return;
+      if(!episode)episode={start:now,token:global.crypto.randomUUID(),ids:[...current],stage:1};
+      if(!episode.last||continuous.length!==episode.ids.length||now-episode.last>=30_000){
+        if(continuous.length)episode.ids=continuous;
+        episode.last=now;
+        try{global.sessionStorage.setItem(storageKey,JSON.stringify(episode));}catch{}
+      }
+      episodes.set(source,episode);
+      const stage=Math.min(4,1+Math.floor((now-episode.start)/180_000));
+      if(stage<=episode.stage||!canReact()||sleeping||reduced())return;
+      const id=saint.events['alert-'+stage],evidence=source+':'+episode.token+':'+stage;
+      if(!saintSeen.has(id+':'+evidence))requestSaint(id,evidence);
+    }
     function observe(source,rows){
       if(!Array.isArray(rows))return;
       const byId=new Map(rows.filter(row=>row?.id).map(row=>[String(row.id),row])),before=samples.get(source);
       samples.set(source,byId);
-      if(source==='efficiency')updateContext({fullEnergy:rows.some(row=>row?.category==='energy_full'),fullNerve:rows.some(row=>row?.id==='nerveFull')});
-      if(!before||!entry)return;
+      if(source==='efficiency')updateContext({
+        fullEnergy:rows.some(row=>row?.category==='energy_full'),
+        fullNerve:byId.has('nerveFull'),
+        race:byId.has('raceOrFly')
+      });
+      if(!entry||(!before&&!entry.saint))return;
       const now=Date.now(), mode=settings.alerts||'important';
+      if(entry.saint&&(mode==='minimal'||mode==='silent'||reduced())){
+        escalate(source,[],now);return;
+      }
       if(mode==='silent'||!visible())return;
       const included=row=>row?.id&&(mode==='all'||row.important&&(mode!=='minimal'||row.critical));
       if(entry.saint){
+        if(!rows.some(row=>Number.isInteger(row?.stage))){
+          escalate(source,rows.filter(included),now);
+          return;
+        }
+        if(!before)return;
         const escalations=rows.filter(row=>included(row)&&[2,3,4].includes(row.stage)&&
           before.has(String(row.id))&&row.stage>(before.get(String(row.id))?.stage||1));
         const highest=escalations.sort((a,b)=>b.stage-a.stage)[0];
@@ -1172,6 +1243,7 @@
     function react(event,id){
       if(entry?.saint){
         if(typeof id!=='string'&&typeof id!=='number'||!String(id).trim()||settings.alerts==='minimal')return false;
+        if(event==='victory'||event==='defeat')return signalSaint(event,String(id));
         return requestSaint(saint.events[event],String(id));
       }
       id=String(id);
@@ -1228,6 +1300,8 @@
     function reactChristmas(signal){
       if(entry?.saint){
         if(!signal?.id||settings.alerts==='minimal')return false;
+        if(['town-entry','town-present','dump-search-streak'].includes(signal.event))
+          return signalSaint(signal.event,String(signal.id));
         return requestSaint(saint.events[signal.event],String(signal.id));
       }
       const fallback=global.SLINK_CHRISTMAS?.reactionFallback(signal?.event);
@@ -1241,7 +1315,13 @@
       if(christmasEvidence.size>128)christmasEvidence.delete(christmasEvidence.values().next().value);
       return true;
     }
-    function acknowledge(){pending=null;saintRequest=null;outstanding.clear();clearSpeech();}
+    function acknowledge(){
+      if(entry?.saint){
+        signals.clear();
+        for(const source of episodes.keys())escalate(source,[],Date.now());
+      }
+      pending=null;saintRequest=null;outstanding.clear();clearSpeech();
+    }
     panel.addEventListener('change',event=>{
       const name=event.target.dataset.pref;if(!name)return;
       settings[name]=event.target.type==='checkbox'?event.target.checked:event.target.value;
@@ -1349,7 +1429,12 @@
   }
   function profileContext(profile){
     const state=String(profile?.status?.state||'').trim().toLowerCase();
-    return state?{hospital:state==='hospital'||state==='hospitalized',abroad:state==='abroad'||state==='traveling'||state==='travelling'}:{};
+    if(!state)return {};
+    const hospital=state==='hospital'||state==='hospitalized';
+    const status=profile.status;
+    const overdose=hospital&&(status.overdose===true||[status.description,status.details].some(
+      text=>typeof text==='string'&&/\boverdosed?\b/i.test(text)));
+    return {hospital,overdose,abroad:['abroad','traveling','travelling'].includes(state)};
   }
   function cashContext(amount){
     if(amount==null||amount==='')return {};
