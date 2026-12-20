@@ -53,6 +53,7 @@
     fields.append(button('Reset',()=>{for(const {type,n} of inputs){if(type==='check')n.checked=false;else n.value='';}try{localStorage.removeItem(key);}catch{}apply();}),
       button('Save preset',()=>{try{localStorage.setItem(key,JSON.stringify(Object.fromEntries(inputs.map(({type,n,label})=>[label,type==='check'?n.checked:n.value]))));status.textContent='Preset saved.';}catch{status.textContent='Could not save the preset on this device.';}}),status);
     box.append(make('summary',spec.title),fields);globalThis.SLINK_TORN_COMPONENTS?.card(box);root.before(box);
+    globalThis.SLINK_HELP?.nativeEntry(box,kind==='war'?'page-tools.roster':kind==='races'?'page-tools.races':'page-tools.auctions');
     if(kind==='war')g.SLINK_FACTION_CSV?.attach(box,{name:'Export visible war roster',file:'slink-ranked-war-roster.csv',produce:()=>root.isConnected?g.SLINK_FACTION_CSV.native(root,true):''});
     if(!sheet.isConnected)document.head.append(sheet);
     let marked=new Set();
@@ -94,6 +95,7 @@
       }
       status.textContent=' '+used.toLocaleString()+' units suggested from displayed sales and free storage. Enter and review the order in Torn.';
     }),status);
+    globalThis.SLINK_HELP?.nativeEntry(box,'page-tools.orders');
     (root.querySelector('.stock-list')||root.firstElementChild)?.before(box);
     const observer=new MutationObserver(records=>{
       if(notes.size&&records.some(r=>!box.contains(r.target)&&!(r.type==='childList'&&[...r.addedNodes,...r.removedNodes].every(n=>n.matches?.('[data-slink-stock-suggestion]'))))){
@@ -137,6 +139,7 @@
       try{localStorage.setItem(key,ids);field.defaultValue=field.value=ids;void update();}catch{status.textContent='Could not save allied factions on this device.';}
     }));
     root.append(box);void update();
+    globalThis.SLINK_HELP?.nativeEntry(box,'page-tools.friendly');
     return {root,box,update,dispose(){revision++;box.remove();}};
   }
   function findRoot(){

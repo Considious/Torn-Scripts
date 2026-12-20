@@ -231,6 +231,7 @@
     tradeTools=element('div');
     tradeTools.hidden=true;
     panel.append(element('summary','SLINK Stocks'),summary,picker,controls,search,ownership,savePreset,resetFilters,status,recommendations,tradeTools,style);
+    globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.bank');
     root.before(panel);
     refreshDisplay();
     observeRoot();

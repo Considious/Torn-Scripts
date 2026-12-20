@@ -320,6 +320,7 @@
         const key=JSON.stringify([job.name,job.scenario,plan]);
         if(entry.renderedKey!==key){
           entry.card.replaceChildren(ledger.render(job,plan));entry.renderedKey=key;
+          globalThis.SLINK_HELP?.nativeEntry(entry.card,'efficiency.crimes.arson');
           entry.live=doc.createElement('div');entry.live.style.cssText='font:11px/1.35 system-ui;padding:7px 10px;border-top:1px solid #8885';entry.card.append(entry.live);
         }
         const material=ledger.material(job.selected);

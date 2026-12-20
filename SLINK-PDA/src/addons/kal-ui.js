@@ -56,6 +56,7 @@
       @media(max-width:600px){#slink-kal-panel .slink-kal-groups{grid-template-columns:minmax(0,1fr)}#slink-kal-panel .slink-kal-header{align-items:flex-start}#slink-kal-panel button{min-height:40px}}
     `;
     const header=element(doc,'header');header.className='slink-kal-header';header.append(element(doc,'h3','SLINK · KAL Loadout Information'));
+    globalThis.SLINK_HELP?.nativeEntry(header,'access.kal');
     const controls=element(doc,'nav');controls.className='slink-kal-controls';controls.setAttribute('aria-label','Equipment history');header.append(controls);
     const status=element(doc,'p');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     const actions=element(doc,'div');actions.className='slink-kal-actions';const cards=element(doc,'div');cards.className='slink-kal-groups';

@@ -66,6 +66,7 @@
       label.append(input);
       result=el('p');result.setAttribute('role','status');
       panel.append(el('strong','SLINK Rehab guide'),label,result,el('p','Compare fewer sessions if you’re comfortable leaving some addiction. Effectiveness can decline with repeat use. Check Torn’s final quote; SLINK does not change the slider or buy sessions.'));
+      globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.rehab');
       anchor.after(panel);
     }
     render();

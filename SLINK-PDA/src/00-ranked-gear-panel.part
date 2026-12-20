@@ -133,6 +133,7 @@
    [data-slink-ranked-gear] button:disabled{opacity:.6}
   `;
   add(panel,'summary','Ranked Gear');
+  globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.sales');
   const intro=add(panel,'p','Completed Torn sales and Weaver’s observed asking prices are separate. Bunker value is a scrap equivalent, not a sale estimate.');
   intro.className='muted';
   const nav=add(panel,'div');nav.className='target-actions';

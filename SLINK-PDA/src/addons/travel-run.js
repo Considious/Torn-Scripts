@@ -348,6 +348,7 @@
     const next=get('next'),skip=get('skip'),edit=get('edit'),status=get('status'),open=get('open');
     let compact=read('localStorage',key+'.compact')===true;
     const compactButton=get('compact'),details=get('run-details');
+    globalThis.SLINK_HELP?.nativeEntry(details,'qol.travel-run');
     function paintCompact(){
       details.hidden=compact;
       compactButton.textContent=compact?'Expand Travel Run':'Collapse';

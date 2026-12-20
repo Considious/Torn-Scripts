@@ -29,6 +29,7 @@
     const box=make('details'),heading=make('summary','SLINK Gym progress'),progress=make('p'),gyms=make('ul');globalThis.SLINK_TORN_COMPONENTS?.card(box);
     
     box.append(heading,progress,gyms,make('small','Based on the stats and gym information Torn shows on this page. Torn makes the final eligibility decision.'));
+    globalThis.SLINK_HELP?.nativeEntry(box,'page-tools.gym');
     const anchor=root.querySelector('[class*="notificationText__"]')?.closest('[class*="notification__"]');
     if(anchor)anchor.after(box);else root.prepend(box);
     let previous='';

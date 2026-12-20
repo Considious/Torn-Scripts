@@ -46,6 +46,7 @@
       const style=el('style','#map.slink-city-highlight .city-item:not(.tt-city-item-overlay){outline:2px solid #f8cf43;outline-offset:2px;border-radius:50%}.slink-city-dot{pointer-events:none!important}');
       status=el('p');
       panel.append(el('strong','SLINK City items'),el('br'),label,status,details,style);
+      globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.city');
       node.before(panel);
       observer=new MutationObserver(schedule);observer.observe(node,{childList:true,subtree:true,attributes:true,attributeFilter:['data-id','title','aria-label']});
     }

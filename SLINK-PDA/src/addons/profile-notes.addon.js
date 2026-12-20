@@ -39,6 +39,7 @@
     const button=el('button','Save note');button.type='button';button.disabled=true;
     const status=el('p','Loading…');status.setAttribute('role','status');
     node.append(title,el('p','Only saved on this device. Clear the text and save to remove your note.'),label,button,status);
+    globalThis.SLINK_HELP?.nativeEntry(node,'page-tools.notes');
     const instance={target,node,account:null};panel=instance;host.prepend(node);
     let account=null,saved='';
     const current=()=>seq===revision&&node.isConnected&&id()===target;

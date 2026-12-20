@@ -72,6 +72,7 @@
     market.disabled=true;
     bar.append(load,labelled('Property',type),labelled('Lease days (optional)',days),labelled('Minimum happiness (optional)',happy),market);
     panel.append(el('summary','SLINK rental comparison'),bar,status,results);
+    globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.rental');
     const tabs=root.querySelector('.properties-tabs');if(tabs)tabs.after(panel);else root.prepend(panel);
     return {root,panel};
   }

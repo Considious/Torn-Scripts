@@ -160,6 +160,7 @@
     box.ontoggle=()=>{if(box.open){observer.observe(root,{childList:true,subtree:true,attributes:true,attributeFilter:['class','href','aria-disabled','data-armoryid','data-itemid']});schedule();}else clear();};
     bar.append(search,onlyLabel,mode,recall,btn('Reset filter',()=>{search.value='';only.checked=false;update();}));
     box.append(make('summary','Armory filter & recaller'),bar,status,manager);
+    globalThis.SLINK_HELP?.nativeEntry(box,'officers.recall');
     if(!style.isConnected)document.head.append(style);
     root.prepend(box);paintMembers();
     return {root,box,owner:prefs.owner,dispose(){clear();box.remove();},schedule};

@@ -164,6 +164,7 @@
     role.addEventListener('change',()=>{selected=role.value;schedule();});
     if(!faction)selected='';
     controls.append(...(nativeControls?[]:[search,activity]),...(faction?[role]:[]),...(faction||abroad?[state]:[]),...(kind==='hospital'?[revive]:[]),sort,...ranges,...(faction||abroad||kind==='userlist'?[special]:[]),reset,preset,status);const header=make('div');header.className='slink-page-toolbar';header.append(make('strong',faction?'Faction member filters':'Player filters'),toggle);box.append(header,controls);controls.style.marginTop='6px';host.before(box);host.after(back);
+    globalThis.SLINK_HELP?.nativeEntry(header,'page-tools.filters');
     if(faction)globalThis.SLINK_FACTION_CSV?.attach(box,{name:'Export visible members',file:'slink-faction-members.csv',produce:()=>host.isConnected?globalThis.SLINK_FACTION_CSV.native(host,false):''});
     function clear(){for(const row of previous)row.removeAttribute(marker);previous.clear();}
     function clearSort(){
@@ -288,6 +289,7 @@
       catch{status.textContent='Could not save the preset on this device.';}
     }),status);
     const header=make('div');header.className='slink-page-toolbar';header.append(make('strong',travel?'Travel stock filters':'Shop filters'),toggle);box.append(header,fields);host.before(box);
+    globalThis.SLINK_HELP?.nativeEntry(header,'page-tools.shops');
     function clear(){for(const row of marked)row.removeAttribute(marker);marked.clear();}
     function configure(){
       fields.hidden=!active;fields.style.display=active?'flex':'none';toggle.textContent=active?'Hide item filter':'Filter items';toggle.setAttribute('aria-expanded',String(active));

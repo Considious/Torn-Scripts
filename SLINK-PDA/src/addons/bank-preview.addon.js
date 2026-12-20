@@ -50,6 +50,7 @@
       finally{refresh.disabled=false;}
     });
     section.append(create('strong','SLINK Bank comparison'),create('p','Estimates only. Torn pays interest at maturity. This does not change or submit an investment.'),label,refresh,status,details,results);
+    globalThis.SLINK_HELP?.nativeEntry(section,'page-tools.bank');
     target.prepend(section);
   }
   function sync(){

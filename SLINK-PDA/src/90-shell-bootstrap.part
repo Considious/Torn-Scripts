@@ -1202,7 +1202,11 @@ const pdaChainWatcher=global.SLINK_CHAIN_WATCHER.create({
 const helpAliases={alerts:'adhd',targetList:'target-list',stats:'player-stats',abroadStocks:'abroad-stocks',moneyProperty:'money-property',pageTools:'page-tools'};
 const pdaHelp=global.SLINK_HELP?.mount({
   root:shadow,header:overlay.querySelector('.topbar'),client:'pda',
-  has:hasScope,
+  has:hasScope,reveal:openDashboard,hide:closeDashboard,
+  onHeading(node){
+    const id=node.closest('[data-module-root]').dataset.moduleRoot;
+    return helpAliases[id]||id;
+  },
   read:()=>state.panels?.['help.welcome']===true,
   async save(){
     if(PDA_BOOTSTRAP.storageBackend==='read-only')throw Error('Read-only');
