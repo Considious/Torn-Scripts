@@ -104,3 +104,20 @@ assert.ok(observers.every(observer=>!observer.targets.has(firstInventory)),'Rele
 controller.stop();
 assert.ok(observers.every(observer=>observer.targets.size===0),'Disconnect both observers on stop');
 console.log('PDA inventory price observation follows a delayed container replacement without focus.');
+
+const updateSignals=[];
+box.SLINK_PDA_UPDATE_AVAILABLE=version=>updateSignals.push(version);
+api.clientVersion='0.4.316';
+for(const info of [
+  {schema:1,extension:{version:'1.1.0'}},
+  {schema:1,pda:{version:'0.4.316'}},
+  {schema:1,pda:{version:'0.4.315'}},
+  {schema:1,pda:{version:'bad'}},
+  {schema:1,error:'offline',pda:{version:'0.4.317'}},
+  {schema:2,pda:{version:'0.4.317'}},
+  {schema:1,pda:{version:'0.4.317'}}
+]){
+  api.releaseInfo=async()=>info;
+  assert.equal(await host.updates(),info);
+}
+assert.deepEqual(updateSignals,['0.4.317']);

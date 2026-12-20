@@ -2,6 +2,7 @@
   'use strict';
   const catalogue = new Map();
   const saint=global.SLINK_SAINT_SLICK;
+  const boing=global.SLINK_BOING;
   const clamp = (v,a,b) => Math.min(Math.max(v,a),b);
   const smooth = v => { v=clamp(v,0,1); return v*v*(3-2*v); };
   const critical = '[role="dialog"],[aria-modal="true"],dialog[open]';
@@ -31,7 +32,7 @@
     victory:{priority:5,cooldown:0,fallback:'alert',duration:3002}
   });
   function register(entry) { catalogue.set(entry.id,Object.freeze(entry)); }
-  function create({allowed,open,asset,loadArtwork,settingsParent,setSettingsAvailable,avoidElements=()=>[],dockTarget=()=>null,storage,getTheme=()=>null}) {
+  function create({allowed,open,asset,loadArtwork,settingsParent,setSettingsAvailable,avoidElements=()=>[],dockTarget=()=>null,storage,getTheme=()=>null,guestStore,guestOwner=()=>null,helpActive=()=>false}) {
     const doc=global.document, motion=global.matchMedia('(prefers-reduced-motion: reduce)'), key='slink.companions.v1';
     let settings={};
     try { storage??=global.localStorage;settings=JSON.parse(storage.getItem(key))||{}; } catch {}
@@ -66,6 +67,12 @@
       effectsField.innerHTML='<input type="checkbox" data-pref="saintEffects"> Saint Slick visual effects';
       panel.querySelector('div').append(effectsField);
     }
+    const cameoField=doc.createElement('label');
+    if(boing){
+      cameoField.innerHTML='<input type="checkbox" data-pref="cameos"> Occasional guest appearances';
+      panel.querySelector('div').append(cameoField);
+    }
+    const showGuests=boing?.previews(panel,signal);
     panel.classList.add('slink-companion-settings');
     const layoutStyle=doc.createElement('style');
     layoutStyle.textContent=`
@@ -281,8 +288,8 @@
         }
         return true;
       }
-      const animated = visible() && !reduced() && !dock && (!dragging||dragging.protectedReaction) &&
-        (!mouseOver||reaction?.saint) && !(state==='idle'&&(entry.idlePool||entry.saint&&sleeping&&id===idleId));
+      const animated = visible() && !reduced() && (!dock||reaction?.perch) && (!dragging||dragging.protectedReaction) &&
+        (!mouseOver||reaction?.saint||reaction?.boingTap) && !(state==='idle'&&(entry.idlePool||entry.saint&&sleeping&&id===idleId));
       const total = config.durations.reduce((sum, duration) => sum + duration, 0);
       const elapsed = animated ? Math.max(0,phase?.elapsed??global.performance.now() - started)/(reaction?.pace??1) : 0;
       const resting=entry?.saint&&!reaction&&id==='nap-enter';
@@ -448,6 +455,31 @@
       if(!ambientAt)scheduleAmbient();
       return Math.max(100,Math.min(ambientAt,lastInput+300_000)-Date.now());
     }
+    function guestSpot(){
+      const quiet=Date.now()-lastInput;
+      if(entry!==boing?.entry||settings.cameos===false||settings.alerts==='silent'||settings.alerts==='minimal'||
+        quiet<15000||quiet>120000||panel.open||helpActive()||reduced()||!canReact()||!doc.hasFocus()||
+        state!=='idle'||frame||reaction||pending||!speech.hidden||!spriteSheets.has('idle'))return null;
+      // Only passive landing pages. Unknown routes, dialogs and editing always win.
+      if(!['/','/index.php','/home.php'].includes(global.location.pathname)||global.location.search||global.location.hash||
+        [...doc.querySelectorAll(critical)].some(el=>el.getClientRects().length)||
+        doc.activeElement?.matches('input,select,textarea,[contenteditable]'))return null;
+      const view=bounds(),w=Math.round(width*3),h=Math.ceil(w*.4)+70;
+      if(w>view.w||h>view.h)return null;
+      const left=clamp(x+(width-w)/2,view.l,view.l+view.w-w);
+      const top=clamp(y+height-h,view.t,view.t+view.h-h);
+      if(!safeRect(left,top,w,h))return null;
+      return {left:left+'px',top:top+'px',width:w+'px'};
+    }
+    // Reuse the existing per-install companion preference record and write queue.
+    if(!guestStore&&storage)guestStore={
+      get:(id,fallback)=>settings.guestHistory?.[id]??fallback,
+      async set(id,value){
+        settings.guestHistory={...settings.guestHistory,[id]:value};
+        await storage.setItem(key,JSON.stringify(settings));
+      }
+    };
+    const guests=boing?.encounters({root:shadow,canvas,store:guestStore,owner:guestOwner,allowed,ready:guestSpot,signal});
     function idle(){
       global.clearTimeout(timer);
       timer=0;
@@ -472,11 +504,27 @@
           }
           idle();return;
         }
+        if(entry===boing?.entry&&guests?.attempt()){idle();return;}
         if(dispatchContext())return;
         if(ignoredAlerts())return;
         if(settings.chatter&&Date.now()-lastTalk>180000){say('idle');return;}
         if(reduced()){paint(0,0,18);idle();return;}
         const movement=settings.movement||'wander';
+        if(entry===boing?.entry){
+          if(movement!=='stay'&&Math.random()<.6&&wander())return;
+          if(Math.random()<.18){
+            const phases=['sleep-enter','sleep','wake-up'].map(id=>{
+              const config=entry.sprites[id];
+              loadSprite(id,config);
+              return {id,duration:config.durations.reduce((a,b)=>a+b,0)};
+            });
+            if(phases.every(p=>spriteSheets.has(p.id))){
+              animate('sleep',x,y,{boingSleep:true,phases,priority:0,lines:[],duration:phases.reduce((n,p)=>n+p.duration,0)});
+              return;
+            }
+          }
+          idle();return;
+        }
         if(playIdle(movement))return;
         if(movement==='stay'){if(!play(Math.random()<.28?'mishap':'sleep'))animate('sleep');return;}
         const {l,w}=bounds(),inward=x<l+(w-width)/2?1:-1,roll=Math.random();
@@ -487,6 +535,7 @@
       },Math.max(entry.saint?saintDelay():4000+Math.random()*5000,manualPauseUntil-global.performance.now()));
     }
     function stop(){
+      guests?.cancel();
       dream.hidden=true;
       stopIdleArtwork();
       global.clearTimeout(timer);timer=0;
@@ -507,7 +556,7 @@
       if(reduced()){state='idle';paint(0,kind==='alert'?-8:0,kind==='ignored'||kind==='sleep'?28:0,kind==='alert');idle();return;}
       let blocked=kind==='walk'||sequence?.travel?obstacles():[],checked=0;
       const tick=now=>{
-        if(!visible()||dragging&&!dragging.protectedReaction||mouseOver&&!sequence?.saint||!sequence&&(kind==='walk'||kind==='peek')&&!speech.hidden){stop();paint();idle();return;}
+        if(!visible()||dragging&&!dragging.protectedReaction||mouseOver&&!sequence?.saint&&!sequence?.boingTap||!sequence&&(kind==='walk'||kind==='peek')&&!speech.hidden){stop();paint();idle();return;}
         const ms=now-started,t=ms/1000,p=clamp(ms/duration,0,1);
         while(sequence?.next<sequence?.lines.length&&ms>=sequence.lines[sequence.next][0]){
           const [at,line,length]=sequence.lines[sequence.next++];
@@ -555,7 +604,7 @@
           edge=-facing*(width/105)*(t<.42?91*smooth(t/.42):t<.91?91-39*smooth((t-.58)/.33):52*(1-smooth((t-1.6)/.35)));
         }
         if(sequence?.sprite&&spriteSheets.has(sequence.sprite)){edge=0;tilt=0;}
-        box.style.transform='translate3d('+(x+edge)+'px,'+y+'px,0)';
+        if(!dock)box.style.transform='translate3d('+(x+edge)+'px,'+y+'px,0)';
         paint(reach,dy,squash,kind==='alert'&&p<.85,tilt);
         if(p<1)frame=global.requestAnimationFrame(tick);
         else{const arrived=approachingChat;stop();if(!arrived?.()){paint();if(!dispatchSaint()){if(entry?.saint)dispatchContext();idle();}}}
@@ -607,7 +656,7 @@
       return scale>=.45&&safeRect(x-726*scale,y,width+733*scale,height+208*scale)?scale:0;
     }
     function saintPhase(elapsed){
-      if(!reaction?.saint)return null;
+      if(!reaction?.saint&&!reaction?.boingSleep)return null;
       if(reaction.bend)return {...saint.kart(Math.max(0,elapsed)),elapsed};
       for(const phase of reaction.phases){
         if(elapsed<phase.duration)return {...phase,elapsed:elapsed+(phase.offset||0)};
@@ -759,7 +808,9 @@
       const variants=entry?.reactions?.[event];
       const spec=Array.isArray(variants)?variants[Math.floor(Math.random()*variants.length)]:variants;
       const now=Date.now();
-      if(!spec||!rules||!canReact()||reaction?.priority>=rules.priority||(reactionTimes.get(event)||0)+rules.cooldown>now)return false;
+      const perch=Boolean(dock&&entry===boing?.entry&&['help','tutorial','update'].includes(event)&&
+        !signal.aborted&&visible()&&!host.hidden&&!jack.hidden&&!reduced());
+      if(!spec||!rules||(!perch&&!canReact())||reaction?.priority>=rules.priority||(reactionTimes.get(event)||0)+rules.cooldown>now)return false;
       const victoryKey=id?'slink.companion.victory':null;
       const sprite=entry.sprites?.[spec.sprite],effect=entry.sprites?.[spec.effect];
       if(loadArtwork&&sprite&&!spriteSheets.has(spec.sprite))loadSprite(spec.sprite,sprite);
@@ -776,12 +827,13 @@
       if(!speech.hidden)clearSpeech();
       const duration=sprite?.durations.reduce((sum,value)=>sum+value,0)*(spec.repeats||1)||rules.duration;
       const immediate=lines[0]?.[0]===0;
-      animate(rules.fallback,x,y,{...spec,priority:rules.priority,lines,duration,next:immediate?1:0,loop:spec.repeats>1});
+      animate(rules.fallback,x,y,{...spec,perch,priority:rules.priority,lines,duration,next:immediate?1:0,loop:spec.repeats>1});
       if(immediate)showLine(lines[0][1],lines[0][2],true);
       return true;
     }
     function readLocal(key){try{return global.localStorage.getItem(key);}catch{return null;}}
     function activity(input=false){
+      if(input&&entry===boing?.entry){lastInput=Date.now();guests?.cancel();}
       if(!entry?.reactions||!visible())return;
       const now=Date.now();
       if(entry.saint){
@@ -1094,10 +1146,16 @@
     }
     function sync(){
       syncTester();
-      const eligible=[...catalogue.values()].filter(item=>allowed(item.scope));
+      const eligible=[...catalogue.values()].filter(item=>item===boing?.entry||allowed(item.scope));
       const preferredTheme=getTheme();
       const requested=settings.id??eligible.find(item=>item.theme&&item.theme===preferredTheme)?.id??eligible.find(item=>item.defaultEnabled)?.id;
       const next=eligible.find(item=>item.id===requested)||null;
+      if(boing){
+        cameoField.hidden=next!==boing.entry;
+        field('cameos').checked=settings.cameos!==false;
+        if(settings.cameos===false)guests.cancel();
+      }
+      showGuests?.(next===boing?.entry&&!reduced());
       panel.hidden=!eligible.length;
       setSettingsAvailable?.(eligible.length>0);
       const signature=eligible.map(item=>item.id).join(',');
@@ -1132,11 +1190,15 @@
       image.onload=()=>{
         if(art!==image||signal.aborted)return;
         restorePosition();host.hidden=false;paint();onVisibility();
+        if(entry===boing?.entry){
+          if(global.SLINK_VERIFIED_UPDATE)react('update',global.SLINK_VERIFIED_UPDATE);
+          idle();
+        }
         if(!entry.reactions?.entrance)return;
         const key='slink.companion.entrance.'+entry.id;
         try{if(!global.sessionStorage.getItem(key)&&react('entrance'))global.sessionStorage.setItem(key,'1');}catch{}
       };
-      image.src=asset(entry);
+      image.src=entry===boing?.entry?boing.fallback:asset(entry);
     }
     // One escalation per stage for a continuous group of ignored reminders.
     // Only observed reminders advance. Clear on dismissal, snooze or replacement.
@@ -1210,6 +1272,7 @@
         while(outstanding.size>40)outstanding.delete(outstanding.keys().next().value);
       }
       const current=fresh.find(row=>row.critical)||fresh[0];
+      if(current)guests?.cancel();
       const category=current?.category||'general';
       const preferred=category==='market_alert'?'opportunity':['travel_ready','cooldown_ready'].includes(category)?'timeSensitive':current?.important?'briefing':'routine';
       const event=current?.critical?'urgent':entry.reactions?.[preferred]?preferred:'routine';
@@ -1241,6 +1304,15 @@
       if(!dock){checkChat();navigation();dispatchContext();if(!frame&&state==='idle'&&!idleArtworkTimer)paint();recheck();}
     }
     function react(event,id){
+      if(['help','tutorial','update'].includes(event)){
+        if(entry!==boing?.entry||!entry||settings.alerts==='silent'||settings.alerts==='minimal')return false;
+        guests.cancel();
+        const key='slink.pda.boing.update';
+        if(event==='update'&&(!id||readLocal(key)===id))return false;
+        const played=play(event,null,null,{priority:event==='tutorial'?2:1,cooldown:event==='update'?60000:1500,fallback:'alert'});
+        if(played&&event==='update')try{global.localStorage.setItem(key,id);}catch{}
+        return played;
+      }
       if(entry?.saint){
         if(typeof id!=='string'&&typeof id!=='number'||!String(id).trim()||settings.alerts==='minimal')return false;
         if(event==='victory'||event==='defeat')return signalSaint(event,String(id));
@@ -1322,6 +1394,7 @@
       }
       pending=null;saintRequest=null;outstanding.clear();clearSpeech();
     }
+    panel.addEventListener('toggle',()=>{if(panel.open)guests?.cancel();},{signal});
     panel.addEventListener('change',event=>{
       const name=event.target.dataset.pref;if(!name)return;
       settings[name]=event.target.type==='checkbox'?event.target.checked:event.target.value;
@@ -1362,6 +1435,19 @@
         write();place(x,y);paint();
       }
       else if(event.type==='pointerup'&&(!dragStart.protectedReaction||reaction?.boop)){
+        if(entry===boing?.entry&&event.isTrusted&&hitSaintFace(event)&&!reduced()){
+          const now=Date.now();
+          if(now-(reactionTimes.get('boop')||0)>1500){
+            reactionTimes.set('boop',now);
+            const config=entry.sprites.boop;
+            const generation=artworkGeneration;
+            Promise.resolve(loadSprite('boop',config)).then(()=>{
+              if(generation===artworkGeneration&&spriteSheets.has('boop')&&!reaction&&!dragging&&visible()&&!reduced()&&!signal.aborted)
+                animate('alert',x,y,{boingTap:true,sprite:'boop',priority:0,lines:[],duration:config.durations.reduce((a,b)=>a+b,0)});
+            });
+          }
+          idle();return;
+        }
         const face=entry?.saint&&event.isTrusted&&global.performance.now()-dragStart.at<=saint.BOOP.maxHold&&hitSaintFace(event);
         if(face&&saintRequest?.tap){dispatchSaint();idle();return;}
         const tap=face?saint.nextBoop(boop,Date.now()):null;
@@ -1493,4 +1579,5 @@
     ignored:['Still ignoring me? Bold.','Don’t make me haunt you about this.'],
     general:['Something stirred. Thought you’d want to know.','Psst. A little trouble just turned up.']
   }});
+  if(boing)register(boing.entry);
 })(globalThis);

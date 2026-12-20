@@ -16,7 +16,7 @@ function remoteAsset(file, group = 'seasonal') {
  return assetBases[group] + (group === 'seasonal' ? file.replace(/\.svg$/i, '.png') : file);
 }
 function remapLegacyThemeAsset(value) {
- if(typeof value!=='string')return value;
+ if(typeof value!=='string'||/[?#]/.test(value))return value;
  // Old saved settings can contain artwork URLs with either of these paths.
  // Only the filename is reused. All artwork is resolved on the Cloudflare asset host.
  let path;

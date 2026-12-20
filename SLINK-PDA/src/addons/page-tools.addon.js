@@ -33,7 +33,13 @@
     profile,cached:async()=>cache(),
     info:async force=>{if(!api.hasScope('slink.adhd.alerts'))throw Error('Your Efficiency permission is required.');const c=cache();if(!force&&c.catalog&&c.perks&&Date.now()-c.catalogAt<86400000&&Date.now()-c.perksAt<15*60000)return c;if(infoTask)return infoTask;
       infoTask=(async()=>{const catalog=!force&&c.catalog&&Date.now()-c.catalogAt<86400000?c.catalog:await itemCatalog();const perks=await api.tornJson('/v2/user/perks','SLINK page tools');const context=await profile(false);Object.assign(cache(),{catalog,perks,context,catalogAt:catalog===c.catalog?c.catalogAt:Date.now(),perksAt:Date.now(),profileAt:Date.now()});await api.save();return cache();})().finally(()=>infoTask=null);return infoTask;},
-    updates:async()=>api.releaseInfo(),product:'pda',version:api.clientVersion||''
+    updates:async()=>{
+      const info=await api.releaseInfo();
+      const version=info?.pda?.version;
+      if(info?.schema===1&&!info.error&&typeof version==='string'&&Q.versionCompare(version,api.clientVersion)>0)
+        global.SLINK_PDA_UPDATE_AVAILABLE?.(version);
+      return info;
+    },product:'pda',version:api.clientVersion||''
   });
   function render(){if(api.shouldRender(ID)){controller.mount(api.root(ID));void controller.sync();}}
   api.register({id:ID,title:'Page tools',shortTitle:'Page tools',scope:'slink.adhd.alerts',render,start(){void controller.sync();},refresh:()=>controller.refreshInfo(true),alerts:()=>[]});

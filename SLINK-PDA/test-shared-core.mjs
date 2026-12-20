@@ -236,7 +236,7 @@ test('disposable JSON caches retain their format and report storage failures', (
 });
 
 test('seasonal assets use existing sources and alert classes on both platforms', () => {
-  const sandbox = context({});
+  const sandbox = context({URL});
   const theme = sandbox.SLINK_THEME_APPEARANCE;
   const seasonalAssets=isPda?'https://assets.sharedliveintelligencenetwork.app/api/assets/themes/':'https://slinkwarworker.richard-johnson554.workers.dev/api/assets/themes/';
   const legacyAssets='https://raw.githubusercontent.com/Considious/SLINK-Cloudflare-Services/main/themes/assets/';

@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-ab79d80e21841c3fd19aa5d00e0b573247ca0f62ac8a4a4a2a3a01906ac3a9f6",
+  "revision": "sha256-95f96ee8cafd9f63d7017f91f07e3e25e33f580c04eacd63e1f428398cc6947d",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -52,6 +52,7 @@
     "src/60-xanax-safety.part",
     "src/80-companion-art.part",
     "src/80-saint-slick.part",
+    "src/80-boing.part",
     "src/80-companion.part",
     "src/90-shell-bootstrap.part"
   ],

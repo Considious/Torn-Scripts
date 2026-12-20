@@ -715,12 +715,16 @@ function installHeaderTools(){
 }
 const {close:closeHeaderTools,open:openHeaderTool}=installHeaderTools();
 
+let pdaHelpActive=()=>false;
 try{pdaCompanion=global.SLINK_COMPANIONS?.create({
+helpActive:()=>pdaHelpActive(),
+guestOwner:()=>PDA_BOOTSTRAP.storageBackend==='read-only'?null:sessionAccountId(validSession('permission',0)),
 allowed:scope=>hasThemeScope(scope),getTheme:()=>host.dataset.theme,open:openDashboard,
 dockTarget:()=>overlay.hidden?null:companionPerch,avoidElements:()=>[launcher],
 settingsParent:overlay.querySelector('[data-page-panel="access"]'),
 asset:item=>item.id==='gobfather'?global.SLINK_GOBFATHER_FALLBACK:global.SLINK_COMPANION_ART[item.asset],
 loadArtwork:typeof global.createImageBitmap==='function'&&global.crypto?.subtle?async (id,pack)=>{
+  if(pack==='boing')return global.SLINK_BOING.load(id);
   const config=(pack==='saint-slick'?global.SLINK_SAINT_SLICK?.sprites:pack==='gobfather'?global.SLINK_GOBFATHER_ARTWORK:global.SLINK_JACK_ARTWORK)?.[id],session=validSession('permission',0);
   if(!config)throw new Error('This companion artwork version is unavailable.');
   if(!session?.token)throw new Error('Open SLINK Access and refresh permissions to load the companion artwork.');
@@ -737,6 +741,7 @@ loadArtwork:typeof global.createImageBitmap==='function'&&global.crypto?.subtle?
 }:undefined,
 storage:{getItem:()=>state.companionPrefs,setItem:(_key,value)=>{state.companionPrefs=value;return writeState();}}
 });
+global.SLINK_PDA_UPDATE_AVAILABLE=version=>pdaCompanion?.react('update',version);
 global.SLINK_COMPANION_CONTEXT=values=>pdaCompanion?.updateContext(values);
 global.SLINK_CHRISTMAS_COMPANION=signal=>pdaCompanion?.reactChristmas(signal);
 }catch(error){console.warn('[SLINK PDA] Companion unavailable:',error);}
@@ -1211,8 +1216,10 @@ const pdaHelp=global.SLINK_HELP?.mount({
   async save(){
     if(PDA_BOOTSTRAP.storageBackend==='read-only')throw Error('Read-only');
     state.panels ||= {};
+    const completedTour=shadow.querySelector('.sh-panel .sh-nav');
     state.panels['help.welcome']=true;
     try{await writeState();}catch(error){delete state.panels['help.welcome'];throw error;}
+    if(completedTour)pdaCompanion?.react('tutorial');
   },
   go(route){
     const access={companions:'.slink-companion-settings',keys:'[data-field="api-key"]',access:'[data-module-root="access"]',theme:'.theme-row',modules:'[data-access-monitor]',usage:'[data-access-usage]',backup:'[data-action="backup-data-now"]'};
@@ -1238,6 +1245,7 @@ const pdaHelp=global.SLINK_HELP?.mount({
     return target;
   }
 });
+if(pdaHelp&&global.SLINK_BOING)pdaHelpActive=global.SLINK_BOING.helpBubble(shadow,event=>pdaCompanion?.react(event));
 function attachPdaHelp(){
   if(!pdaHelp)return;
   for(const node of overlay.querySelectorAll('[data-module-root]')){

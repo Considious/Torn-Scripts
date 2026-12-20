@@ -6,6 +6,8 @@ const runtime=read('src/10-market-runtime.part'),dom=read('src/50-market-dom.par
 let snapshot,active=false,limit=5,alerts=[];
 const root={innerHTML:''};
 const ctx=vm.createContext({console,Date,Math,URL,MARKET_PRIORITIES:{high:0,normal:1,low:2},dataState:{settings:{market:{watches:[]}},caches:{market:{catalog:{items:[{id:260,name:'Dahlia',marketPrice:10000}]}}}},moduleState:{market:{},alerts:{}},marketWatchLimit:()=>limit,shouldRenderPdaModule:()=>active,moduleRoot:()=>root,captureMarketDraft(){},writeDataState:()=>{snapshot=JSON.parse(JSON.stringify(ctx.dataState));return Promise.resolve();},refreshMarket:async()=>{},hasScope:()=>false,escapeHtml:String,number:String,marketMoney:value=>'$'+value,relativeTime:()=>'',apiUsage:()=>({count:0,limit:60}),marketItemLabel:item=>item.name,updateAlertIndicator(){},alertRows:()=>[],moduleMessage:()=>'',lockedModule:()=>'<p>Locked</p>',itemMarketUrl:id=>'https://www.torn.com/imarket.php?itemID='+id,chatLink:(label,url)=>label+' '+url,showSystemAlert:row=>alerts.push(row),sameStringRows:(a,b)=>JSON.stringify(a)===JSON.stringify(b)});
+ctx.global=ctx;
+vm.runInContext(runtime.slice(runtime.indexOf('function escapeChatText('),runtime.indexOf('function chatLink(')),ctx);
 vm.runInContext(runtime.slice(0,runtime.indexOf('async function marketTornJson(')),ctx);
 vm.runInContext(dom.slice(dom.indexOf('function savedMarketWatchRemovalHtml()'),dom.indexOf('function focusedTornPage()')),ctx);
 const notificationStart=war.indexOf('function reconcileMarketNotifications('),notificationEnd=war.indexOf('\nfunction ',notificationStart+10);

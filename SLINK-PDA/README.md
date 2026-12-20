@@ -12,6 +12,12 @@ source repository on the server.
 Torn PDA stores native data per installed script. An in-place remote update
 keeps that entry's storage. Removing an entry deletes its native storage.
 
+### Boing
+
+Choose Boing or Off in Access → Companion settings. Existing companion choices take precedence. Tap Boing’s face to bounce, or open Meet Boing’s friends to play a guest scene. Turn off Occasional guest appearances to keep just the previews. Automatic guest visits require a current account and a quiet home page. They pause while the dashboard or Help is open.
+
+This runtime update uses the existing launcher and preferences. To test the WebView fallback with the approved artwork, set SLINK_EXTENSION_ROOT to a SLINK-Browser-Extension checkout and run `node qa/boing.browser.cjs`.
+
 ### Cloudflare build
 
 From this folder, run `npm ci`, `npm run test:distribution`, and
