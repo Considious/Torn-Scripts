@@ -319,12 +319,15 @@
   const events=Object.freeze(Object.fromEntries(Object.values(registry)
     .filter(row=>!['boop','ambient','movement','rare','uncommon'].includes(row.trigger)).map(row=>[row.trigger,row.id])));
   const BOOP=Object.freeze({window:30_000,interval:180,secret:.02,maxHold:500});
-  const ambientDelay=()=>2*minute+Math.random()*3*minute;
+  const ambientDelay=()=>minute+Math.random()*2*minute;
   function chooseAmbient({movement,wide,recent,eligible,random=Math.random}) {
     const weights={sleep:4,ambient:70,movement:20,uncommon:8,rare:2};
     const rows=Object.values(registry).filter(row=>weights[row.trigger]&&row.available&&
       (movement||row.trigger!=='movement'&&row.id!=='halloween-invasion')&&(wide||!row.wide)&&eligible(row)&&
       (row.id!=='halloween-invasion'||random()<.01));
+    // Avoid long stationary streaks, including the first visit.
+    if(movement&&!recent.slice(-2).some(id=>registry[id]?.trigger==='movement')&&
+        rows.some(row=>row.id==='christmas-swagger'))return 'christmas-swagger';
     const fresh=rows.filter(row=>!recent.includes(row.id));
     const pool=fresh.length?fresh:rows;
     const groups=Object.keys(weights).filter(group=>pool.some(row=>row.trigger===group));

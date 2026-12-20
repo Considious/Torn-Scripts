@@ -21,7 +21,7 @@
     const pickup=Array.from(root.querySelectorAll(pickupControl)).find(el=>visible(el)&&nativeStep(el,'pickUp'));
     if (!pickup) return null;
     for (let parent=pickup.parentElement;parent&&root.contains(parent);parent=parent.parentElement) {
-      const items=Array.from(parent.querySelectorAll('img[src*="/images/items/"]')).filter(visible);
+      const items=Array.from(parent.querySelectorAll('img[src*="images/items/"]')).filter(visible);
       if (items.length>1) return null;
       if (items.length===1) {
         const image=items[0],id=new URL(image.src).pathname.match(/^\/images\/items\/(\d+)\//)?.[1];
@@ -123,12 +123,12 @@
     function onSearch(event) {
       const control=event.target.closest?.(searchControl);
       if (!event.isTrusted||!control||!nativeStep(control,'search')||!canTrack()||busy) return;
-      const root=control.closest(nativeMain);
+      const root=control.closest('.dump.search-block')||control.closest(nativeMain);
       if (!root||!visible(control)) return;
       cancelSearch();
       pending={root,id:global.crypto.randomUUID(),at:Date.now(),before:dumpResult(root,visible),transition:false};
       observer||=new global.MutationObserver(inspect);
-      observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['src','href','hidden','aria-hidden']});
+      observer.observe(root,{subtree:true,childList:true,attributes:true,attributeFilter:['src','href','hidden','aria-hidden','style','class']});
       expiry=global.setTimeout(cancelSearch,25_000);
     }
 
