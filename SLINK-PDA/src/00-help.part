@@ -1,0 +1,427 @@
+// Canonical source. Mirror unchanged to SLINK-PDA/src/00-help.part.
+(function installHelp(global) {
+  'use strict';
+  const external = {
+    tornado:['Create a Torn API key','https://www.torn.com/preferences.php#tab=api'],
+    scout:['Register with FFScouter','https://ffscouter.com/'],
+    kal:['Register with KAL','https://kalends.dev/'],
+    contact:['Contact Considious [3853023]','https://www.torn.com/profiles.php?XID=3853023']
+  };
+  const errors = {};
+  for (const [topic, codes] of Object.entries({
+    storage:'STORAGE_FULL', usage:'API_DAILY_LIMIT API_MINUTE_LIMIT API_LIMIT RESOURCE_LIMIT',
+    stale:'CHECK_DEFERRED', keys:'TERMS_NOT_VERIFIED SESSION_EXPIRED KEY_NOT_VERIFIED KEY_REJECTED',
+    access:'ACCESS_DENIED BROWSER_PERMISSION', alerts:'SOUND_BLOCKED',
+    dashboard:'RUNTIME_LOAD COMPONENT_MISMATCH EXTENSION_RELOAD BROWSER_BLOCKED',
+    service:'SERVER_DAILY_LIMIT SERVER_SETUP SERVICE_CONFIG API_REQUEST_UNSUPPORTED SERVICE_UNAVAILABLE REQUEST_TIMEOUT CONNECTION_FAILED INVALID_RESPONSE ENDPOINT_NOT_FOUND',
+    report:'UNKNOWN REQUEST_FAILED'
+  })) for (const code of codes.split(' ')) errors['SLINK_'+code]='troubleshoot.'+topic;
+
+  function registry(client) {
+    const pda=client==='pda', standalone=client==='dashboard';
+    const topics=new Map();
+    function add(id,title,route,text,links=[],more=[]) {
+      if(topics.has(id)) throw Error('Duplicate guide '+id);
+      topics.set(id,{id,title,steps:[{id:'intro',title,text,route,links},...more]});
+    }
+    const step=(id,title,text,route='',...links)=>({id,title,text,route,links});
+    add('welcome.start','Getting Started','',"Your Torn experience, your way. Choose the tools you want and skip setup steps you don’t need. You can replay this tour from Help at any time.",[],[
+      step('keys','Connect your Torn account',pda?'Open Access. Choose the injected key if available or enter a dedicated Torn key. Review the terms and select Save & authenticate.':'Open Access. '+(standalone?'Enter your Torn key.':'Choose Manage API keys and enter your Torn key.')+' Review the terms and select Save and verify access. Keep your key private.','keys','access.api-create','access.ffscouter','access.kal'),
+      step('theme','Make SLINK your own','Choose an unlocked theme. Adjust contrast or opacity for comfortable reading. Contact Considious about additional themes.','theme','access.appearance','@contact'),
+      step('explore','Find your way around','Combat helps you prepare for fights. Efficiency tracks reminders and opportunities. Quality of Life brings everyday tools together. Access manages setup.','',':combat',':efficiency',':quality',':access'),
+      step('settings','Choose what runs',standalone?'Choose whether to enable Mugging on this device. Use in-page Access for individual monitoring switches.':'Start with a few useful tools. Adjust monitoring and reminders as you go.','modules','efficiency.alerts'),
+      step('help','Getting help','Use the question mark beside a module for a quick guide. When you open a tool from here, select the floating question mark to return to this step.','','troubleshoot.report'),
+      step('ready','You’re ready!','Finish to close the tour. The Help button stays at the top of SLINK.')
+    ]);
+    add('access.api-create','How do I make an API key?','','In Torn’s API settings create a named key with Limited Access or higher for standard tools. Copy it privately, return to SLINK and open Access. Never send your key in a message or screenshot.',['@tornado','access.api-manage']);
+    add('access.api-manage','Manage API keys','keys',pda?'Choose an injected key only if PDA offers it and it has the permissions you need. Otherwise enter your own key. Read the terms and select Save & authenticate. Use Refresh permissions for existing access.':'Use '+(standalone?'the Torn key field':'Manage API keys or Edit API access')+' in Access. Review the terms, then Save and verify access. Use Refresh permissions after a grant changes.',['access.api-create','access.ffscouter','access.kal']);
+    add('access.ffscouter','What is FFScouter?','keys','FFScouter supplies estimates for comparing opponents. Register with FFScouter, then use the registered key in the separate FFScouter field. '+(pda?'Only use the injected fallback if that key is registered.':'Keep the key private.'),['@scout','combat.fair-fight']);
+    add('access.kal','What is KAL?','access','KAL provides loadout information for player profiles. Register separately, then check the KAL settings in Access. Missing information does not mean a player is unequipped.',['@kal']);
+    add('access.modules','Pause or resume modules','modules','Choose which modules should keep checking in the background. Pausing checks can leave older results on screen. Resume the module before expecting fresh alerts.',['access.usage']);
+    add('access.usage','Torn API usage','usage','Review recent request activity by module. Compare it with other scripts using your account before increasing a monitoring rate.',['access.modules']);
+    add('access.appearance','Appearance and layout','theme',pda?'Try Automatic first. Compact shares scroll space with navigation. Super Compact collapses it into a selector. Use Mobile recovery to change your launcher. Swipe down on the header to minimize.':standalone?'Choose a theme in the workspace. Try higher contrast if labels are hard to read.':'Choose a theme and adjust opacity in Access. Drag the header to reposition the window. Use the corner to resize it.');
+    add('access.torn-theme','Theme Torn pages','theme','The Torn page theme is separate from the dashboard appearance. Check which pages are enabled and try a normal reload after changing the theme.');
+    add('access.backup','Backup and restore','backup',pda?'Use authenticated cloud backup for settings and targets. Keys and sessions are excluded. Check save status before leaving. Avoid restoring over newer changes.':'Download a local JSON backup from standalone Access. It contains readable credentials. Keep it private and check the date before restoring.');
+    add('combat.fair-fight','What is Fair Fight?','','Fair Fight usually ranges from 1 to 3. Higher values can increase respect, but can also indicate an opponent stronger than you. Estimates can be stale and never guarantee a win.',['access.ffscouter']);
+    add('combat.leveling','Leveling','leveling',pda?'Browse read-only recommendations. Check the target’s status and Fair Fight estimate before opening a profile. PDA does not contribute Leveling API checks.':'Review your role and target recommendations. Check status and the age of estimates before choosing a fight. Collector and contributor availability depends on access.',['combat.fair-fight']);
+    add('combat.bounties','Bounties','bounties','Set your filters, then '+(pda?'select Save and Restart scan. Checks remain active for five minutes after leaving.':'allow settings to save and restart the scan.')+' Verify that a bounty is still available before attacking.',['combat.fair-fight']);
+    add('combat.mugging','Mugging','mugging',pda?'Review your contribution status and any pending sync. Check the player’s current status before acting.':'Review your assignments and refine candidates using recent estimates. A recommendation does not guarantee cash.',['combat.fair-fight']);
+    add('combat.targets','Targets and Stakeout','target-list','Add a player to your list. Check the saved player and choose the status changes worth monitoring. Pause polling when you no longer need updates.',['efficiency.alerts']);
+    add('combat.war.member','War','war','Check the opponent, chain and target status. Coordinate with your faction before claiming a target. Recheck availability before attacking.',['combat.fair-fight','combat.war.claims','combat.war.logs','combat.war.officer','officers.recall']);
+    add('combat.player-stats','Player Stats','player-stats','Compare your own 7-day and 30-day consumable use, attacks, respect and activity. Check snapshot dates before interpreting net worth changes.');
+    add('efficiency.alerts','Alerts','adhd','Review active reminders. Choose which notices to show and which should play a sound. Snooze a reminder to silence it temporarily.',['efficiency.stack','efficiency.timer24','troubleshoot.alerts']);
+    add('efficiency.stack','Stack Mode','adhd','Enable Stack mode pauses energy-full and energy-refill reminders. Other reminders stay on. Turn it off yourself or let SLINK resume them when it detects energy below 150.');
+    add('efficiency.timer24','24-hour timer','adhd','Choose Start 24h timer to set a personal countdown. Return to Alerts to check the remaining time, restart it or cancel it.');
+    add('efficiency.market','Market Watch','market','Watch for items or points at a price you choose. In Settings, open your saved watches. Choose Item or Points Market. Select an item from the suggestions if needed.',['access.locked'],[
+      step('price','Choose a price and source','Enter a maximum price per unit. For items, choose Item Market, Weaver Bazaar or both. Points use the Points Market.','market'),
+      step('review','Review matches','Save the watch and check that monitoring is active. Verify price and quantity in Torn before buying.','market','efficiency.alerts')
+    ]);
+    add('efficiency.merits','Merits','merits','Filter Next milestones by honors or medals. Pin up to three goals in Active farms. Check remaining progress and unpin one before adding a fourth.');
+    add('efficiency.dollar-bazaars','$1 Bazaars','dollarBazaars','Search by seller name or ID. Filter by source, inventory value, item price or open bazaars. Check the actual price in Torn before buying. Listings can sell quickly.');
+    const crimes={arson:'Compare the suggested approach with the current fire and available materials.',pickpocket:'Compare the target’s current state with the suggested timing.',cracking:'Review possible matches for the revealed characters before choosing your next attempt.',disposal:'Check the job and available disposal methods before choosing.',forgery:'Review the next production step and the materials you have.',hustling:'Follow the current round and compare the helper’s suggestion with the table.',scamming:'Review the predicted movement and hazards before committing.',uniques:'Check which unique outcomes remain and review their requirements.'};
+    add('efficiency.crimes','Crimes','crimes','Select a crime to review its helper. Open the corresponding crime in Torn to use supported page hints. You choose every attempt.',Object.keys(crimes).map(k=>'efficiency.crimes.'+k));
+    for(const [id,copy] of Object.entries(crimes)) add('efficiency.crimes.'+id,id[0].toUpperCase()+id.slice(1),'crimes',copy);
+    add('qol.abroad-stocks','Abroad Stocks','abroad-stocks','Filter by country, item or category. Compare prices, quantities and report age from YATA, Prometheus and Torn Intel. Stock can change while you fly.',['qol.travel-safety','qol.travel-run']);
+    add('qol.travel-safety','Travel Safety','abroad-stocks','When choosing a flight, compare your return with your organized crime’s ready time. If they conflict, Cancel lets you reconsider. Leave anyway continues your trip. Use Refresh crime time when offered.');
+    add('qol.travel-run','Travel Run','abroad-stocks','Use Set up Travel Run to choose what to sell, a destination and a shopping list in priority order. Choose Buy Max or a quantity and a fallback for sold-out items. Review every action in Torn.');
+    add('qol.racing','Racing','racing','Choose Needed, Completed or All builds. Pick a build and review its recommended car, class and tracks.',[],[
+      step('parts','Match the build','Compare the recommended turbo, transmission, gearbox and tires. Check the expected Torn nickname. Use suggestion restores the recommended name.','racing')
+    ]);
+    add('qol.company','Company and Job Points','company','Review job points, company rating and days employed. Set your addiction alert threshold for the in-game effectiveness penalty. Check special costs before spending points.',['qol.company.director']);
+    add('qol.museums','Museums','museums','Refresh inventory to see complete sets and redeemable points. Expand a set to compare missing pieces and the cost of completing it with its exchange value.',['efficiency.market']);
+    add('qol.money','Money and Property','money-property','Review balances, investment dates and property reminders. Verify costs in Torn before moving money.');
+    add('qol.events','Events','events','Choose an event from Torn’s calendar to see its status, schedule and personal start time where available. Some guides stay available year-round.',['efficiency.alerts']);
+    add('qol.chat','Chat','chat','Choose Manage custom buttons, then Add button. Give it a label, message and destination. Enable it and select Save buttons.',[],[
+      step('send','Check before sending','The first click loads the message. Check the conversation and text before clicking again to send.','chat','page-tools.inline')
+    ]);
+    add('page-tools.home','Page tools','page-tools','Choose a helper, then visit its matching Torn page. Some enhancements only appear when the relevant item, profile or listing is visible.',['qol.racing','qol.chat','qol.money','efficiency.merits','qol.abroad-stocks']);
+    add('access.companions','Companions','companions','Choose an eligible companion, then pick Wander or Stay where I put him. Adjust size and alert preferences. If the companion disappears, check theme access and visibility.');
+    add('access.locked','Feature access','access','A permission unlocks a tool. Monitoring controls whether it keeps checking. Refresh your permissions after a change and confirm the tool is enabled.',['access.modules']);
+    if(standalone)add('access.donation','Volunteer an API key','donation','Participation is optional. Use a separate Public Only key. Review the terms and limits before deciding whether to contribute. Never donate your personal Limited Access key.');
+    add('combat.war.claims','Med-out claims','war',pda?'In Claims, choose a target and review existing partners. Release your claim when it is no longer needed.':'Open Claims and enter the target’s Torn ID. Check existing med-out partners before claiming. Release your claim when you no longer need it.');
+    add('combat.war.officer','War officer settings','war','Review faction settings and the active war before saving changes. In Claims, check the assignee carefully. Leaving it blank assigns you.',['combat.war.claims','combat.war.requests']);
+    add('combat.war.logs','War logs','war','Select Logs to review recorded war activity. Check the war, time and latest refresh before drawing conclusions.');
+    add('combat.war.requests','Armory item requests','war','Review the requester, bonus, current holder and last action. Open the armory to investigate. Dismissing the request only resolves the record.');
+    add('officers.armory-stock','Faction armory supplies','faction-officers','Set minimum stock for supplies you manage and save the thresholds. Review shortages and verify current quantities before restocking.',['officers.recall']);
+    add('officers.oc-stock','Organized crime supplies','faction-officers','Review required items and participants, save the thresholds you need and check shortages against current faction stock.');
+    add('officers.role-access','Officer role access','faction-officers','Check the faction and role before adjusting individual permissions. Review every grant before selecting Save role assignments.');
+    add('officers.recall','Armory Recaller','war','Review protected members, current borrowers and recall mode before proceeding. A one-click recall acts immediately. Check the selected item and member first.');
+    add('qol.company.director','Director view','company','Compare estimated training priorities with employee stats and your own training policy. Review reminder recipients and messages before sending.');
+    add('access.priorities','Module priorities','usage','Choose a module and its priority. Preferred gives it earlier consideration when requests compete. Deferred can wait. Default returns to normal scheduling. A priority change cannot raise Torn’s API limits.');
+    add('page-tools.calculator','Calculator','calculator','Use the calculator in the dashboard header for quick totals. Clear the previous calculation before starting a new one.');
+    add('page-tools.ball','Magic 8 Ball','ball','Think of a question, then use the ball in the header. Its answers are just for fun.');
+    add('page-tools.updates','Updates','page-tools','Choose Check for updates to compare the installed version with available update information. Review the result before changing your installation.');
+    const pages={
+      shortcuts:['Special shortcuts and blood type','Check the sidebar for shortcuts and your recorded blood type. Verify compatibility before using a blood bag.'],
+      xanax:['Xanax energy warning','Check your current energy before using Xanax on Items. Read the warning and decide whether to continue yourself.'],
+      filters:['Player and faction filters','Narrow a supported list by status. Clear the filter to return to the full list.'],
+      roster:['Ranked war member filters','Use the roster filters on your faction’s ranked war page. Check hidden rows before deciding a target is unavailable.','combat.war.member'],
+      friendly:['Friendly-fire warning','Check the faction and player ID if a warning appears. Confirm the relationship with your faction before attacking.'],
+      intel:['Profile intelligence','Review available Fair Fight and equipment estimates on a profile. Missing estimates are not proof of low stats.','combat.fair-fight'],
+      sales:['Ranked equipment sales','Compare completed sales with similar bonuses and quality. A past price is not a guaranteed sale.'],
+      bunker:['Bunker Watch','Review the bunker value and asking price of eligible equipment. Confirm the listing before buying.'],
+      auctions:['Auction filters','Filter current auctions by the properties you want. Check the ending time and current bid in Torn.'],
+      timers:['Sidebar timers','Check the displayed countdown and refresh time. For configurable reminders, open Alerts.','efficiency.alerts'],
+      races:['Custom race filters','Use filters on the custom race list to find eligible races. Review car restrictions before joining.','qol.racing'],
+      casino:['Casino tools','Review the information shown on supported casino pages. It cannot predict a random result.'],
+      rental:['Rental comparison','Compare daily costs, duration and property happiness before signing a lease.','qol.money'],
+      orders:['Company stock orders','Review suggested stock quantities against current demand and storage capacity before ordering.','qol.company'],
+      inline:['Slinkmotes and inline media','Check Chat preferences for media display. Open only links you trust.','qol.chat'],
+
+      wheel:['Quick Wheel','Assign shortcuts in the wheel editor. Choose the slots you can reach easily and test the wheel before relying on it.'],
+      links:['Custom links','Name a shortcut and check its destination before saving it to your sidebar.'],
+      favorites:['Quick-use favorites','Add favorites from Items. Selecting a Quick use item consumes one immediately. Check the item and quantity first.'],
+      effects:['Item effects and values','Inspect effects and estimated values beside supported items. Verify current prices before trading.'],
+      city:['City map items','Open the City map and look for highlighted items. You still collect each item yourself.'],
+      notes:['Profile notes','Open a player profile to review or edit your notes. Check the player ID before saving.'],
+      weapons:['Weapon details','Review weapon experience and mastery on supported items. Check your next goal under Merits.','efficiency.merits'],
+      shops:['Shop filters','Filter supported shops by availability. Clear filters before assuming a listing has disappeared.','qol.abroad-stocks'],
+      bazaar:['Bazaar pricing','Compare your listing with recent prices. Check quantity and unit price before confirming any changes.','efficiency.market'],
+      trade:['Trade calculator','Check the estimated value on each side of a trade. Verify cash, items and quantities in Torn before accepting.'],
+      bank:['Bank and stocks','Compare investment previews with the current term and return in Torn.','qol.money'],
+      gym:['Gym guide','Review available training options and your next unlock before spending energy.'],
+      missions:['Mission previews','Check requirements and rewards before accepting a mission.'],
+      rehab:['Rehab preview','Review the estimated cost and expected effect before confirming rehab abroad.'],
+      chat:['Chat media','Check media previews and the selected conversation before sending.','qol.chat']
+    };
+    for(const [id,[name,copy,link]] of Object.entries(pages))add('page-tools.'+id,name,'page-tools',copy,link?[link]:[]);
+    const issues={
+      keys:['My API key isn’t working','Check permissions and accepted terms. Verify the correct key is saved. Never paste a key into a report.','access.api-manage'],
+      access:['A feature is missing or locked','Check your permissions and enabled modules. Refresh permissions after access changes.','access.modules'],
+      stale:['Information isn’t updating','Check the last update and whether monitoring is paused. Wait for deferred checks to resume.','access.modules'],
+      alerts:['Missing alerts or sounds','Check snoozes, visibility, volume and sound permissions. Interact with the page once to allow audio.','efficiency.alerts'],
+      usage:['High API usage','Respect the displayed retry time. Check other scripts and pause tools you do not need.','access.usage'],
+      appearance:['Theme or companion missing','Check access to the selected theme, visibility settings and reduced motion.','access.appearance'],
+      dashboard:['Dashboard missing or incomplete',pda?'Check the launcher mode and Mobile recovery. Return to Torn with a working connection.':'Check site access and reload the Torn tab after an extension update. Keep your existing extension and profile.','access.appearance'],
+      storage:['Changes aren’t saving','Keep the current session open. Check available space and save status. Do not clear data or overwrite a good backup.','access.backup'],
+      service:['Service unavailable','Check your connection and wait before retrying. A provider outage does not require replacing your key.','troubleshoot.report'],
+      report:['Report a problem','Include your client version, the steps you took and the error ID. Use Copy report when available. Review it and remove sensitive information before sharing.','@contact']
+    };
+    if(pda) issues.recovery=['Read-only recovery','The saved copy may be out of date. Changes will not be saved. Reconnect and reload Torn before editing. Keep your saved data.','access.backup'];
+    for(const [id,[title,copy,link]] of Object.entries(issues)) add('troubleshoot.'+id,title,'',copy,[link]);
+    return topics;
+  }
+
+  const labels={market:'Open Market Watch',racing:'Open Racing',chat:'Open Chat',companions:'Open companion settings',keys:'Open Access',access:'Open Access',theme:'Choose a theme',modules:'Open module settings',usage:'Review API usage',backup:'Find backup settings',combat:'Explore Combat',quality:'Explore Quality of Life',efficiency:'Explore Efficiency',adhd:'Open Alerts',crimes:'Open Crimes','abroad-stocks':'Open Abroad Stocks'};
+  const mounted=new WeakMap();
+  function preferences(storage) {
+    return {read:()=>storage.get('ui.help.completed',false),save:()=>storage.set('ui.help.completed',true)};
+  }
+  function mount({root,header,client,read,save,go,has=()=>false,available=()=>true}) {
+    if(mounted.has(root))return mounted.get(root);
+    const topics=registry(client);
+    const grants={
+      'officers.armory-stock':()=>has('slink.officer.armory'),
+      'officers.oc-stock':()=>has('slink.officer.oc'),
+      'officers.role-access':()=>has('admin.*'),
+      'officers.recall':()=>!!root.querySelector('[data-war-tab="armory"],[data-fo-action="open-recaller"]'),
+      'combat.war.requests':()=>!!root.querySelector('[data-war-tab="armory"]'),
+      'combat.war.logs':()=>!!root.querySelector('[data-war-tab="logs"]'),
+      'combat.war.officer':()=>has('slink.war.officer')&&!!root.querySelector('[data-war-tab="settings"]'),
+      'qol.company.director':()=>!!root.querySelector('[data-company-director]:not(:empty),[data-company-director-threshold]')
+    };
+    const allowed=id=>available(id)&&(!Object.hasOwn(grants,id)||grants[id]());
+    const anchor={
+      'access.priorities':'[aria-label="Module priority target"]',
+      'efficiency.stack':'[data-help-reminder^="stack-"],[data-action="toggle-stack"]',
+      'efficiency.timer24':'[data-help-reminder="timer-start"],[data-action="timer24-start"]',
+      'page-tools.updates':'[data-help-setting="updates"]',
+      'page-tools.links':'[data-help-setting="customLinks"]',
+      'page-tools.favorites':'[data-help-setting="quickItems"]',
+      'page-tools.effects':'[data-help-setting="effects"]',
+      'page-tools.bazaar':'[data-help-setting="hideBazaarDescription"]',
+      'page-tools.timers':'[data-help-setting="timers"]',
+      'page-tools.wheel':'.qw-editor',
+      'combat.war.logs':'[data-war-tab="logs"]','combat.war.requests':'[data-war-tab="armory"]',
+      'combat.war.officer':'[data-war-tab="settings"]','combat.war.claims':'[data-war-tab="claims"]',
+      'officers.recall':'[data-war-tab="armory"]','officers.armory-stock':'[data-fo-action="save-armory"],[data-fo-section="armory"]',
+      'officers.oc-stock':'[data-fo-action="save-oc"],[data-fo-section="oc"]','officers.role-access':'[data-fo-action="save-access"]',
+      'qol.company.director':'[data-company-director]:not(:empty),[data-company-director-threshold]'
+    };
+    const el=(tag,copy,cls)=>{
+      const node=document.createElement(tag);
+      if(copy)node.textContent=copy;
+      if(cls)node.className=cls;
+      return node;
+    };
+    function button(copy,action,cls=''){
+      const b=el('button',copy,cls);
+      b.type='button';
+      b.addEventListener('click',event=>{event.stopPropagation();action();});
+      return b;
+    }
+    const style=el('style');
+    style.textContent=`
+    .sh-panel,.sh-bubble,.sh-entry{
+      --help-fg:var(--slink-text,var(--s-text,#f4f6fc));
+      --help-bg:var(--slink-panel-bg,var(--s-panel,#141c2b));
+      --help-edge:var(--slink-border,var(--s-border,#657690));
+      color:var(--help-fg);background:var(--help-bg);border:1px solid var(--help-edge);
+      box-sizing:border-box;pointer-events:auto;font:normal 14px/1.45 system-ui,sans-serif}
+    .sh-panel,.sh-bubble{position:fixed;z-index:2147483646;box-shadow:0 12px 44px #0008}
+    .sh-panel{width:min(394px,calc(100vw - 20px));top:50%;left:50%;transform:translate(-50%,-50%);
+      overflow:auto;overscroll-behavior:contain;max-height:90vh;max-height:90dvh;border-radius:16px;padding:16px;text-align:left}
+    .sh-panel[hidden],.sh-bubble[hidden]{display:none!important}
+    .sh-panel h2{color:inherit;font:700 20px/1.25 system-ui;margin:10px 0}
+    .sh-panel p{color:inherit;font:inherit;margin:10px 0 14px}
+    .sh-panel .sh-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0}
+    .sh-panel .sh-nav{border-top:1px solid var(--help-edge);padding-top:10px;margin-top:14px}
+    .sh-panel .sh-nav button:last-child{margin-left:auto}
+    .sh-panel button,.sh-panel input,.sh-entry{color:inherit;font:600 13px/1.3 system-ui;cursor:pointer;border:1px solid var(--help-edge);border-radius:9px;background:color-mix(in srgb,currentColor 7%,transparent);min-height:38px;padding:7px 10px}
+    .sh-panel input{cursor:text;width:100%;box-sizing:border-box;font-size:16px}
+    .sh-panel button:hover,.sh-entry:hover{background:color-mix(in srgb,currentColor 16%,transparent)}
+    .sh-panel button.sh-primary{background:var(--slink-accent,var(--s-accent,#275398));color:var(--slink-text,#fff);box-shadow:inset 0 0 0 100px #0004}
+    .sh-panel :focus-visible,.sh-entry:focus-visible,.sh-bubble:focus-visible,.sh-highlight{outline:3px solid #54bfff!important;outline-offset:2px}
+    .sh-panel .sh-label{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 5px}
+    .sh-panel .sh-item{width:100%;text-align:left;margin:2px 0}
+    .sh-entry{flex:none;min-width:32px;min-height:32px;padding:4px;margin-inline:3px}
+    .sh-bubble{right:14px;bottom:23%;width:52px;height:52px;border-radius:50%;touch-action:none;cursor:grab;font:bold 34px/1 system-ui;padding:0;border:4px double currentColor}
+    .sh-bubble::after{content:"";position:absolute;inset:3px;border:1px dashed currentColor;border-radius:50%}
+    @media(pointer:coarse){.sh-panel button,.sh-entry{min-height:42px;min-width:40px}}
+    `;
+    const panel=el('section',null,'sh-panel');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-label','SLINK Help');
+    panel.tabIndex=-1;
+    // Tab-only UI state, like the crime tab. Never persist search text, inputs, or URLs.
+    const key='slink.help.'+client;
+    function remember(){
+      try{
+        const positions=current&&current.id!=='prompt'?[...stack,current].slice(-12).map(p=>[p.id,p.step]):[];
+        global.sessionStorage.setItem(key,JSON.stringify(positions));
+      }catch{} // Storage may be disabled. In-memory navigation still works.
+    }
+    function resume(){
+      try{
+        const data=JSON.parse(global.sessionStorage.getItem(key));
+        if(!Array.isArray(data)||data.length>12)return false;
+        const positions=[];
+        for(const item of data){
+          if(!Array.isArray(item))return false;
+          const [id,step]=item;
+          if(!allowed(id)||(id===''?step!=='intro':!topics.get(id)?.steps.some(s=>s.id===step)))return false;
+          positions.push({id,step});
+        }
+        asked=true;
+        if(positions.length){
+          current=positions.pop();stack=positions;minimized=true;bubble.hidden=false;
+        }
+        return true;
+      }catch{return false;}
+    }
+    let minimized=false;
+    let current=null,stack=[],origin,query='',asked=false,visible=false,highlight;
+    const bubble=button('?',()=>{if(!dragged)render();dragged=false;},'sh-bubble');
+    bubble.setAttribute('aria-label','Resume SLINK Help');
+    panel.hidden=bubble.hidden=true;
+    root.append(style,panel,bubble);
+    let drag,dragged=false;
+    function place(x,y){
+      bubble.style.left=Math.max(0,Math.min(x,global.innerWidth-52))+'px';
+      bubble.style.top=Math.max(0,Math.min(y,global.innerHeight-52))+'px';
+    }
+    bubble.onkeydown=()=>{dragged=false;};
+    bubble.onpointerdown=e=>{
+      dragged=false;
+      const box=bubble.getBoundingClientRect();
+      drag=[e.clientX-box.left,e.clientY-box.top,e.clientX,e.clientY];
+      bubble.setPointerCapture(e.pointerId);
+    };
+    bubble.onpointermove=e=>{
+      if(!drag)return;
+      if(Math.hypot(e.clientX-drag[2],e.clientY-drag[3])>5)dragged=true;
+      if(dragged)place(e.clientX-drag[0],e.clientY-drag[1]);
+    };
+    bubble.onlostpointercapture=()=>{drag=null;};
+    function clearMark(){highlight?.classList.remove('sh-highlight');highlight=null;}
+    function close(){
+      minimized=false;clearMark();current=null;stack=[];query='';panel.hidden=bubble.hidden=true;
+      panel.replaceChildren();remember();origin?.focus?.({preventScroll:true});
+    }
+    function minimize(){
+      minimized=true;panel.hidden=true;bubble.hidden=false;
+      if(bubble.style.left)place(parseFloat(bubble.style.left),parseFloat(bubble.style.top));
+      bubble.focus({preventScroll:true});
+    }
+    function open(id='',nested=false){
+      if(id&&(!topics.has(id)||!allowed(id)))return false;
+      if(!current)origin=root.getRootNode().activeElement||document.activeElement;
+      if(nested&&current&&current.id!==id)stack.push(current);
+      if(!nested)stack=[];
+      asked=true;
+      if(current?.id!==id)current={id,step:'intro'};
+      render();return true;
+    }
+    function actionLabel(route,title){
+      if(route==='modules'&&client==='dashboard')return 'Find device settings';
+      if(route==='backup'&&client==='extension')return 'Find standalone dashboard';
+      const modules={'page-tools':'Page tools',war:'War',company:'Company','faction-officers':'Faction Officers'};
+      return labels[route]||'Open '+(modules[route]||title);
+    }
+    const groups={officers:'Faction Officers',welcome:'Getting Started',access:'Access',combat:'Combat',efficiency:'Efficiency',qol:'Quality of Life','page-tools':'Page enhancements',troubleshoot:'Troubleshooting and support'};
+    function render(){
+      if(!current)return;
+      minimized=false;clearMark();bubble.hidden=true;panel.hidden=false;panel.replaceChildren();
+      if(current.id!=='prompt')remember();
+      panel.scrollTop=0;
+      const row=(cls='')=>{const r=el('div',null,'sh-row '+cls);panel.append(r);return r;};
+      const heading=t=>panel.append(el('h2',t));
+      const message=el('p');
+      message.setAttribute('role','status');
+      const warn=t=>{message.textContent=t;message.scrollIntoView({block:'nearest'});};
+      async function finish(){
+        if(current.id==='welcome.start'||current.id==='prompt'){
+          try{await save();}catch{warn('This preference could not be saved. Exit to close Help for now.');return;}
+        }
+        close();
+      }
+      if(current.id==='prompt'){
+        heading('Welcome to SLINK!');
+        panel.append(el('p','SLINK brings useful tools together to help you get more out of Torn. You don’t need to learn everything at once.'),el('strong','Would you like help using SLINK?'));
+        row().append(button('Yes, show me around!',()=>open('welcome.start'),'sh-primary'),button('Maybe later',close),button('Don’t show this again',finish));
+        panel.append(message);
+      }else{
+        const top=row();
+        if(stack.length)top.append(button('Back',()=>{current=stack.pop();render();}));
+        if(current.id)top.append(button('Help Center',()=>open()));
+        top.append(button('Minimize',minimize),button('Exit',close));
+        if(!current.id){
+          heading('Help Center');
+          const search=el('input'),list=el('div');
+          search.type='search';search.placeholder='Search guides or enter an error ID';search.value=query;
+          search.setAttribute('aria-label','Search guides');
+          panel.append(search,list);
+          function filter(){
+            list.replaceChildren();query=search.value;
+            const term=query.trim().toLowerCase();
+            for(const [key,label] of Object.entries(groups)){
+              const found=[...topics.values()].filter(t=>t.id.startsWith(key+'.')&&allowed(t.id)&&
+                (errors[term.toUpperCase()]===t.id||[t.title,t.id,...t.steps.map(s=>s.text)].join(' ').toLowerCase().includes(term)));
+              if(!found.length)continue;
+              list.append(el('div',label,'sh-label'));
+              for(const t of found)list.append(button(t.title,()=>open(t.id,true),'sh-item'));
+            }
+            if(!list.childNodes.length)list.append(el('p','No matching guide. Try a module name or a shorter phrase.'));
+          }
+          search.oninput=filter;filter();
+        }else{
+          const topic=topics.get(current.id);
+          if(!topic||!allowed(current.id)){open();return;}
+          const i=topic.steps.findIndex(s=>s.id===current.step),s=topic.steps[i];
+          if(topic.steps.length>1)panel.append(el('div',topic.title+' · '+(i+1)+' / '+topic.steps.length,'sh-label'));
+          heading(s.title);panel.append(el('p',s.text));
+          const actions=row();
+          function action(route){
+            actions.append(button(actionLabel(route,topic.title),async()=>{
+              const prev=current;
+              try{
+                if(!allowed(topic.id)){open();return;}
+                const tool={calculator:'calc',ball:'ball'}[route];
+                const base=tool?header.querySelector('[data-tool="'+tool+'"]'):await go(route);
+                const selector=anchor[topic.id]||(topic.id.startsWith('efficiency.crimes.')?'[data-crime-tab="'+topic.id.split('.').pop()+'"]':'');
+                const target=selector&&base?root.querySelector(selector):base;
+                if(prev!==current)return;
+                if(target?.isConnected&&!target.disabled&&!target.closest('[hidden]')&&target.getClientRects().length){
+                  minimize();highlight=target;target.classList.add('sh-highlight');
+                  target.scrollIntoView({block:'nearest'});return;
+                }
+              }catch{}
+              warn('This control is unavailable here. Check Access, enabled modules and the current dashboard.');
+            },'sh-primary'));
+          }
+          if(s.route)action(s.route);
+          for(const link of s.links){
+            if(link.startsWith(':'))action(link.slice(1));
+            else if(link.startsWith('@')){
+              const [label,url]=external[link.slice(1)];
+              actions.append(button(label,()=>{
+                const win=global.open('about:blank','_blank');
+                if(!win){warn('Allow pop-ups to open this page in a separate tab.');return;}
+                win.opener=null;win.location.replace(url);minimize();
+              }));
+            }else if(allowed(link))actions.append(button(topics.get(link).title,()=>open(link,true)));
+          }
+          panel.append(message);
+          const nav=row('sh-nav');
+          function move(index){current={id:topic.id,step:topic.steps[index].id};render();}
+          if(i)nav.append(button('Previous',()=>move(i-1)));
+          nav.append(i+1<topic.steps.length?button('Next',()=>move(i+1),'sh-primary'):button('Finish',finish,'sh-primary'));
+        }
+      }
+      panel.focus({preventScroll:true});
+    }
+    panel.onkeydown=event=>{
+      if(event.key==='Escape'){event.stopPropagation();close();}
+    };
+    function entry(parent,id='',before=null){
+      if(!parent||(id&&!topics.has(id))||!allowed(id)||parent.querySelector(':scope > .sh-entry'))return;
+      const b=button('?',()=>open(id),'sh-entry');
+      b.title=id?'Help with '+topics.get(id).title:'Help Center';
+      b.setAttribute('aria-label',b.title);
+      b.onpointerdown=e=>e.stopPropagation();
+      parent.insertBefore(b,before);
+    }
+    entry(header,'',header.querySelector('.hide,.close'));
+    async function show(value){
+      if(visible===value)return;
+      visible=value;
+      if(!value){panel.hidden=bubble.hidden=true;return;}
+      if(current){if(minimized)minimize();else render();return;}
+      if(asked||resume())return;
+      try{
+        if(await read()||asked||!visible)return;
+        asked=true;origin=root.getRootNode().activeElement||document.activeElement;current={id:'prompt'};render();
+      }catch{} // An unreadable preference must not trigger a repeated prompt.
+    }
+    function context(parent,route){
+      if(route==='access')return entry(parent,'access.api-manage');
+      if(route==='faction-officers'){const item=[...topics.keys()].find(id=>id.startsWith('officers.')&&allowed(id));return item&&entry(parent,item);}
+      const topic=[...topics.values()].find(t=>t.id!=='welcome.start'&&t.steps[0].route===route);
+      if(topic)entry(parent,topic.id);
+    }
+    const api={entry,open,show,context,allowed};
+    mounted.set(root,api);
+    return api;
+  }
+  global.SLINK_HELP=Object.freeze({mount,registry,errors,preferences,forRoot:root=>mounted.get(root)});
+})(globalThis);

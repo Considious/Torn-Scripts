@@ -67,9 +67,11 @@
     function drawManager(){
       if(!manager||inputPending)return;manager.replaceChildren();manager.classList.add('slink-qol');globalThis.SLINK_TORN_COMPONENTS?.card(manager);globalThis.SLINK_TORN_COMPONENTS?.install(manager.getRootNode());const localStyle=node('style');localStyle.textContent=style?.textContent||'';manager.append(localStyle);
       if(allowed)wheel?.mountEditor(manager);
+      const guide=globalThis.SLINK_HELP?.forRoot(manager.getRootNode())||globalThis.SLINK_HELP?.forRoot(doc.body);
+      guide?.entry(manager.querySelector('.qw-editor summary'),'page-tools.wheel');
       manager.append(node('h3','Page tools'));
       for(const [key,label]of [['enabled','Enable page tools'],['quickItems','Quick-use favorites'],['customLinks','Custom links'],['effects','Item effects'],['values','Item values'],['hideBazaarDescription','Hide Bazaar description'],['timers','Enable SLINK timers']]){
-        const l=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});input.checked=config[key];input.addEventListener('change',()=>void mutate(s=>({...s,[key]:input.checked})).catch(e=>notice(e.message)));l.append(input,doc.createTextNode(label));manager.append(l);
+        const l=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});input.dataset.helpSetting=key;input.checked=config[key];input.addEventListener('change',()=>void mutate(s=>({...s,[key]:input.checked})).catch(e=>notice(e.message)));l.append(input,doc.createTextNode(label));manager.append(l);
       }
       if(host.bindMuggingScoreSwitch && allowed){
         const label=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});
@@ -86,7 +88,7 @@
       const select=node('select',undefined,{'aria-label':'Special shortcut'});for(const [id,label]of [['heal-exit','Leave hospital efficiently'],['heal-max','Heal to full efficiently'],['blood-heal','Best compatible blood bag'],['blood-hospital','Self-hospitalize with blood'],['points-energy','Energy refill (armory only)'],['points-nerve','Nerve refill (armory only)']])select.append(node('option',label,{value:id}));
       specials.append(source,select,button('Add shortcut',()=>{if(select.value.startsWith('points-')&&source.value!=='armory')throw Error('Points refills are available only in the faction armory.');return mutate(s=>Q.addFavorite(s,{id:select.value,source:source.value,name:select.selectedOptions[0].textContent}));}));manager.append(specials,node('h3','Custom links'));
       for(const l of config.links){const r=node('div',undefined,{class:'slink-qol-row'});r.append(node('span',l.name));r.append(button('Edit',()=>editLink(l)));moveControl(r,l.id,'links');manager.append(r);}
-      manager.append(button('Add link',()=>editLink()),node('h3','Updates'),button('Check for updates',checkUpdate),node('div',status,{role:'status','aria-live':'polite'}));
+      manager.append(button('Add link',()=>editLink()),node('h3','Updates',{'data-help-setting':'updates'}),button('Check for updates',checkUpdate),node('div',status,{role:'status','aria-live':'polite'}));
     }
     function editLink(existing){
       if(!manager)return;inputPending=true;const form=node('form',undefined,{class:'slink-qol slink-page-ui slink-page-card'}),name=node('input',undefined,{type:'text',placeholder:'Name',required:'',maxlength:60,'aria-label':'Link name'}),href=node('input',undefined,{type:'url',placeholder:'https://…',required:'','aria-label':'Link URL'}),tab=node('input',undefined,{type:'checkbox'}),label=node('label','');

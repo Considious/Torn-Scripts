@@ -935,7 +935,7 @@ shadow.querySelectorAll('[data-page]').forEach(button => button.setAttribute('ar
 if (persist) writeState();
 shadow.querySelector('.scroll').scrollTop = 0;
 if(host.dataset.layout==='compact'||host.dataset.layout==='super-compact')shadow.querySelector('.content-shell').scrollTop=0;
-if (dashboardOpen && persist) { renderActivePdaPanel(); void loadActiveModule(false); }
+if (dashboardOpen && persist) { renderActivePdaPanel(); attachPdaHelp(); void loadActiveModule(false); }
 syncPanelLayoutChrome();
 }
 function selectSubpage(group, tab, persist = true) {
@@ -960,7 +960,7 @@ else if (persist) writeState();
 if (dashboardOpen && persist && activeModuleName() === tab) { renderActivePdaPanel(); void loadActiveModule(false); }
 if(persist&&host.dataset.layout==='super-compact')host.dataset.navExpanded='false';
 syncPanelLayoutChrome();
-if (persist && dashboardOpen) scrollActiveModuleIntoView();
+if (persist && dashboardOpen) {scrollActiveModuleIntoView();attachPdaHelp();}
 }
 const PANEL_LAYOUTS=new Set(['automatic','standard','compact','super-compact']);
 const PANEL_LAYOUT_DESCRIPTIONS={automatic:'Automatically selects the best layout based on available panel space.',standard:'Keeps the existing fixed category and module navigation.',compact:'Lets navigation and module content share one scrollable region.', 'super-compact':'Collapses navigation into a selector to maximize module space.'};
@@ -1199,6 +1199,48 @@ const pdaChainWatcher=global.SLINK_CHAIN_WATCHER.create({
     return chainPrefs();
   }
 });
+const helpAliases={alerts:'adhd',targetList:'target-list',stats:'player-stats',abroadStocks:'abroad-stocks',moneyProperty:'money-property',pageTools:'page-tools'};
+const pdaHelp=global.SLINK_HELP?.mount({
+  root:shadow,header:overlay.querySelector('.topbar'),client:'pda',
+  has:hasScope,
+  read:()=>state.panels?.['help.welcome']===true,
+  async save(){
+    if(PDA_BOOTSTRAP.storageBackend==='read-only')throw Error('Read-only');
+    state.panels ||= {};
+    state.panels['help.welcome']=true;
+    try{await writeState();}catch(error){delete state.panels['help.welcome'];throw error;}
+  },
+  go(route){
+    const access={companions:'.slink-companion-settings',keys:'[data-field="api-key"]',access:'[data-module-root="access"]',theme:'.theme-row',modules:'[data-access-monitor]',usage:'[data-access-usage]',backup:'[data-action="backup-data-now"]'};
+    let page='access',tab;
+    if(!Object.hasOwn(access,route)){
+      page=route==='quality'?'quality-of-life':route;
+      if(!['combat','efficiency','quality-of-life'].includes(page)){
+        tab=Object.keys(helpAliases).find(k=>helpAliases[k]===route)||route;
+        page=['combat','efficiency','quality-of-life'].find(group=>{
+          const button=overlay.querySelector('[data-'+group+'-tab="'+tab+'"]');
+          return button&&!button.hidden&&!button.disabled;
+        });
+        if(!page)return null;
+      }
+    }
+    const changed=tab&&activeModuleName()!==tab;
+    if(changed)selectSubpage(page==='quality-of-life'?'qualityOfLife':page,tab,false);
+    if(state.page!==page)selectPage(page);
+    else if(changed){writeState();renderActivePdaPanel();attachPdaHelp();void loadActiveModule(false);}
+    if(host.dataset.layout==='super-compact')host.dataset.navExpanded='false';
+    const target=overlay.querySelector(access[route]||'[data-module-root="'+activeModuleName()+'"]');
+    if(!target||target.disabled)return null;
+    return target;
+  }
+});
+function attachPdaHelp(){
+  if(!pdaHelp)return;
+  for(const node of overlay.querySelectorAll('[data-module-root]')){
+    const id=node.dataset.moduleRoot;
+    pdaHelp.context(node.querySelector('.card-head,h2')||node.parentElement.querySelector('.page-head'),helpAliases[id]||id);
+  }
+}
 function openDashboard() {
 if(typeof refreshPdaTargetRecords==='function')void refreshPdaTargetRecords();
 dashboardOpen = true;
@@ -1212,9 +1254,12 @@ lockTornScroll();
 selectPage(state.page, false);
 renderAllModules();
 void loadActiveModule(false);
-global.setTimeout(() => shadow.querySelector('[data-action="close"]')?.focus({ preventScroll: true }), 0);
+attachPdaHelp();
+void pdaHelp?.show(true);
+global.setTimeout(() => {if(!shadow.querySelector('.sh-panel:not([hidden])'))shadow.querySelector('[data-action="close"]')?.focus({ preventScroll: true });}, 0);
 }
 function closeDashboard() {
+void pdaHelp?.show(false);
 closeHeaderTools();
 dashboardOpen = false;
 pdaChainWatcher.sync();

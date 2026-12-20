@@ -69,6 +69,22 @@
     if(!root||roots.has(root)||typeof global.MutationObserver!=='function')return;
     roots.add(root);
     const doc=root.ownerDocument||root;
+    const guides=new WeakMap();
+    function guide(node,text){
+      const help=global.SLINK_HELP?.forRoot(root);
+      const topic=global.SLINK_HELP?.errors[text.match(/\[(SLINK_[A-Z_]+)\]/)?.[1]];
+      let link=guides.get(node);
+      if(!help||!topic||node.hidden||!root.contains(node)||node.closest('button,a,label,summary,textarea,select')){
+        link?.remove();return;
+      }
+      if(!link){
+        link=doc.createElement('button');link.type='button';link.textContent='Troubleshoot';
+        link.addEventListener('click',()=>help.open(link.dataset.helpGuide));
+        guides.set(node,link);
+      }
+      link.dataset.helpGuide=topic;
+      if(!link.isConnected)node.after(link);
+    }
     const buttons=new WeakMap();
     const pending=new Set();
     let queued=false;
@@ -82,6 +98,7 @@
     function setControl(node) {
       let control=buttons.get(node);
       const text=clean(node.textContent);
+      guide(node,text);
       const problem=root.contains(node)&&!node.hidden?failure(node,text):null;
       if(!problem||node.closest('button,a,input,label,summary,textarea,select')){
         if(control?.nextElementSibling?.matches('[data-slink-report-text]'))control.nextElementSibling.remove();
@@ -150,6 +167,7 @@
         for(const node of record.removedNodes){
           if(node.nodeType!==1||root.contains(node))continue;
           for(const candidate of [node,...node.querySelectorAll(selectors)]){
+            guides.get(candidate)?.remove();
             const control=buttons.get(candidate);
             if(control?.nextElementSibling?.matches('[data-slink-report-text]'))control.nextElementSibling.remove();
             control?.remove();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.315
+// @version      0.4.316
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -135,7 +135,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery','settingsFailure'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.315',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.316',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -210,7 +210,7 @@ function showFailure(error){
  detail.style.cssText='padding:0 12px 12px';
  const heading=document.createElement('strong');heading.textContent=title;
  const report=document.createElement('div');report.style.cssText='white-space:pre-wrap;margin:8px 0';report.textContent=lines.join('\n');
- const help=document.createElement('p');help.textContent=advice;help.style.margin='8px 0';
+ const help=document.createElement('p');help.textContent=advice+' Keep your saved data and API keys private. Do not clear storage or reinstall to troubleshoot. In read-only recovery, reconnect and reload before editing. If the problem continues, review the report for sensitive details before sharing it with Considious [3853023].';help.style.margin='8px 0';
  const action=document.createElement('button');
  action.type='button';
  action.id=missingInterface?'slink-pda-runtime-reload':'slink-pda-runtime-retry';
@@ -272,7 +272,7 @@ function showFailure(error){
  if(typeof globalThis.CustomEvent==='function'&&globalThis.crypto?.randomUUID){
   const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400000?value:0;
   const snapshot=()=>({
-   version:'0.4.315',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
+   version:'0.4.316',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
     4*Number(!!diagnostic.outstandingOperationUnresolved)+8*Number(!!diagnostic.nativeBridgeAvailable)+
     16*Number(manifest)+32*Number(!!diagnostic.cachedRuntimeRecoveryAttempted)+
     64*Number(!!diagnostic.fallbackOrRetryAttempted)+128*Number(!!diagnostic.storageLockWaitMs),
@@ -1052,7 +1052,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.315';
+const DIST_LAUNCHER_VERSION='0.4.316';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1512,7 +1512,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.315',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.316',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
 if(bootstrap.storageBackend==='read-only'&&!e.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT')){
  throw Object.assign(Error('Connect to download the SLINK recovery update.'),{startupPhase:'bootstrap',code:'SLINK_RECOVERY_UPDATE_REQUIRED'});
 }
