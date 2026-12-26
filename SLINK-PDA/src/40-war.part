@@ -439,7 +439,7 @@ const userAgent = String(global.navigator?.userAgent || '');
 const maxTouchPoints = Number(global.navigator?.maxTouchPoints) || 0;
 if (/android/i.test(userAgent)) return {
 detail:'Open the Play Store app, then use Profile → Play Points → Perks. If the app opens its home page, follow that same path.',
-links:[['Open Play Store app',GOOGLE_PLAY_POINTS_ANDROID_INTENT],['Official instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
+links:[['Open Play Store app',GOOGLE_PLAY_POINTS_URL],['Official instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
 };
 if (/windows/i.test(userAgent)) return {
 detail:'Open Google Play Games on your PC, then choose Play Points → Perks → Claim. Google does not provide a reliable web link into that screen.',
@@ -861,8 +861,15 @@ launcher.setAttribute('aria-label', total > 0 ? `Open SLINK dashboard, ${total} 
 function openAlertDestination(href) {
 try {
 const destination = new URL(String(href || ''), global.location.href);
-const androidIntent = destination.protocol === 'intent:' && /android/i.test(String(global.navigator?.userAgent || ''));
-if (!/^https?:$/.test(destination.protocol) && !androidIntent) return false;
+if (!/^https?:$/.test(destination.protocol)) return false;
+if (destination.href === GOOGLE_PLAY_POINTS_URL && typeof global.flutter_inappwebview?.callHandler === 'function') {
+const fallback = () => { global.location.href = GOOGLE_PLAY_POINTS_HELP_URL; };
+try {
+Promise.resolve(global.flutter_inappwebview.callHandler('launchIntent', GOOGLE_PLAY_POINTS_URL))
+.then(result => { if (result?.success !== true) fallback(); }, fallback);
+} catch { fallback(); }
+return true;
+}
 global.location.href = destination.href;
 return true;
 } catch {

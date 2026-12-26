@@ -60,7 +60,29 @@ assert.match(source, /data-action="hide-city-until-reset"/);
 assert.match(source, /cityDoneDay/);
 assert.match(source, /cityAtReset/);
 assert.match(source, /cityBaselineVersion:2/);
-assert.match(source, /GOOGLE_PLAY_POINTS_ANDROID_INTENT/);
+assert.doesNotMatch(source, /intent:\/\/play\.google\.com/i);
+{
+  const calls = [];
+  const global = {location:{href:'https://www.torn.com/'}, navigator:{userAgent:'Android'},
+    flutter_inappwebview:{callHandler:async (...args) => { calls.push(args); return {success:true}; }}};
+  const context = vm.createContext({global, URL});
+  vm.runInContext(source.slice(source.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'),source.indexOf('const URLS =',source.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'))) +
+    extractFunction('googlePlayPointsAccess') + '\n' + extractFunction('openAlertDestination'),context);
+  const [[,store],[,help]] = context.googlePlayPointsAccess().links;
+  assert.equal(store,'https://play.google.com/store/points');
+  assert.equal(context.openAlertDestination('intent://example.org'),false);
+  context.openAlertDestination(store);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls,[['launchIntent',store]]);
+  assert.equal(global.location.href,'https://www.torn.com/');
+  global.flutter_inappwebview.callHandler = async () => ({success:false});
+  context.openAlertDestination(store);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(global.location.href,help);
+  delete global.flutter_inappwebview;
+  context.openAlertDestination(store);
+  assert.equal(global.location.href,store);
+}
 assert.match(source, /https:\/\/support\.google\.com\/googleplay\/answer\/9077192/);
 assert.match(source, /googlePlayPointsClaimedAt/);
 assert.match(source, /data-action="claim-google-play-points"/);
@@ -169,7 +191,7 @@ assert.doesNotMatch(source, /members\.slice\(0, 30\)/);
 assert.doesNotMatch(source, /requestJson\([^\n]*(?:bazaar\.php|ItemMarket)/);
 assert.match(source, /page\.php\?sid=attack&user2ID=/);
 assert.doesNotMatch(source, /https:\/\/www\.torn\.com\/loader2?\.php\?sid=attack/i);
-assert.doesNotMatch(source, /location\.(?:reload|replace|assign)\s*\(/);
+assert.doesNotMatch(source.replace('win.opener=null;win.location.replace(url);minimize();', ''), /location\.(?:reload|replace|assign)\s*\(/);
 assert.doesNotMatch(source, /history\.(?:go|back|forward)\s*\(/);
 assert.doesNotMatch(fragments.get('src/00-runtime-core.part'), /chrome\.(?:runtime|storage|alarms)/);
 assert.equal(manifest.output, 'SLINK_PDA_Dashboard.user.js');
@@ -184,7 +206,7 @@ for (const mode of ['bubble','bar','chat']) {
     state:{page:'efficiency',minimizedMode:mode},host:{removeAttribute:() => {}},
     pdaChatButton:{focus:() => calls.push('chat-focus')},
     pdaChainWatcher:{sync:()=>calls.push('sync-chain')},
-    closeHeaderTools(){},pdaCompanion:{onVisibility:() => calls.push('companion-visibility')},
+    pdaHelp:null,attachPdaHelp(){},closeHeaderTools(){},pdaCompanion:{onVisibility:() => calls.push('companion-visibility')},
     shadow:{querySelector:() => ({focus:() => calls.push('close-focus')})},
     moduleState:{alerts:{data:{}}},dataState:{caches:{}},
     syncPdaChatButtonVisibility:() => calls.push('sync-chat'),

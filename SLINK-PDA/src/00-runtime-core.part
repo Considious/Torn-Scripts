@@ -151,7 +151,7 @@ const source = value && typeof value === 'object' ? value : {};
 return Object.fromEntries(PDA_ALERT_TYPES.map(definition => [definition.id, Object.hasOwn(source, definition.id) ? source[definition.id] !== false : definition.defaultEnabled !== false]));
 }
 const GOOGLE_PLAY_POINTS_HELP_URL = 'https://support.google.com/googleplay/answer/9077192';
-const GOOGLE_PLAY_POINTS_ANDROID_INTENT = `intent://play.google.com/store/points#Intent;scheme=https;package=com.android.vending;S.browser_fallback_url=${encodeURIComponent(GOOGLE_PLAY_POINTS_HELP_URL)};end`;
+const GOOGLE_PLAY_POINTS_URL = 'https://play.google.com/store/points';
 const URLS = Object.freeze({
 permission:'https://slinkcontributionworker.richard-johnson554.workers.dev',
 leveling:'https://slinkyleveling.richard-johnson554.workers.dev',

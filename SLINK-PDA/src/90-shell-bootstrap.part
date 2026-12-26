@@ -2192,6 +2192,11 @@ if (item) item.disabled = points; if (sources) sources.disabled = points;
 }
 });
 overlay.addEventListener('click', async event => {
+if (event.target.closest('a.action-link')?.href === GOOGLE_PLAY_POINTS_URL) {
+event.preventDefault();
+openAlertDestination(GOOGLE_PLAY_POINTS_URL);
+return;
+}
 const button = event.target.closest('[data-armory-copy]');
 if (!button) return;
 const root = button.closest('[data-armory-timestamp]');
