@@ -1150,8 +1150,15 @@ function inlineBazaars(load) {
     const list=document.querySelector('ul[class*="sellerList"],[data-testid="seller-list"]') || document.querySelector('[class*="sellerList___"]');
     const image=list?.querySelector('img[src*="/images/items/"]');
     if(!id && image) id=Number(image.src.match(/\/images\/items\/(\d{1,6})\//)?.[1]);
-    if(!id || !list || !/itemmarket/i.test(location.href) || document.querySelector('[class*="_bazaar-market_"]')) return remove();
-    if(item===id && box?.isConnected) { if(box.nextElementSibling!==list) list.before(box); return; }
+    if(!/itemmarket/i.test(location.href) || document.querySelector('[class*="_bazaar-market_"]')) return remove();
+    // Torn can detach the entire list between renders. Keep its request and filters
+    // until we see a different item, even if a response arrives while detached.
+    if(!id || !list) {
+      if(id && item!==id) return remove();
+      box?.remove();
+      return;
+    }
+    if(item===id && box) { if(box.nextElementSibling!==list) list.before(box); return; }
     remove();
     if(document.hidden) return;
     item=id;
@@ -1179,7 +1186,7 @@ function inlineBazaars(load) {
     <section></section><footer><span role="status">Checking Weaver…</span><button>Refresh</button></footer></details>`;
     list.before(box);
     const get=s=>root.querySelector(s);
-    const [sort,order,min,max,limit]=get('form').elements;
+    const [sort,order,min,max,limit]=root.querySelectorAll('select,input');
     const status=get('[role=status]'), button=get('button'), rail=get('section');
     let data;
     function paint(){
@@ -1202,14 +1209,17 @@ function inlineBazaars(load) {
     get('form').oninput=paint;
     get('form').onsubmit=e=>e.preventDefault();
     async function refresh(){
-      if(item!==id || !box?.isConnected) return;
+      if(item!==id || !box) return;
       if(document.hidden) { button.disabled=false; status.textContent='Tap Refresh to check Weaver'; return; }
       const generation=++rev;
       lastTry=Date.now();
       button.disabled=true;
       status.textContent='Checking Weaver…';
+      let deadline;
       try{
-        const result=await load(id);
+        const result=await Promise.race([load(id),new Promise((_,reject)=>{
+          deadline=setTimeout(()=>reject(Error('timeout')),22000);
+        })]);
         if(rev!==generation) return;
         if(result.denied) { box.hidden=true; return; }
         if(!Array.isArray(result.rows)) throw Error();
@@ -1217,9 +1227,10 @@ function inlineBazaars(load) {
         get('summary').textContent='SLINK · '+(data.name||image?.alt||'Item #'+id)+' · Bazaars';
         get('small').textContent='Value '+money(data.value)+'   ·   Average '+money(data.average);
         paint();
-      }catch{
-        if(rev===generation) status.textContent=data?'Refresh failed · showing previous offers':'Weaver unavailable · check Market Watch access or retry';
+      }catch(error){
+        if(rev===generation) status.textContent=error?.message==='timeout'?'Weaver timed out · tap Refresh':data?'Refresh failed · showing previous offers':'Weaver unavailable · check Market Watch access or retry';
       }finally{
+        clearTimeout(deadline);
         if(rev===generation) timer=setTimeout(()=>{button.disabled=false;},3000);
       }
     }
