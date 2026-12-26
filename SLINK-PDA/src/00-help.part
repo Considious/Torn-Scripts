@@ -186,6 +186,7 @@
       market[0].text='In Market, choose Manage saved watches. This opens the standalone dashboard. Choose Item or Points Market there. Return to this tab to resume Help.';
       market[1].text+=' Use Manage saved watches to return to the editor.';
     }
+    extend('efficiency.market',['bazaars','Compare bazaar sellers','Open an item in Torn’s Item Market for the Weaver bazaar seller cards. Sort offers, filter quantity or price and tap a seller to check stock before buying. Market Watch access must be active. The strip steps aside for TornTools.']);
     extend('efficiency.market',['buy','Before a quick purchase','Verify the listing source, unit price, quantity and total. Refresh if the listing changed. Only confirm a purchase you intend to make.']);
     const hints={
       arson:'Check the current burn and the next suggested approach. Reassess after every change to the fire.',
@@ -451,7 +452,7 @@
             const term=query.trim().toLowerCase();
             for(const [key,label] of Object.entries(groups)){
               const found=[...topics.values()].filter(t=>t.id.startsWith(key+'.')&&allowed(t.id)&&
-                (errors[term.toUpperCase()]===t.id||[t.title,t.id,...t.steps.map(s=>s.text)].join(' ').toLowerCase().includes(term)));
+                (errors[term.toUpperCase()]===t.id||term.split(/[\s*]+/).every(word=>[t.title,t.id,...t.steps.flatMap(s=>[s.title,s.text])].join(' ').toLowerCase().includes(word))));
               if(!found.length)continue;
               list.append(el('div',label,'sh-label'));
               for(const t of found)list.append(button(t.title,()=>open(t.id,true),'sh-item'));

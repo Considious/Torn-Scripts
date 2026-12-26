@@ -1133,17 +1133,133 @@ fillBazaarPurchaseMaximum(pending);
 if (delay === 1_500 && marketPurchaseState.pendingBazaarPurchase === pending) marketPurchaseState.pendingBazaarPurchase = null;
 }, delay));
 }
+// Shared inline seller view. The host supplies only normalized public market data.
+function inlineBazaars(load) {
+  let box, item=0, rev=0, timer, lastTry=0;
+  const num=n=>Number(n).toLocaleString('en-US');
+  const money=n=>n>0?'$'+num(n):'—';
+  function remove(){
+    clearTimeout(timer);
+    box?.remove();
+    box=null;
+    item=0;
+    rev++;
+  }
+  function sync(){
+    let id=Number((location.search+'&'+location.hash).match(/(?:^|[?&#/])item_?id=(\d{1,6})(?:[&#/]|$)/i)?.[1] || 0);
+    const list=document.querySelector('ul[class*="sellerList"],[data-testid="seller-list"]') || document.querySelector('[class*="sellerList___"]');
+    const image=list?.querySelector('img[src*="/images/items/"]');
+    if(!id && image) id=Number(image.src.match(/\/images\/items\/(\d{1,6})\//)?.[1]);
+    if(!id || !list || !/itemmarket/i.test(location.href) || document.querySelector('[class*="_bazaar-market_"]')) return remove();
+    if(item===id && box?.isConnected) { if(box.nextElementSibling!==list) list.before(box); return; }
+    remove();
+    if(document.hidden) return;
+    item=id;
+    box=document.createElement('div');
+    box.setAttribute('data-slink-bazaars',String(id));
+    const root=box.attachShadow({mode:'open'});
+    root.innerHTML=`<style>
+      :host{display:block;min-width:0;max-width:100%;contain:inline-size;margin:6px 0;font:12px/1.4 system-ui;color:#e8eef5}
+      details{background:#141c25;border:1px solid #394957;border-radius:7px;padding:7px}
+      summary{cursor:pointer;font-weight:650}small,footer{color:#adc1d3;font-size:11px}
+      form,footer{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px}
+      label{display:grid;color:#b3c6d6;font-size:11px}
+      select,input,button{box-sizing:border-box;border:1px solid #445764;color:inherit;background:#0b121a;border-radius:4px;padding:4px;min-height:30px;font:inherit}
+      input{width:70px}button{margin-left:auto;color:#7dddec;cursor:pointer}button:disabled{opacity:.55}
+      section{display:flex;overflow-x:auto;gap:5px;margin-top:6px;scroll-snap-type:x proximity}
+      a{display:grid;flex:0 0 112px;min-width:0;border:1px solid #334655;border-radius:5px;padding:6px;background:#202e3b;color:inherit;text-decoration:none;scroll-snap-align:start}
+      b{color:#87e5fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      a:hover,a:focus{border-color:#87e5fa}
+    </style><details open><summary>SLINK · Bazaars</summary><small></small>
+    <form><label>Sort<select><option value="price">Price</option><option value="quantity">Quantity</option><option value="updatedAt">Updated</option></select></label>
+    <label>Order<select><option value="1">Asc</option><option value="-1">Desc</option></select></label>
+    <label>Min qty<input type="number" min="0" inputmode="numeric"></label>
+    <label>Max price<input type="number" min="0" inputmode="numeric"></label>
+    <label>Results<input type="number" min="1" max="100" value="100" inputmode="numeric"></label></form>
+    <section></section><footer><span role="status">Checking Weaver…</span><button>Refresh</button></footer></details>`;
+    list.before(box);
+    const get=s=>root.querySelector(s);
+    const [sort,order,min,max,limit]=get('form').elements;
+    const status=get('[role=status]'), button=get('button'), rail=get('section');
+    let data;
+    function paint(){
+      if(!data) return;
+      const rows=data.rows.map(([sellerId,sellerName,price,quantity,updatedAt])=>({sellerId,sellerName,price,quantity,updatedAt})).filter(r=>r.quantity>=Number(min.value)&&(!max.value||r.price<=Number(max.value)))
+        .sort((a,b)=>(a[sort.value]-b[sort.value])*Number(order.value)).slice(0,Math.min(100,Math.max(1,Number(limit.value)||100)));
+      rail.replaceChildren();
+      for(const row of rows){
+        const card=document.createElement('a');
+        card.href='/bazaar.php?userId='+row.sellerId+'&itemId='+id+'&highlight=1&price='+row.price+'#/';
+        const name=document.createElement('b'), age=document.createElement('small');
+        name.textContent=row.sellerName;
+        const mins=Math.max(0,Math.floor((Date.now()-row.updatedAt)/60000));
+        age.textContent=!row.updatedAt?'Age unknown':mins<1?'Just now':mins<60?mins+' min ago':Math.floor(mins/60)+' h ago';
+        card.append(name,money(row.price)+' × '+num(row.quantity),age);
+        rail.append(card);
+      }
+      status.textContent=rows.length?rows.length+' bazaars · '+num(rows.reduce((n,r)=>n+r.quantity,0))+' items · Weaver':data.rows.length?'No matches in the first 100 offers':'No bazaar offers';
+    }
+    get('form').oninput=paint;
+    get('form').onsubmit=e=>e.preventDefault();
+    async function refresh(){
+      if(item!==id || !box?.isConnected) return;
+      if(document.hidden) { button.disabled=false; status.textContent='Tap Refresh to check Weaver'; return; }
+      const generation=++rev;
+      lastTry=Date.now();
+      button.disabled=true;
+      status.textContent='Checking Weaver…';
+      try{
+        const result=await load(id);
+        if(rev!==generation) return;
+        if(result.denied) { box.hidden=true; return; }
+        if(!Array.isArray(result.rows)) throw Error();
+        data=result;
+        get('summary').textContent='SLINK · '+(data.name||image?.alt||'Item #'+id)+' · Bazaars';
+        get('small').textContent='Value '+money(data.value)+'   ·   Average '+money(data.average);
+        paint();
+      }catch{
+        if(rev===generation) status.textContent=data?'Refresh failed · showing previous offers':'Weaver unavailable · check Market Watch access or retry';
+      }finally{
+        if(rev===generation) timer=setTimeout(()=>{button.disabled=false;},3000);
+      }
+    }
+    button.onclick=refresh;
+    button.disabled=true;
+    timer=setTimeout(refresh,Math.max(250,1000-(Date.now()-lastTry)));
+  }
+  return {sync,remove};
+}
+
+async function pdaInlineOffers({itemId}={}) {
+  if(!Number.isSafeInteger(itemId)||itemId<1||itemId>999999) throw Error('Invalid item');
+  if(!moduleIsActive('market') || !marketSettings().enabled || marketWatchLimit()<=0) return {denied:true};
+  const snapshot=marketRuntime();
+  try {
+    const body=await marketWeaverJson('https://weav3r.dev/api/marketplace/'+itemId+'?limit=100',snapshot);
+    const rows=weaverListings(body,itemId).filter(r=>[r.sellerId,r.quantity,r.price].every(n=>Number.isSafeInteger(n)&&n>0))
+      .slice(0,100).map(r=>[r.sellerId,r.sellerName.slice(0,36),r.price,r.quantity,r.updatedAt]);
+    return {rows,name:String(body.item_name||body.name||'').slice(0,64),value:Number(body.market_price),average:Number(body.bazaar_average)};
+  } finally {
+    const latest=marketRuntime();
+    latest.weaver=snapshot.weaver;
+    dataState.caches.market=latest; writeDataState();
+  }
+}
+const inlineSellers=inlineBazaars(itemId=>pdaInlineOffers({itemId}));
 function schedulePurchaseOpportunityFormatting(delay = 200) {
+if(!onPurchaseOpportunityPage() || !marketSettings().enabled) { inlineSellers.remove(); return; }
 if (!focusedTornPage() || !onPurchaseOpportunityPage()) return;
 if (marketPurchaseState.bazaarOneDollarTimer) return;
 marketPurchaseState.bazaarOneDollarTimer = global.SLINK_PDA_PAGE_ACTIVITY.defer(() => {
 marketPurchaseState.bazaarOneDollarTimer = null;
+if(onPurchaseOpportunityPage() && marketSettings().enabled) inlineSellers.sync();
 formatBazaarOneDollarListings();
 formatItemMarketPurchaseOpportunities();
 syncHighlightedQuickPurchaseControls();
 }, delay);
 }
 function clearMarketPurchaseFormatting() {
+inlineSellers.remove();
 if (marketPurchaseState.bazaarOneDollarTimer) global.SLINK_PDA_PAGE_ACTIVITY.cancel(marketPurchaseState.bazaarOneDollarTimer);
 if (marketPurchaseState.quickPurchaseSyncTimer) global.SLINK_PDA_PAGE_ACTIVITY.cancel(marketPurchaseState.quickPurchaseSyncTimer);
 marketPurchaseState.bazaarOneDollarTimer = null;
