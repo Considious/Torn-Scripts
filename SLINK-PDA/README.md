@@ -368,3 +368,7 @@ on `backup/pre-mugging-assignments-phase8-2026-10-05`.
 Update the existing SLINK PDA Dashboard script in place. Injection time is now END. If PDA retains a manual START setting, edit the existing script and select END. Theme colors may appear later as the page opens.
 
 When PDA cannot supply settings and a usable recovery copy exists, the dashboard opens in read-only mode. The copy may be out of date. Changes on that page will not be saved. Reload Torn to reconnect to the saved settings. Without a usable copy, the existing recovery controls remain available. Do not delete the script or clear storage to resolve a startup error.
+
+### Crime helpers · 2026-12-28
+
+The seven helper switches start on when no choice is saved. Saved Off preferences and access checks still apply. Enabled Arson and Cracking helpers retain their existing sharing of confirmed in-game recipes and answers. The Uniques button shows the active crime reminder count and hides the number when clear. This runtime change uses the existing launcher.

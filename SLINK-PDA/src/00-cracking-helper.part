@@ -209,7 +209,7 @@
   async function refresh(){
     const rev=++revision;
     try{
-      const [enabled,access]=await Promise.all([S.core.storage.get(toggle,false),S.core.storage.get(session,null)]);
+      const [enabled,access]=await Promise.all([S.core.storage.get(toggle,true),S.core.storage.get(session,null)]);
       if(rev!==revision)return;
       allowed=enabled===true&&S.core.permissions.hasScope(access||{},'slink.adhd.alerts');expires=Number(access?.expiresAt)||0;
       owner=allowed&&access?.userId?String(access.userId):null;

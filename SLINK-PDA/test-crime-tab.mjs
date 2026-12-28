@@ -35,3 +35,21 @@ const blocked = start({ getItem(){ throw Error('Blocked'); }, setItem(){ throw E
 assert.equal(blocked.current(),'arson');
 blocked.click();
 assert.equal(blocked.current(),'forgery', 'Selection still works if session storage is unavailable.');
+
+const defaults=read('./src/00-runtime-core.part').split('\n').find(line=>line.startsWith('alerts:{')&&line.includes('crimeUniqueDoneDay'));
+const settings=runInNewContext('({'+defaults+'}).alerts',{
+  settingsSource:{alerts:{forgeryHelperEnabled:false}},alertSnoozes:{},normalizePdaAlertTypes:()=>({})
+});
+for(const name of ['arson','cracking','disposal','scamming','pickpocket','hustling','forgery'])
+  assert.equal(settings[name+'HelperEnabled'],name!=='forgery',name);
+
+const badge=panel.slice(panel.indexOf('const uniqueCount=crimes?'),panel.indexOf('const alerts=allAlerts.flatMap'));
+const classify=shell.split('\n').find(line=>line.startsWith('function classifyNavigationAlert('));
+for(const count of [2,1,0]){
+  const allAlerts=[{id:'medicalCooldown'},...[{id:'arsonUnique'},{id:'clusterRing'}].slice(0,count)];
+  const context={allAlerts,crimes:true,isPdaCrimeAlert:id=>['arsonUnique','clusterRing'].includes(id),pdaPlugins:new Map()};
+  const markup=runInNewContext(badge+'\nuniqueBadge',context);
+  assert.equal(markup.includes(' hidden'),!count);
+  assert.ok(markup.endsWith('>'+count+'</span>'));
+  assert.equal(runInNewContext(classify+"\nclassifyNavigationAlert({id:'arsonUnique'})",context),'crimes');
+}

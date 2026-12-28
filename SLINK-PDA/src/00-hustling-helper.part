@@ -119,7 +119,7 @@ const helper=connect({eligible:()=>expiry>Date.now()&&activity.eligible()});
 async function refresh(){
  const rev=++revision;
  try{
-  const [enabled,access]=await Promise.all([S.core.storage.get(key,false),S.core.storage.get(session,null)]);
+  const [enabled,access]=await Promise.all([S.core.storage.get(key,true),S.core.storage.get(session,null)]);
   if(rev!==revision)return;
   expiry=Number(access?.expiresAt)||0;helper.setEnabled(enabled===true&&S.core.permissions.hasScope(access||{},'slink.adhd.alerts'));
  }catch{if(rev===revision)helper.setEnabled(false);}

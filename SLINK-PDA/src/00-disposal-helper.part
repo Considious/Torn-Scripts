@@ -99,7 +99,7 @@ const activity=S.core.pageActivity,key='crimes.disposal.enabled',session='access
 const helper=connect({eligible:()=>allowed&&expiry>Date.now()&&activity.eligible()});
 async function refresh(){
  const rev=++revision;
- try{const [enabled,access]=await Promise.all([S.core.storage.get(key,false),S.core.storage.get(session,null)]);if(rev!==revision)return;allowed=enabled===true&&S.core.permissions.hasScope(access||{},'slink.adhd.alerts');expiry=Number(access?.expiresAt)||0;helper.setEnabled(allowed);}
+ try{const [enabled,access]=await Promise.all([S.core.storage.get(key,true),S.core.storage.get(session,null)]);if(rev!==revision)return;allowed=enabled===true&&S.core.permissions.hasScope(access||{},'slink.adhd.alerts');expiry=Number(access?.expiresAt)||0;helper.setEnabled(allowed);}
  catch{if(rev===revision){allowed=false;helper.setEnabled(false);}}
 }
 activity.subscribe(()=>{helper.sync();if(activity.eligible())void refresh();});
