@@ -372,3 +372,7 @@ When PDA cannot supply settings and a usable recovery copy exists, the dashboard
 ### Crime helpers · 2026-12-28
 
 The seven helper switches start on when no choice is saved. Saved Off preferences and access checks still apply. Enabled Arson and Cracking helpers retain their existing sharing of confirmed in-game recipes and answers. The Uniques button shows the active crime reminder count and hides the number when clear. This runtime change uses the existing launcher.
+
+### Shared runtime · CORE-01
+
+The cross-client source catalog is in SLINK-Browser-Extension/tools/shared-runtime.json. Keep the PDA crime lifecycle here and edit mapped fragments at their canonical paths in the extension repository. In the three-project workspace run `python3 ../SLINK-Browser-Extension/tools/shared-runtime.py --write` from Torn-Scripts, then repeat without the flag to check. This refreshes the PDA source revision. No launcher or storage migration is required. Runtime 2026-12-28 shares the fault-isolated lifecycle, generates controller registration and defaults, and uses text nodes for Arson timing labels.

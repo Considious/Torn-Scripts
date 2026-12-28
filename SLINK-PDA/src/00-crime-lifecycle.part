@@ -44,7 +44,7 @@
   function visibleRoot(selector, scope = contentRoot()) {
     for (const candidate of [].concat(selector)) {
       const root = Array.from(scope?.querySelectorAll(candidate) || []).find(node =>
-        global.SLINK_CORE.dom.isVisible(node)
+        !node.closest('[hidden],[aria-hidden="true"]') && node.getClientRects().length > 0
       );
       if (root) return root;
     }

@@ -2857,7 +2857,9 @@
     const div = el("div", "pyro-tt-action");
     const labelEl = el("span", "pyro-tt-action-label");
     if (timing) {
-      labelEl.innerHTML = `${label} <span class="pyro-tt-timing">${timing}</span>`;
+      const timingEl = el("span", "pyro-tt-timing");
+      timingEl.textContent = timing;
+      labelEl.append(label + " ", timingEl);
     } else {
       labelEl.textContent = label;
     }

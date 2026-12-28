@@ -3,10 +3,10 @@ let pdaArsonHelper=null,pdaCrimeRecipeJournal=null,pdaCrimeRecipeSync=null;
 const pdaCrimeHelpers = {
   disposal: { globalName: 'SLINK_DISPOSAL', controller: null },
   forgery: { globalName: 'SLINK_FORGERY', controller: null },
-  hustling: { globalName: 'SLINK_HUSTLING', controller: null },
+  pickpocket: { globalName: 'SLINK_PICKPOCKET', controller: null },
   scamming: { globalName: 'SLINK_SCAMMING', controller: null },
-  cracking: { globalName: 'SLINK_CRACKING', controller: null },
-  pickpocket: { globalName: 'SLINK_PICKPOCKET', controller: null }
+  hustling: { globalName: 'SLINK_HUSTLING', controller: null },
+  cracking: { globalName: 'SLINK_CRACKING', controller: null }
 };
 function shouldRenderPdaModule(name) {
 const dirty=shouldRenderPdaModule.dirty ||= new Set();
