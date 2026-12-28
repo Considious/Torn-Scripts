@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
-const core = fs.readFileSync(path.join(directory, 'src/00-runtime-core.part'), 'utf8');
-const alerts = fs.readFileSync(path.join(directory, 'src/40-war.part'), 'utf8');
+const core = fs.readFileSync(path.join(directory, 'src/00-crime-panel.part'), 'utf8');
+const alerts = core;
 const loader = fs.readFileSync(path.join(directory, 'SLINK_PDA_Dashboard.user.js'), 'utf8');
 const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'source-manifest.json'), 'utf8'));
 const assert = (condition, message) => { if (!condition) throw new Error(message); };

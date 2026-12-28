@@ -1,0 +1,375 @@
+(function installCrimePanel(global) {
+  'use strict';
+  const DAY_MS=86400000;
+  const utcDay=timestamp=>Math.floor(timestamp/DAY_MS);
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+  const CRIME_UNIQUE_DEFINITIONS = Object.freeze([
+    Object.freeze({ id:'searchCashUnique', crimeId:1, label:'Search for Cash unique windows', mode:'live' }),
+    Object.freeze({ id:'bootleggingUniques', crimeId:2, label:'Bootlegging unique progress', mode:'tracking' }),
+    Object.freeze({ id:'graffitiUniques', crimeId:3, label:'Graffiti unique progress', mode:'tracking' }),
+    Object.freeze({ id:'clusterRing', crimeId:4, label:'Shoplifting unique windows', mode:'live' }),
+    Object.freeze({ id:'pickpocketingUniques', crimeId:5, label:'Pickpocketing unique progress', mode:'tracking' }),
+    Object.freeze({ id:'burglaryUniques', crimeId:7, label:'Burglary unique progress', mode:'tracking' }),
+    Object.freeze({ id:'disposalUnique', crimeId:9, label:'Disposal daily unique check', mode:'daily' }),
+    Object.freeze({ id:'arsonUnique', crimeId:13, label:'Arson daily unique check', mode:'daily' })
+  ]);
+  const CRIME_ALERT_IDS = new Set(CRIME_UNIQUE_DEFINITIONS.map(row => row.id));
+  const helpers = Object.freeze({
+    arson:{title:'Arson',guide:["Ultimate Arson Guide", 16510947],label:'Enable Arson Helper',note:'Hover or tap the fire icon in Torn. Enabling the helper also shares confirmed recipe details with SLINK.'},
+    pickpocket:{title:'Pickpocket',guide:["Ultimate Pickpocketing Guide", 16358739],label:'Enable Pickpocket Helper',note:'Shows target ratings and filters on Torn’s Pickpocketing page. No API calls or automatic actions.'},
+    cracking:{title:'Cracking',guide:["Ultimate Cracking Guide", 16373016],label:'Enable Cracking Helper',note:'Shows dictionary matches and labeled variant guesses. While enabled, confirmed Torn game answers help build the shared dictionary. SLINK never enters or submits guesses.'},
+    disposal:{title:'Disposal',guide:["Ultimate Disposal Guide", 16367936],label:'Enable Disposal Helper',note:'Shows the safest documented method for each job. You choose and submit it yourself.'},
+    forgery:{title:'Forgery',guide:["Ultimate Forgery Guide", 16388086],label:'Show project difficulty in Torn',note:'For fewer critical failures, stick with driver’s licenses. For faster skill gain, the guide suggests switching to travel visas at Forgery skill 50.'},
+    hustling:{title:'Hustling',guide:["Ultimate Hustling Guide", 16363421],label:'Show Hustling guidance in Torn',note:'Shows audience attention, suspicion, and game stakes. Never takes actions.'},
+    scamming:{title:'Scamming',guide:["Ultimate Scamming Guide", 16418415],label:'Show Scamming guidance in Torn',note:'Shows the current tile, Torn’s visible landing range, and whether Capitalize is available. Never sends a reply.'}
+  });
+  Object.values(helpers).forEach(Object.freeze);
+  const helperIds=Object.freeze(Object.keys(helpers));
+  const CRIME_GUIDES=Object.freeze(Object.fromEntries(helperIds.map(id=>[id,Object.freeze(helpers[id].guide)])));
+  const CRIME_TABS=Object.freeze({...Object.fromEntries(helperIds.map(id=>[id,helpers[id].title])),uniques:'Uniques'});
+  const storageKey=id=>'crimes.'+id+'.enabled';
+  function bindSwitch(toggle,save,onError){
+    toggle.onchange=async()=>{
+      const value=toggle.checked;
+      toggle.disabled=true;
+      try{await save(value);}
+      catch(error){toggle.checked=!value;onError(error);}
+      finally{toggle.disabled=false;}
+    };
+  }
+  function createCrimeTabState(tabs, browser) {
+    const key = 'slink.crimes.selected-tab.v1';
+    const valid = id => typeof id === 'string' && Object.hasOwn(tabs, id);
+    let selected;
+    try {
+      const saved = browser.sessionStorage?.getItem(key);
+      if (valid(saved)) selected = saved;
+    } catch {}
+
+    function current() {
+      if (selected) return selected;
+      const { pathname, search, hash } = browser.location || {};
+      if (pathname === '/page.php' && new URLSearchParams(search).get('sid') === 'crimes') {
+        const route = hash?.match(/^#\/?([^/?]+)/)?.[1]?.toLowerCase();
+        const id = route === 'pickpocketing' ? 'pickpocket' : route;
+        if (valid(id)) return id;
+      }
+      return 'arson';
+    }
+
+    function select(id) {
+      if (!valid(id)) return false;
+      selected = id;
+      try { browser.sessionStorage?.setItem(key, id); } catch {}
+      return true;
+    }
+
+    return Object.freeze({ current, select });
+  }
+
+
+  const isCrimeAlert = id => CRIME_ALERT_IDS.has(id);
+  function alertsForView(alerts, crimes = false) {
+    return alerts.flatMap(alert => crimes ? (isCrimeAlert(alert.id) ? [alert] : [])
+      : !isCrimeAlert(alert.id) ? [alert]
+      : alert.id === 'clusterRing' && alert.clusterRingAvailable
+        ? [{...alert, title:'Cluster Ring opportunity', detail:'Current Jewelry Store security matches the Cluster Ring unique.'}] : []);
+  }
+  const ARSON_UNIQUE_SKILL_THRESHOLDS = Object.freeze([4, 5, 48, 51, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90]);
+  // Ordered to match Torn's crime 4 unique_outcomes_ids catalog.
+  const SHOPLIFTING_UNIQUE_WINDOWS = Object.freeze([{"id":12531,"shop":"sallys_sweet_shop","shopLabel":"Sally's Sweet Shop","label":"Jawbreaker","skill":20,"cameras":"off"},{"id":13023,"shop":"sallys_sweet_shop","shopLabel":"Sally's Sweet Shop","label":"Chocolate Truffles bundle","skill":40,"cameras":"on"},{"id":12530,"shop":"sallys_sweet_shop","shopLabel":"Sally's Sweet Shop","label":"Pixie Sticks","skill":60,"cameras":"off"},{"id":13024,"shop":"sallys_sweet_shop","shopLabel":"Sally's Sweet Shop","label":"Bags of Sherbet","skill":70,"cameras":"on"},{"id":12529,"shop":"sallys_sweet_shop","shopLabel":"Sally's Sweet Shop","label":"Tin of Treats","skill":80,"cameras":"off"},{"id":12616,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Bottles of Champagne","skill":1,"cameras":"off"},{"id":13316,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Cut-Throat Razor + Shaving Foam","skill":1,"cameras":"on"},{"id":13356,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Flashlight","skill":1,"cameras":"off"},{"id":12614,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Duct Tape","skill":30,"cameras":"off"},{"id":13036,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Bottles of Beer","skill":60,"cameras":"on"},{"id":12617,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Cash unique","skill":80,"cameras":"off"},{"id":12615,"shop":"bits_n_bobs","shopLabel":"Bits 'n' Bobs","label":"Mountain Bike","skill":90,"cameras":"on"},{"id":12706,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Raincoat","skill":20,"cameras":"on","checkpoint":"off"},{"id":12709,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Fisherman Hat + Fishing Rod","skill":30,"cameras":"on","checkpoint":"on"},{"id":12705,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Tailor's Dummy + Scissors","skill":40,"cameras":"off","checkpoint":"on"},{"id":12708,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Trench Coat","skill":50,"cameras":"on","checkpoint":"on"},{"id":12704,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Mackintosh","skill":60,"cameras":"on","checkpoint":"off"},{"id":12711,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Coat Hanger","skill":70,"cameras":"on","checkpoint":"on","notoriety":"100%"},{"id":12707,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Bush Hat","skill":80,"cameras":"off","checkpoint":"on"},{"id":12710,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Crop Top + Coin Purse + Lipstick","skill":90,"cameras":"on","checkpoint":"on"},{"id":12712,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Poncho","skill":100,"checkpoint":"off"},{"id":24520,"shop":"tc_clothing","shopLabel":"TC Clothing","label":"Cassock","skill":100,"cameras":"off","checkpoint":"on"},{"id":13037,"shop":"super_store","shopLabel":"Super Store","label":"DVD Player + Erotic DVD","skill":1,"cameras":"off","checkpoint":"off"},{"id":18851,"shop":"super_store","shopLabel":"Super Store","label":"DSLR Camera","skill":1,"cameras":"on","checkpoint":"off"},{"id":12801,"shop":"super_store","shopLabel":"Super Store","label":"Tracking Device","skill":20,"cameras":"off","checkpoint":"on"},{"id":12800,"shop":"super_store","shopLabel":"Super Store","label":"Wireless Dongle","skill":40,"cameras":"off","checkpoint":"on"},{"id":12799,"shop":"super_store","shopLabel":"Super Store","label":"Ergonomic Keyboard","skill":60,"cameras":"on","checkpoint":"off"},{"id":12802,"shop":"super_store","shopLabel":"Super Store","label":"High-Speed Drive","skill":80,"cameras":"on","checkpoint":"on"},{"id":12798,"shop":"super_store","shopLabel":"Super Store","label":"Laptop","skill":100,"cameras":"on","checkpoint":"on"},{"id":24518,"shop":"super_store","shopLabel":"Super Store","label":"Receipt + Voice Recorder","skill":100,"cameras":"off","checkpoint":"on"},{"id":15307,"shop":"pharmacy","shopLabel":"Pharmacy","label":"Epinephrine","skill":100,"cameras":"on","checkpoint":"off"},{"id":15330,"shop":"pharmacy","shopLabel":"Pharmacy","label":"Serotonin + Syringes","skill":1,"cameras":"off","checkpoint":"off"},{"id":15346,"shop":"pharmacy","shopLabel":"Pharmacy","label":"Melatonin","skill":5,"cameras":"on"},{"id":15358,"shop":"pharmacy","shopLabel":"Pharmacy","label":"Tyrosine","skill":10,"cameras":"off","checkpoint":"on"},{"id":15393,"shop":"pharmacy","shopLabel":"Pharmacy","label":"Box of Medical Supplies","skill":100,"checkpoint":"on"},{"id":15215,"shop":"cyber_force","shopLabel":"Cyber Force","label":"HPCPUs","skill":5,"cameras":"off","guards":"on"},{"id":15245,"shop":"cyber_force","shopLabel":"Cyber Force","label":"Office Chair","skill":60,"cameras":"on","guards":"off"},{"id":15246,"shop":"cyber_force","shopLabel":"Cyber Force","label":"Cash unique","skill":1,"cameras":"on","guards":"on"},{"id":15247,"shop":"cyber_force","shopLabel":"Cyber Force","label":"Points unique","skill":1,"cameras":"on","guards":"off"},{"id":15248,"shop":"cyber_force","shopLabel":"Cyber Force","label":"Computer-parts bundle","skill":15,"cameras":"off","guards":"off"},{"id":18828,"shop":"cyber_force","shopLabel":"Cyber Force","label":"RF Detector","skill":1,"cameras":"off"},{"id":16128,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Magnifying Glass","skill":1,"cameras":"on","guards":"on"},{"id":16130,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Drill + Polishing Pad + Gold Rings","skill":1,"cameras":"off","guards":"on"},{"id":16131,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Grinding Stone + Diamond Ring","skill":1,"cameras":"off","guards":"on"},{"id":16132,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Gold Ring + Graver","skill":1,"cameras":"on","guards":"on"},{"id":12894,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Vanity Hand Mirror","skill":10,"cameras":"off","guards":"off"},{"id":12890,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Gold Teeth","skill":20,"cameras":"on","guards":"on"},{"id":12891,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Raw Ivory","skill":40,"cameras":"on","guards":"on"},{"id":12893,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Diamond Ring + Latex Gloves","skill":40,"cameras":"off","guards":"on"},{"id":12892,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Diamond Bladed Knife","skill":60,"cameras":"on","guards":"off"},{"id":20765,"shop":"jewelry_store","shopLabel":"Jewelry Store","label":"Cluster Ring","skill":100,"cameras":"off","guards":"off","notoriety":"0%"},{"id":13022,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Full Body Armor","skill":1,"cameras":"off","guards":"off"},{"id":13038,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Special Ammo","skill":1,"cameras":"off","guards":"off"},{"id":13020,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Ninja Stars","skill":30,"cameras":"off","guards":"on"},{"id":13016,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Desert Eagle","skill":40,"cameras":"on","guards":"on"},{"id":13019,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Stick Grenades","skill":50,"cameras":"on","guards":"off"},{"id":13015,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Steyr AUG","skill":60,"guards":"off"},{"id":13017,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Throwing Knives","skill":70,"cameras":"off","guards":"on"},{"id":13018,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"HEGs","skill":80,"cameras":"on","guards":"on"},{"id":13021,"shop":"big_als","shopLabel":"Big Al's Gun Shop","label":"Box of Grenades","skill":100,"cameras":"on","guards":"on"}].map(entry => Object.freeze(entry)));
+
+
+  function clusterRingAchieved(crimes) {
+    return (crimes?.crimes?.uniques || []).some(unique =>
+      (unique?.rewards?.items || []).some(item => Number(item?.id ?? item?.item_id) === 1465));
+  }
+
+  function crimeUniqueRows(payload) {
+    return Array.isArray(payload?.crimes?.uniques) ? payload.crimes.uniques : [];
+  }
+
+  function crimeUniqueProgress(snapshot = {}, enabled = () => true) {
+    const catalogRows = Array.isArray(snapshot?.crimeUniques?.catalog?.crimes) ? snapshot.crimeUniques.catalog.crimes : [];
+    const users = snapshot?.crimeUniques?.user && typeof snapshot.crimeUniques.user === 'object' ? snapshot.crimeUniques.user : {};
+    return CRIME_UNIQUE_DEFINITIONS.filter(enabled).map(definition => {
+      const catalog = catalogRows.find(row => Number(row?.id) === definition.crimeId) || {};
+      const user = users[definition.crimeId] || (definition.crimeId === 4 ? snapshot?.cluster?.crimes : null) || {};
+      const uniqueRows = crimeUniqueRows(user);
+      const completedIds = [...new Set(uniqueRows.map(row => Number(row?.id)).filter(Number.isFinite))];
+      const expectedIds = [...new Set((Array.isArray(catalog?.unique_outcomes_ids) ? catalog.unique_outcomes_ids : []).map(Number).filter(Number.isFinite))];
+      const total = Math.max(0, Number(catalog?.unique_outcomes_count) || expectedIds.length || 0);
+      const completed = total ? Math.min(total, completedIds.length) : completedIds.length;
+      const skill = Math.max(0, finite(user?.crimes?.skill) || 0);
+      let eligibleTotal = skill > 0 ? total : 0;
+      if (definition.crimeId === 13) eligibleTotal = ARSON_UNIQUE_SKILL_THRESHOLDS.filter(threshold => skill >= threshold).length;
+      const expectedIdSet = new Set(expectedIds);
+      const knownShopliftingOutcomes = definition.crimeId === 4
+        ? SHOPLIFTING_UNIQUE_WINDOWS.filter(outcome => expectedIdSet.has(outcome.id))
+        : [];
+      if (definition.crimeId === 4) eligibleTotal = knownShopliftingOutcomes.filter(outcome => skill >= outcome.skill).length;
+      const missingIds = expectedIds.filter(id => !completedIds.includes(id));
+      const canSpawnMissing = definition.crimeId === 4 && knownShopliftingOutcomes.length
+        ? knownShopliftingOutcomes.some(outcome => skill >= outcome.skill && !completedIds.includes(outcome.id))
+        : total > 0 && completed < total && eligibleTotal > completed;
+      return {
+        ...definition,
+        name:String(catalog?.name || definition.label.replace(/ unique.*$/i, '')),
+        skill,
+        completed,
+        total,
+        eligibleTotal,
+        complete:total > 0 && completed >= total,
+        canSpawnMissing,
+        completedIds,
+        expectedIds,
+        missingIds
+      };
+    });
+  }
+
+  function shopliftingStatusRows(payload) {
+    const raw = payload?.shoplifting;
+    if (Array.isArray(raw)) return raw;
+    if (!raw || typeof raw !== 'object') return [];
+    return Object.entries(raw).map(([name, status]) => ({ name, status:Array.isArray(status) ? status : [] }));
+  }
+
+  function shopliftingShopKey(value) {
+    const normalized = String(value || '').normalize('NFKD').replace(/[’']/g, '').replace(/[^a-z0-9]+/gi, '_').replace(/^_|_$/g, '').toLowerCase();
+    if (/sally/.test(normalized)) return 'sallys_sweet_shop';
+    if (/bits.*bobs/.test(normalized)) return 'bits_n_bobs';
+    if (/tc.*clothing/.test(normalized)) return 'tc_clothing';
+    if (/super.*store/.test(normalized)) return 'super_store';
+    if (/pharmacy/.test(normalized)) return 'pharmacy';
+    if (/cyber.*force/.test(normalized)) return 'cyber_force';
+    if (/jewelry/.test(normalized)) return 'jewelry_store';
+    if (/big.*al/.test(normalized)) return 'big_als';
+    return normalized;
+  }
+
+  function shopliftingSecurityMap(cluster = {}) {
+    const subcrimes = Array.isArray(cluster?.subcrimes?.subcrimes) ? cluster.subcrimes.subcrimes : [];
+    const namesById = new Map(subcrimes.map(row => [Number(row?.id), row?.name]));
+    return Object.fromEntries(shopliftingStatusRows(cluster?.status).map(row => {
+      const key = shopliftingShopKey(row?.name || namesById.get(Number(row?.id)));
+      const status = Array.isArray(row?.status) ? row.status : [];
+      const disabled = pattern => {
+        const found = status.find(entry => pattern.test(String(entry?.title || '')));
+        return found ? found.disabled === true : null;
+      };
+      return [key, { camerasOff:disabled(/camera/i), checkpointOff:disabled(/checkpoint/i), guardsOff:disabled(/guard/i) }];
+    }).filter(([key]) => key));
+  }
+
+  function shopliftingConditionMatches(outcome, state) {
+    if (!state) return false;
+    if (outcome.cameras && state.camerasOff !== (outcome.cameras === 'off')) return false;
+    if (outcome.checkpoint && state.checkpointOff !== (outcome.checkpoint === 'off')) return false;
+    if (outcome.guards && state.guardsOff !== (outcome.guards === 'off')) return false;
+    return true;
+  }
+
+  function shopliftingUniqueOpportunities(cluster = {}, progress = {}) {
+    const expectedIds = new Set(Array.isArray(progress?.expectedIds) ? progress.expectedIds.map(Number) : []);
+    if (!expectedIds.size) return [];
+    const completed = new Set(Array.isArray(progress?.completedIds) ? progress.completedIds.map(Number) : []);
+    const skill = Math.max(0, finite(progress?.skill) || 0);
+    const security = shopliftingSecurityMap(cluster);
+    return SHOPLIFTING_UNIQUE_WINDOWS.flatMap(outcome => {
+      const id = Number(outcome.id);
+      if (!expectedIds.has(id) || completed.has(id) || skill < outcome.skill || !shopliftingConditionMatches(outcome, security[outcome.shop])) return [];
+      const extra = outcome.notoriety ? ` · requires ${outcome.notoriety} notoriety` : '';
+      return [{ ...outcome, id, detail:`${outcome.shopLabel}: ${outcome.label} (skill ${outcome.skill})${extra}` }];
+    });
+  }
+
+  function clusterRingReady(cluster) {
+    if (!cluster || clusterRingAchieved(cluster.crimes)) return false;
+    const skill = finite(cluster?.crimes?.crimes?.skill);
+    if (skill !== null && skill < 100) return false;
+    const states = shopliftingStatusRows(cluster?.status);
+    if (!states.length) return false;
+    const subcrimes = Array.isArray(cluster?.subcrimes?.subcrimes) ? cluster.subcrimes.subcrimes : [];
+    const jewelry = subcrimes.find(row => /jewelry\s+store/i.test(String(row?.name || '')));
+    const row = states.find(entry =>
+      (jewelry && Number(entry?.id) === Number(jewelry.id))
+      || /jewelry[\s_]+store/i.test(String(entry?.name || '')));
+    const status = row?.status;
+    if (!Array.isArray(status)) return false;
+    const camera = status.find(entry => /camera/i.test(String(entry?.title || '')));
+    const guard = status.find(entry => /guard/i.test(String(entry?.title || '')));
+    return camera?.disabled === true && guard?.disabled === true;
+  }
+
+  function searchForCashOpportunities(payload, skillValue, now = Date.now()) {
+    const skill = Math.max(0, finite(skillValue) || 0);
+    if (skill < 1) return [];
+    const raw = payload?.searchforcash;
+    const rows = Array.isArray(raw)
+      ? raw
+      : raw && typeof raw === 'object'
+        ? Object.entries(raw).map(([name, value]) => ({ name, ...(value && typeof value === 'object' ? value : {}) }))
+        : [];
+    const byId = id => rows.find(row => Number(row?.id) === id);
+    const opportunities = [];
+    const date = new Date(now);
+    const day = date.getUTCDay();
+    const hour = date.getUTCHours();
+    const minute = date.getUTCMinutes();
+    const time = hour * 60 + minute;
+    const within = (start, end) => time >= start && time < end;
+    const add = (label, minimumSkill = 1) => { if (skill >= minimumSkill) opportunities.push(label); };
+    if (day === 1 && within(6 * 60, 18 * 60)) add('Trash collection window');
+    if (day >= 1 && day <= 5 && within(9 * 60, 16 * 60)) add('Junkyard crushing window', 5);
+    if (day >= 1 && day <= 5 && within(9 * 60, 17 * 60)) add('Cemetery groundskeeping window');
+    if (date.getUTCDate() === 1 && within(13 * 60, 16 * 60)) add('Fountain collection window', 75);
+    const subway = byId(2);
+    const subwayTitle = String(subway?.title || '');
+    const subwayPercentage = finite(subway?.percentage);
+    if (/rush|on[- ]?peak/i.test(subwayTitle)) add('Subway rush-hour window');
+    if (subwayPercentage !== null && subwayPercentage <= 23) add('Low subway ridership');
+    const junkyardPercentage = finite(byId(3)?.percentage);
+    if (junkyardPercentage !== null && junkyardPercentage <= 23) add('Very low crushing rating', 5);
+    const tidePercentage = finite(byId(4)?.percentage);
+    if (tidePercentage !== null && (tidePercentage <= 20 || tidePercentage >= 80)) add('Extreme tide');
+    return [...new Set(opportunities)];
+  }
+
+  function dailyCrimeUniqueDue(progress, settings, now = Date.now()) {
+    if (!progress?.canSpawnMissing) return false;
+    const date = new Date(now);
+    if (date.getUTCHours() === 0 && date.getUTCMinutes() < 5) return false;
+    return Number(settings?.crimeUniqueDoneDay?.[progress.id]) !== utcDay(now);
+  }
+
+  const createTabState=browser=>createCrimeTabState(CRIME_TABS,browser);
+  function view(rows,tab) {
+    const alerts=alertsForView(rows,Boolean(tab));
+    const active=tab?.current() || null;
+    return {alerts,active,visible:!active || active==='uniques' ? alerts : []};
+  }
+
+  // Hosts own transport, rate limiting and committing results to the current account.
+  async function refreshProgress({previous,enabled,soundEnabled,now,force,request,parallel=false}) {
+    const wanted=CRIME_UNIQUE_DEFINITIONS.filter(({id})=>enabled?.[id]!==false || soundEnabled?.[id]===true);
+    if(!wanted.length)return previous;
+    const cache={...previous,user:{...previous?.user},userFetchedAt:{...previous?.userFetchedAt}};
+    if(force || !cache.catalog || Number(cache.catalogFetchedAt||0)+7*DAY_MS<=now){
+      cache.catalog=await request('torn/crimes','crime unique catalog');
+      cache.catalogFetchedAt=now;
+    }
+    async function read({crimeId,label}){
+      if(!force && cache.user[crimeId] && Number(cache.userFetchedAt[crimeId]||0)+DAY_MS>now)return;
+      cache.user[crimeId]=await request('user/'+crimeId+'/crimes',label+' progress');
+      cache.userFetchedAt[crimeId]=now;
+    }
+    if(parallel)await Promise.all(wanted.map(read));
+    else for(const row of wanted)await read(row);
+    return cache;
+  }
+
+  async function refreshWindows({progress,enabled,soundEnabled,request,now}){
+    const due=id=>progress.some(row=>row.id===id && !row.complete)
+      && (enabled?.[id]!==false || soundEnabled?.[id]===true);
+    const changes={};
+    if(due('searchCashUnique')){
+      changes.searchForCashStatus=await request('torn/searchforcash','Search for Cash unique windows');
+      changes.searchForCashFetchedAt=now;
+    }
+    if(due('clusterRing')){
+      changes.shopliftingStatus=await request('torn/shoplifting','Shoplifting unique status');
+      changes.shopliftingFetchedAt=now;
+    }
+    return changes;
+  }
+
+  function render(root,model,host) {
+    const {active,alerts}=model;
+    const doc=root.ownerDocument || global.document;
+    const element=tag=>doc.createElement(tag);
+    const nav=element('nav');
+    nav.className=host.navClass;
+    if(host.navId)nav.id=host.navId;
+    nav.style.cssText='display:grid;grid-template-columns:repeat('+(host.columns||2)+',minmax(0,1fr))';
+    nav.setAttribute('aria-label','Crime tools');
+    for(const [id,label] of Object.entries(CRIME_TABS)){
+      const button=element('button');
+      button.type='button';
+      if(host.tabClass)button.className=host.tabClass+(id===active?' active':'');
+      button.dataset.crimeTab=id;
+      button.textContent=label;
+      button.setAttribute('aria-pressed',String(id===active));
+      if(host.selectedAttribute)button.setAttribute(host.selectedAttribute,String(id===active));
+      if(id===active)button.style.fontWeight='700';
+      if(id==='uniques' && alerts.length){
+        const badge=element('span');
+        badge.className=host.badgeClass;
+        badge.dataset.crimeUniqueCount='';
+        badge.style.cssText='margin-inline-start:5px;background:#d71920!important;color:white!important';
+        badge.textContent=String(alerts.length);
+        button.setAttribute('aria-label',label+', '+alerts.length+' active '+(alerts.length===1?'alert':'alerts'));
+        button.append(badge);
+      }
+      button.onclick=()=>{if(host.tab.select(id))host.redraw();};
+      nav.append(button);
+    }
+    root.append(nav);
+    if(host.heading){
+      const title=element('h3');
+      if(host.headingId)title.id=host.headingId;
+      title.textContent=CRIME_TABS[active];
+      root.append(title);
+    }
+    function checkbox(text,checked,bind){
+      const label=element('label'),toggle=element('input');
+      toggle.type='checkbox';
+      toggle.setAttribute('role','switch');
+      toggle.classList.add('slink-switch');
+      toggle.checked=checked;
+      const caption=element('span');
+      caption.textContent=' '+text;
+      label.append(toggle,caption);
+      bind(toggle);
+      return label;
+    }
+    const helper=helpers[active];
+    if(helper && host.available?.(active)!==false){
+      const label=checkbox(helper.label,host.enabled(active),toggle=>host.bindHelper(toggle,active));
+      const note=element('p');
+      note.textContent=host.note?.(active) || helper.note;
+      root.append(label,note);
+      if(active==='arson'||active==='cracking')host.sharing?.(root,active);
+    }
+    const guide=CRIME_GUIDES[active];
+    if(guide){
+      const paragraph=element('p'),link=element('a');
+      if(host.guideId)paragraph.id=host.guideId;
+      paragraph.className='slink-crime-guide';
+      link.className='slink-crime-guide';
+      link.textContent=guide[0];
+      link.href='https://www.torn.com/forums.php?p=threads&f=61&t='+guide[1];
+      link.target='_blank';
+      link.rel='noopener noreferrer';
+      paragraph.append(link);
+      root.append(paragraph);
+    }
+    if(active!=='uniques')return;
+    if(host.externalUniqueRows)return;
+    const target=host.uniqueContainer?.(root) || root;
+    for(const definition of CRIME_UNIQUE_DEFINITIONS){
+      const row=host.progress?.find(entry=>entry.id===definition.id);
+      const suffix=row?.total?' · '+row.completed+'/'+row.total+(host.showSkill?' · skill '+Math.floor(row.skill||0):''):'';
+      const label=checkbox(definition.label+suffix,host.uniqueEnabled?.[definition.id]!==false,toggle=>host.bindUnique(toggle,definition.id));
+      if(target===root)label.style.display='block';
+      target.append(label);
+    }
+  }
+  global.SLINK_CRIME_PANEL=Object.freeze({CRIME_UNIQUE_DEFINITIONS,CRIME_TABS,CRIME_GUIDES,SHOPLIFTING_UNIQUE_WINDOWS,
+    createTabState,helpers,helperIds,storageKey,bindSwitch,view,render,refreshProgress,refreshWindows,alertsForView,isCrimeAlert,crimeUniqueProgress,
+    clusterRingAchieved,clusterRingReady,shopliftingUniqueOpportunities,searchForCashOpportunities,dailyCrimeUniqueDue});
+})(globalThis);

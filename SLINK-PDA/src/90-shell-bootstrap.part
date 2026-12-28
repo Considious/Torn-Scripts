@@ -1499,10 +1499,6 @@ moduleState.access.error = '';
 setTheme('slink-dark');
 renderAllModules();
 }
-if(action==='select-crime-tab'){
-const id=event.target.closest('[data-crime-tab]')?.dataset.crimeTab;
-if(pdaCrimeTab.select(id))renderAlerts();
-}
 if (action === 'alerts-enable-all' || action === 'alerts-disable-all') {
 const enabled = action === 'alerts-enable-all';
 const types = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
@@ -1972,36 +1968,18 @@ queuePdaSettingsSave();
 scheduleRacingScan(0);
 });
 listenPdaAction(overlay,'change', async event => {
-if(event.target.matches('[data-forgery-helper-enabled]')){
-dataState.settings.alerts.forgeryHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('forgery');await savePdaChanges();return;
-}
-if(event.target.matches('[data-hustling-helper-enabled]')){
-dataState.settings.alerts.hustlingHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('hustling');await savePdaChanges();return;
-}
-if(event.target.matches('[data-scamming-helper-enabled]')){
-dataState.settings.alerts.scammingHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('scamming');await savePdaChanges();return;
-}
-if(event.target.matches('[data-disposal-helper-enabled]')){
-dataState.settings.alerts.disposalHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('disposal');await savePdaChanges();return;
-}
-if(event.target.matches('[data-cracking-helper-enabled]')){
-dataState.settings.alerts.crackingHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('cracking');
-await savePdaChanges();return;
-}
-if(event.target.matches('[data-pickpocket-helper-enabled]')){
-dataState.settings.alerts.pickpocketHelperEnabled=event.target.checked===true;
-syncPdaCrimeHelper('pickpocket');
-await savePdaChanges();return;
-}
-if(event.target.matches('[data-arson-helper-enabled]')){
-dataState.settings.alerts.arsonHelperEnabled=event.target.checked===true;
-syncPdaArsonHelper();
-await savePdaChanges();return;
+const helperId=crimePanel.helperIds.find(id=>event.target.hasAttribute('data-'+id+'-helper-enabled'));
+if(helperId){
+  const control=event.target,key=helperId+'HelperEnabled',settings=dataState.settings.alerts;
+  const previous=settings[key];
+  if(!hasScope('slink.adhd.alerts')){control.checked=previous===true;return;}
+  control.disabled=true;
+  settings[key]=control.checked===true;
+  const sync=()=>helperId==='arson'?syncPdaArsonHelper():syncPdaCrimeHelper(helperId);
+  try{sync();await savePdaChanges();}
+  catch(error){settings[key]=previous;control.checked=previous===true;sync();throw error;}
+  finally{control.disabled=false;}
+  return;
 }
 if (event.target.matches('[data-alert-type]')) {
 const id = String(event.target.dataset.alertType || '');

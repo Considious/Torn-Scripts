@@ -23,6 +23,7 @@ const end = core.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL', start);
 assert(start >= 0 && end > start, 'Alert type definitions are missing.');
 const context = {};
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(path.join(directory,'src/00-crime-panel.part'),'utf8'),context);
 vm.runInContext(core.slice(start, end) + '\nthis.alerts={PDA_ALERT_TYPES,PDA_CITY_SHOP_TARGETS,normalizePdaAlertTypes};', context);
 const { PDA_ALERT_TYPES, PDA_CITY_SHOP_TARGETS, normalizePdaAlertTypes } = context.alerts;
 assert(PDA_ALERT_TYPES.length === 34, 'Expected all built-in and city-stock PDA alert types.');

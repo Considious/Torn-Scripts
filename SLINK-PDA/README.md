@@ -386,3 +386,9 @@ The mapped 00-crime-service.part owns validation, authorization checks and dispa
 Edit the module catalog in SLINK-Browser-Extension/src/core/module-catalog.js. Run the shared runtime generator to update src/00-module-catalog.part. PDA binds its renderers and legacy storage names in 00-runtime-core.part. The catalog supplies group membership, labels, visibility grants, navigation fallback and the shared Access switches. Registered add-ons can require extra scopes. Access-only add-ons stay outside navigation. PDA keeps its full War grant requirement and KAL stays opt-in.
 
 Run `node --test test-module-catalog.mjs test-permissions.mjs test-storage-resilience.mjs` before distribution. Confirm real-device permission loss, saved switches, account changes and late add-on restoration separately. This runtime revision keeps the existing launcher.
+
+### CORE-03 · Shared Crimes panel · 2026-12-28
+
+Edit SLINK-Browser-Extension/src/core/crime-panel.js and regenerate src/00-crime-panel.part with the shared runtime generator. The same code supplies helper tabs and guides, switches, the Uniques count, progress rows, eligibility and refresh requests. The PDA adapter retains the existing saved settings, permission and active-account checks, sequential API scheduling, notification controls and display classes. The launcher stays unchanged.
+
+Run test-crime-tab.mjs, test-shoplifting-unique-parity.mjs and test-crime-settings.mjs here. Run tests/crime-panel.browser.mjs from the extension with the three clients in the shared workspace.
