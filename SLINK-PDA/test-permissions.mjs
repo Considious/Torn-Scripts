@@ -1,3 +1,4 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -20,7 +21,8 @@ for (const scope of [
   'slink.qol.money-property',
   'slink.qol.events'
 ]) assert.ok(allSource.includes(scope), `Missing PDA permission scope: ${scope}`);
-assert.ok(source.includes("qualityOfLife:['racing','abroadStocks','company','museums',...pdaPlugins.keys()]"));
+const fixture=moduleFixture({pdaPlugins:new Map([['addon',{}],['kal',{accessOnly:true}]])});
+assert.deepEqual([...fixture.pdaRoutes('quality-of-life')],['racing','abroadStocks','company','museums','addon']);
 assert.ok(!source.includes("qualityOfLife:['racing','abroadStocks','travelSafety']"));
 assert.ok(source.includes('hasAdminScope() || hasGrantedScope(required)'));
 assert.ok(!source.includes('TRAVEL_SAFETY_SCOPE'));

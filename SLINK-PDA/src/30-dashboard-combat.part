@@ -39,25 +39,7 @@ ${moduleState.access.notice ? moduleMessage(moduleState.access.notice, 'ready') 
 </article>
 <article class="card"><div class="card-head"><div><h2>Session</h2><span class="muted">${permission ? `${escapeHtml(permission.userName)} [${permission.userId}]` : 'Not authenticated'}</span></div></div><details class="scope-details"><summary>${permission?.scopes?.length ? `${permission.scopes.length} granted permissions` : 'No permissions loaded'}</summary><div class="scope-list">${permission?.scopes?.length ? permission.scopes.map(scope => `<span>${escapeHtml(scope)}</span>`).join('') : '<span>No scopes loaded</span>'}</div></details></article>
 <article class="card wide"><h2>Modules</h2><p class="muted">Pausing a module keeps its tab and saved settings.</p>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="war" ${dataState.settings.monitoring.war!==false?'checked':''}>War</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="leveling" ${dataState.settings.monitoring.leveling!==false?'checked':''}>Leveling</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="alerts" ${dataState.settings.monitoring.alerts!==false?'checked':''}>Efficiency alerts</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="target-list" ${dataState.settings.monitoring['target-list']!==false?'checked':''}>Target List</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="player-stats" ${dataState.settings.monitoring['player-stats']!==false?'checked':''}>Player Stats</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="abroad-stocks" ${dataState.settings.monitoring['abroad-stocks']!==false?'checked':''}>Abroad Stocks</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="bounties" ${dataState.settings.monitoring['bounties']!==false?'checked':''}>Bounties</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="racing" ${dataState.settings.monitoring['racing']!==false?'checked':''}>Racing</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="company" ${dataState.settings.monitoring['company']!==false?'checked':''}>Company</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="museums" ${dataState.settings.monitoring['museums']!==false?'checked':''}>Museums</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="money-property" ${dataState.settings.monitoring['money-property']!==false?'checked':''}>Money &amp; Property</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="events" ${dataState.settings.monitoring['events']!==false?'checked':''}>Events</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="faction-officers" ${dataState.settings.monitoring['faction-officers']!==false?'checked':''}>Faction Officers</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="travel-run" ${dataState.settings.monitoring['travel-run']!==false?'checked':''}>Travel Run</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="chat" ${dataState.settings.monitoring['chat']!==false?'checked':''}>Chat enhancements</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="market" ${marketSettings().enabled?'checked':''}>Market Watch checks</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="mugging" ${dataState.settings.mugging.enabled?'checked':''}>Mugging checks</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="merits" ${dataState.settings.monitoring.merits!==false?'checked':''}>Merit checks</label>
-<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="dollarBazaars" ${dataState.settings.monitoring.dollarBazaars!==false?'checked':''}>$1 Bazaar checks</label>
+${moduleCatalog.monitors.map(({key,label})=>`<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="${key}" ${moduleMonitoringEnabled(key)?'checked':''}>${escapeHtml(label)}</label>`).join('')}
 <label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="kal" ${moduleMonitoringEnabled('kal')?'checked':''}>KAL equipment</label><p data-kal-module-status role="status"></p></article>
 <article class="card wide"><div data-kal-settings></div></article>
 <article class="card wide" data-access-usage aria-label="Torn API usage"></article>
@@ -110,38 +92,37 @@ catch (error) {moduleState.access.error=errorMessage(error);}
 moduleState.access.saving=false;
 renderAllModules();
 }
-const MODULE_SCOPES = Object.freeze({
-leveling:'slink.level',
-bounties:BOUNTY_SCOPE,
-mugging:'slink.mugging',
-targetList:TARGET_LIST_SCOPE,
-war:'slink.war',
-stats:PLAYER_STATS_SCOPE,
-alerts:'slink.adhd.alerts',
-merits:MERITS_SCOPE,
-dollarBazaars:DOLLAR_BAZAARS_SCOPE,
-racing:RACING_SCOPE,
-abroadStocks:ABROAD_STOCKS_SCOPE,
-company:COMPANY_SCOPE,
-museums:MUSEUM_SCOPE
-});
 function canAccessModule(name) {
-if (name === 'crimes') return hasScope('slink.adhd.alerts');
-if (name === 'market') return true; // Keep the locked view and permission refresh reachable.
-const plugin = pdaPlugins.get(name);
-if (Array.isArray(plugin?.scopes) && plugin.scopes.length) return plugin.scopes.some(hasScope);
-if (plugin?.scope) return hasScope(plugin.scope);
-const required = MODULE_SCOPES[name];
-return !required || hasScope(required);
+  const id=canonicalModule(name), plugin=pdaPlugins.get(name);
+  if (!pdaPanels.has(name) && !plugin) return false;
+  // PDA's War panel requires full war access until it supports the officer-only view.
+  if (id==='war' && !hasScope('slink.war')) return false;
+  if (moduleCatalog.get(id) && !moduleCatalog.allows(id,hasScope)) return false;
+  if (plugin?.scopes?.length) return plugin.scopes.some(scope=>hasScope(scope));
+  if (plugin?.scope) return hasScope(plugin.scope);
+  return Boolean(plugin || moduleCatalog.get(id));
+}
+function syncPluginAccess(plugin) {
+  if (plugin.accessOnly) return;
+  const allowed=canAccessModule(plugin.id), run=allowed && moduleMonitoringEnabled(plugin.id);
+  if (run===runningPdaPlugins.has(plugin.id)) return;
+  try {
+    if (run) {
+      runningPdaPlugins.add(plugin.id);
+      plugin.start?.();
+    } else {
+      runningPdaPlugins.delete(plugin.id);
+      plugin.stop?.();
+    }
+  } catch (error) {
+    runningPdaPlugins.delete(plugin.id);
+    console.warn('[SLINK PDA] Module lifecycle:',plugin.id,error);
+  }
 }
 function applyPermissionGates() {
+for (const plugin of pdaPlugins.values()) syncPluginAccess(plugin);
 pdaCompanion?.sync();
-const gates = [
-['combat','leveling'],['combat','bounties'],['combat','mugging'],['combat','targetList'],['combat','war'],['combat','stats'],
-['efficiency','alerts'],['efficiency','crimes'],['efficiency','market'],['efficiency','merits'],['efficiency','dollarBazaars'],
-['quality-of-life','racing'],['quality-of-life','abroadStocks'],['quality-of-life','company'],['quality-of-life','museums'],
-...[...pdaPlugins.values()].map(plugin => ['quality-of-life', String(plugin.id)])
-];
+const gates = pdaRouteEntries();
 for (const [group, moduleName] of gates) {
 const tab = shadow?.querySelector?.(`[data-${group}-tab="${moduleName}"]`);
 const panel = shadow?.querySelector?.(`[data-${group}-panel="${moduleName}"]`);
@@ -149,7 +130,7 @@ const allowed = canAccessModule(moduleName);
 if (tab) {
 tab.hidden = !allowed;
 tab.classList.toggle('permission-lock', !allowed);
-tab.title = allowed ? '' : `Requires ${pdaPlugins.get(moduleName)?.scopes?.join(' or ') || MODULE_SCOPES[moduleName] || 'a Market Watch tier'}`;
+tab.title = allowed ? '' : `Requires ${pdaPlugins.get(moduleName)?.scopes?.join(' or ') || moduleCatalog.get(canonicalModule(moduleName))?.scopes.join(' or ') || 'permission'}`;
 }
 if (panel && !allowed) panel.hidden = true;
 }
@@ -172,6 +153,7 @@ for (const [group,stateKey,panelKey,tabKey] of groups) {
 const allowed = gates.filter(entry => entry[0] === group).map(entry => entry[1]).filter(canAccessModule);
 if (!allowed.length) continue;
 const visibleTab = allowed.includes(state[stateKey]) ? state[stateKey] : allowed[0];
+if (gates.some(([section,name])=>section===group && name===state[stateKey])) state[stateKey]=visibleTab;
 shadow.querySelectorAll(`[data-${group}-panel]`).forEach(panel => { panel.hidden = panel.dataset[panelKey] !== visibleTab; });
 shadow.querySelectorAll(`[data-${group}-tab]`).forEach(button => button.setAttribute('aria-selected', String(button.dataset[tabKey] === visibleTab)));
 }

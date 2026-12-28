@@ -1,3 +1,4 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -39,7 +40,7 @@ assert(core.includes("async function downloadDataBackup(userInitiated = false)")
 assert(core.includes("if (userInitiated !== true) throw new Error('Cloud backup recovery must be started manually from Access.')"), 'Cloud recovery must reject background invocation.');
 assert(shell.includes('await downloadDataBackup(true);'), 'Only the confirmed Access action may start cloud recovery.');
 assert(shell.includes('uploadDataBackup(false)'), 'PDA startup must schedule the twice-daily backup check.');
-assert(dashboard.includes("...[...pdaPlugins.values()].map(plugin => ['quality-of-life', String(plugin.id)])"), 'Permission gates must include dynamically registered Quality of Life modules.');
+assert(moduleFixture({pdaPlugins:new Map([['custom',{id:'custom'}]])}).pdaRoutes('quality-of-life').includes('custom') && dashboard.includes('pdaRouteEntries()'), 'Permission gates must include dynamically registered Quality of Life modules.');
 assert(dashboard.includes('const visibleTab = allowed.includes(state[stateKey]) ? state[stateKey] : allowed[0];'), 'Unavailable modules may use a visible fallback without overwriting the saved tab.');
 assert(!dashboard.includes('if (!allowed.includes(state[stateKey])) state[stateKey] = allowed[0];'), 'Permission refreshes must never overwrite the saved last tab.');
 assert(/applyPermissionGates\(\);\s+if \(state\.qualityOfLifeTab === id\) selectSubpage\('qualityOfLife', id, false\);/.test(shell), 'Plugin registration must restore the exact saved Quality of Life module after applying its permission gate.');

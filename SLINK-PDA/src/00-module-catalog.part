@@ -1,0 +1,94 @@
+// Module policy is independent of storage, credentials, page DOM and host lifecycle.
+(function installModuleCatalog(global) {
+  'use strict';
+  const groups = Object.freeze({combat:'Combat', efficiency:'Efficiency', 'quality-of-life':'Quality of Life', access:'Access', other:'Other'});
+  const entries = new Map();
+  function add(group, id, shortTitle, scopes, title = shortTitle, defaultShowInTorn = true) {
+    if (!groups[group] || entries.has(id)) throw Error('Invalid module registration ' + id);
+    entries.set(id, Object.freeze({id, group, groupTitle:groups[group], title, shortTitle, defaultShowInTorn,
+      scopes:Object.freeze(typeof scopes === 'string' ? [scopes] : scopes)}));
+  }
+  add('combat','leveling','Leveling','slink.level','SLINK Leveling');
+  add('combat','bounties','Bounties','slink.combat.bounties','SLINK Bounties');
+  add('combat','mugging','Mugging','slink.mugging','SLINK Mugging');
+  add('combat','target-list','Targets','slink.combat.target-list','Target List');
+  add('combat','war','War',['slink.war','slink.war.officer','slink.officer.armory','admin.*'],'SLINK War');
+  add('combat','player-stats','Stats','slink.combat.player-stats','Player Stats');
+  add('efficiency','adhd','Alerts','slink.adhd.alerts','SLINK Efficiency');
+  add('efficiency','crimes','Crimes','slink.adhd.alerts');
+  // Market keeps its locked view reachable. Its data operations require a tier.
+  add('efficiency','market','Market',[],'SLINK Market Watch');
+  add('efficiency','merits','Merits','slink.efficiency.merits','SLINK Merits');
+  add('efficiency','dollarBazaars','$1 Bazaars','slink.efficiency.dollar-bazaars','SLINK $1 Bazaars');
+  add('quality-of-life','racing','Racing','slink.qol.racing','SLINK Racing');
+  add('quality-of-life','abroad-stocks','Abroad Stocks','slink.qol.abroad-stocks','SLINK Abroad Stocks');
+  add('quality-of-life','company','Company','slink.qol.company','Company & Job Points');
+  add('quality-of-life','museums','Museums','slink.qol.museum');
+  add('quality-of-life','money-property','Money','slink.qol.money-property','Money & Property');
+  add('quality-of-life','events','Events','slink.qol.events');
+  add('quality-of-life','faction-officers','Officers',['slink.war.officer','slink.officer.armory','slink.officer.oc','admin.*'],'Faction Officers');
+  add('quality-of-life','chat','Chat',['slink.qol.chat','admin.*']);
+  add('quality-of-life','page-tools','Page tools','slink.adhd.alerts');
+  add('quality-of-life','chain-watcher','Chain Watcher','slink.war');
+  add('quality-of-life','travel-safety','Travel Safety',[],'SLINK Travel Safety');
+  add('access','access','Access',[]);
+  add('other','contribution','API Donation',[],'API Donation',false);
+
+  // Only shell-paused modules use the generic paused panel. Others manage
+  // their own controls, alarms or page services while the tab stays usable.
+  function monitor(key, label, mode = 'panel', ids = [key]) {
+    return Object.freeze({key, label, mode, ids:Object.freeze(ids),
+      storageKey:mode === 'service' ? key+'.settings.v1' : 'ui.monitoring.'+key+'.enabled'});
+  }
+  const monitors = Object.freeze([
+    monitor('war','War','internal'), monitor('leveling','Leveling','internal'),
+    monitor('alerts','Efficiency alerts','internal',['adhd','crimes']),
+    monitor('target-list','Target List'), monitor('player-stats','Player Stats'),
+    monitor('abroad-stocks','Abroad Stocks'), monitor('bounties','Bounties'),
+    monitor('racing','Racing'), monitor('company','Company'), monitor('museums','Museums'),
+    monitor('money-property','Money & Property'), monitor('events','Events'),
+    monitor('faction-officers','Faction Officers'), monitor('travel-run','Travel Run','internal',[]),
+    monitor('chat','Chat enhancements'), monitor('market','Market Watch checks','service'),
+    monitor('mugging','Mugging checks','service'), monitor('merits','Merit checks','internal'),
+    monitor('dollarBazaars','$1 Bazaar checks','internal')
+  ]);
+  const byId = new Map(monitors.flatMap(m => [m.key,...m.ids].map(id => [id,m])));
+  function enabled(key, value) {
+    return key === 'mugging' ? value === true : value !== false;
+  }
+  function changedMonitors(changes, storage) {
+    return monitors.filter(m => {
+      const change = changes[storage.fullKey(m.storageKey)];
+      const read = value => enabled(m.key,m.mode === 'service' ? value?.enabled : value);
+      return change && read(change.oldValue) !== read(change.newValue);
+    });
+  }
+  function paused(id, storage) {
+    const m = byId.get(id);
+    return m?.mode === 'panel' ? storage.get(m.storageKey,true).then(value => value === false) : false;
+  }
+  async function status(storage) {
+    return Object.fromEntries(await Promise.all(monitors.map(async m => {
+      const value = await storage.get(m.storageKey, m.mode === 'service' ? {} : true);
+      return [m.key,enabled(m.key,m.mode === 'service' ? value?.enabled : value)];
+    })));
+  }
+  function normalizeMonitoring(saved) {
+    return Object.fromEntries(monitors.filter(m => m.mode !== 'service').map(({key}) => [key,enabled(key,saved?.[key])]));
+  }
+  function allows(id, hasScope) {
+    const entry = entries.get(id);
+    return Boolean(entry && (!entry.scopes.length || entry.scopes.some(scope => hasScope(scope))));
+  }
+  function registration(id, hasScope) {
+    const entry = entries.get(id);
+    if (!entry) throw Error('Unknown SLINK module ' + id);
+    const any = entry.scopes.length > 1;
+    return {...entry, requiredScopes:any ? [] : entry.scopes,
+      permissionTest:any ? permissions => allows(id,scope => hasScope(permissions,scope)) : null};
+  }
+  const navigationGroups = Object.freeze(Object.keys(groups).filter(group=>group!=='other'));
+  const fallbackOrder = Object.freeze([...entries.values()].filter(entry=>entry.defaultShowInTorn).map(entry=>entry.id));
+  global.SLINK_MODULE_CATALOG = Object.freeze({groups, navigationGroups, fallbackOrder, entries:Object.freeze([...entries.values()]),
+    get:id => entries.get(id), monitors, monitor:id => byId.get(id), enabled, changedMonitors, paused, status, normalizeMonitoring, allows, registration});
+})(globalThis);

@@ -1,3 +1,4 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -10,8 +11,8 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 new Function(source);
 assertVersionConsistency();
 assert(source.includes('data-page="quality-of-life"'), 'Quality of Life top-level page is missing.');
-assert(source.includes('data-quality-of-life-tab="racing"'), 'Racing Quality of Life tab is missing.');
-assert(source.includes('data-module-root="racing"'), 'Racing module root is missing.');
+assert(moduleFixture().markup.includes('data-quality-of-life-tab="racing"'), 'Racing Quality of Life tab is missing.');
+assert(moduleFixture().markup.includes('data-module-root="racing"'), 'Racing module root is missing.');
 assert(source.includes("OFFICIAL_RACE_TRACK_SELECTOR:'.enlisted-btn-wrap'"), 'Supplied official-race selector is missing.');
 assert(source.includes("OFFICIAL_RACE_CAR_NAME_SELECTOR:'[class^=\"model-car-name-\"]"), 'Supplied car-name selector is missing.');
 assert(source.includes('new MutationObserver(() =>'), 'PDA DOM observer is missing.');

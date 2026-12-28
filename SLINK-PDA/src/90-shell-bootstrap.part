@@ -15,15 +15,27 @@ dirty.delete(name);
 return true;
 }
 function moduleMonitoringEnabled(id) {
-if(id==='kal')return dataState.settings.monitoring.kal===true;
-return dataState.settings.monitoring[id==='moneyProperty'?'money-property':id==='factionOfficers'?'faction-officers':id]!==false;
+  const settings=dataState.settings;
+  if(id==='kal') return settings.monitoring.kal===true;
+  const key=moduleCatalog.monitor(canonicalModule(id))?.key || id;
+  const value=key==='market'?marketSettings().enabled:key==='mugging'?settings.mugging.enabled:settings.monitoring[key];
+  return moduleCatalog.enabled(key,value);
+}
+function pdaNavigation(group) {
+  const names=panelNames(group);
+  const buttons=names.map(name=>{
+    const entry=moduleCatalog.get(canonicalModule(name));
+    return `<button type="button" data-${group}-tab="${name}" hidden>${escapeHtml(entry.shortTitle)}<span class="nav-badge" data-alert-count="module:${name}" hidden></span></button>`;
+  });
+  const panels=names.map(name=>`<div class="subpage" data-${group}-panel="${name}" hidden><div data-module-root="${name}"></div></div>`);
+  return `<nav class="subnav" aria-label="${moduleCatalog.groups[group]} tools">${buttons.join('')}</nav>${panels.join('')}`;
 }
 function renderActivePdaPanel() {
 if (!dashboardOpen || !pdaDomActive()) return;
 const name=activeModuleName(), plugin=pdaPlugins.get(name);
+if (!canAccessModule(name)) return;
 if (plugin) { plugin.render?.(); return; }
-const renders={access:renderAccess,leveling:renderLeveling,bounties:renderBounties,mugging:renderMugging,targetList:renderTargetList,war:renderWar,stats:renderStats,alerts:renderAlerts,crimes:renderAlerts,market:renderMarket,merits:renderMerits,dollarBazaars:renderDollarBazaars,racing:renderRacing,company:renderCompany,museums:renderMuseums,abroadStocks:PDA_ABROAD.render};
-renders[name]?.();
+pdaPanels.get(name)?.();
 if (name === 'access') {
 mountPdaAccessLayout();
 renderThemeChoices();
@@ -39,14 +51,14 @@ async function loadActiveModule(force = false) {
 if (!dashboardOpen || !pdaDomActive()) return;
 const name = activeModuleName();
 const plugin = pdaPlugins.get(name);
+if (!canAccessModule(name)) { applyPermissionGates(); return; }
 if (plugin) {
 try {
 plugin.render?.();
-if (canAccessModule(name)) await plugin.refresh?.(force);
+if (moduleMonitoringEnabled(name)) await plugin.refresh?.(force);
 } catch (error) { console.warn('[SLINK PDA] Plugin refresh:', name, error); }
 return;
 }
-if (!canAccessModule(name)) { applyPermissionGates(); return; }
 if (['leveling', 'war', 'mugging', 'market'].includes(name)) touchModuleActivity(name);
 if (name === 'access') { renderAccess(); if (!dataState.terms?.fetchedAt) await loadTerms(false); return; }
 if (name === 'bounties') touchBounties();
@@ -58,7 +70,7 @@ if (name === 'museums') { renderMuseums(); await refreshMuseums(force).catch(() 
 if (name === 'abroadStocks') { PDA_ABROAD.touch(); PDA_ABROAD.render(); await PDA_ABROAD.refresh(force); return; }
 if (name === 'mugging') { renderMugging(); if (force) await refreshMugging(true); return; }
 const loaders = { leveling:refreshLeveling, bounties:refreshBounties, war:refreshWar, stats:refreshStats, alerts:refreshAlerts,crimes:refreshAlerts, market:refreshMarket, merits:refreshMerits, dollarBazaars:refreshDollarBazaars };
-if (loaders[name] && !moduleState[name].busy) await loaders[name](force);
+if (Object.hasOwn(loaders,name) && !moduleState[name==='crimes'?'alerts':name].busy) await loaders[name](force);
 }
 function renderAllModules() {
 syncPdaMuggingScores();
@@ -80,7 +92,7 @@ nextPermissionRecoveryAt = 0;
 renderAllModules();
 if (hasScope('slink.adhd.alerts') && !moduleState.alerts.busy) global.setTimeout(() => void refreshAlerts(false), 0);
 for (const plugin of pdaPlugins.values()) {
-try { if (moduleMonitoringEnabled(plugin.id)&&(!plugin.scope || hasScope(plugin.scope))) void plugin.refresh?.(false); } catch {}
+try { if (moduleMonitoringEnabled(plugin.id)&&canAccessModule(plugin.id)) void plugin.refresh?.(false); } catch {}
 }
 return session;
 } catch (error) {
@@ -590,30 +602,15 @@ ${PDA_BOOTSTRAP.storageBackend==='read-only'?'<p role="status" data-recovery-not
 <button class="nav-shortcut" type="button" data-nav-shortcut aria-label="Return to dashboard navigation">↑ Navigation</button>
 <section class="page" data-page-panel="combat">
 <div class="page-head"><div><h1>Combat</h1><p>Leveling, bounties, permission-gated Mugging, saved targets, War, and your private daily stats in one mobile workspace.</p></div><div class="page-actions"><button type="button" data-action="refresh-active">Refresh</button></div></div>
-<nav class="subnav" aria-label="Combat tools"><button type="button" data-combat-tab="leveling">Leveling<span class="nav-badge" data-alert-count="module:leveling" hidden></span></button><button type="button" data-combat-tab="bounties">Bounties<span class="nav-badge" data-alert-count="module:bounties" hidden></span></button><button type="button" data-combat-tab="mugging" hidden>Mugging<span class="nav-badge" data-alert-count="module:mugging" hidden></span></button><button type="button" data-combat-tab="targetList">Targets<span class="nav-badge" data-alert-count="module:targetList" hidden></span></button><button type="button" data-combat-tab="war">War<span class="nav-badge" data-alert-count="module:war" hidden></span></button><button type="button" data-combat-tab="stats">Stats<span class="nav-badge" data-alert-count="module:stats" hidden></span></button></nav>
-<div class="subpage" data-combat-panel="leveling"><div data-module-root="leveling"></div></div>
-<div class="subpage" data-combat-panel="bounties" hidden><div data-module-root="bounties"></div></div>
-<div class="subpage" data-combat-panel="mugging" hidden><div data-module-root="mugging"></div></div>
-<div class="subpage" data-combat-panel="targetList" hidden><div data-module-root="targetList"></div></div>
-<div class="subpage" data-combat-panel="war" hidden><div data-module-root="war"></div></div>
-<div class="subpage" data-combat-panel="stats" hidden><div data-module-root="stats"></div></div>
+${pdaNavigation('combat')}
 </section>
 <section class="page" data-page-panel="efficiency" hidden>
 <div class="page-head"><div><h1>Efficiency</h1><p>API-backed reminders, market watches, and Merit farms coordinated inside PDA.</p></div><div class="page-actions"><button type="button" data-action="refresh-active">Refresh</button></div></div>
-<nav class="subnav" aria-label="Efficiency tools"><button type="button" data-efficiency-tab="alerts">Alerts<span class="nav-badge" data-alert-count="module:alerts" hidden></span></button><button type="button" data-efficiency-tab="crimes">Crimes<span class="nav-badge" data-alert-count="module:crimes" hidden></span></button><button type="button" data-efficiency-tab="market">Market<span class="nav-badge" data-alert-count="module:market" hidden></span></button><button type="button" data-efficiency-tab="merits">Merits<span class="nav-badge" data-alert-count="module:merits" hidden></span></button><button type="button" data-efficiency-tab="dollarBazaars">$1 Bazaars<span class="nav-badge" data-alert-count="module:dollarBazaars" hidden></span></button></nav>
-<div class="subpage" data-efficiency-panel="alerts"><div data-module-root="alerts"></div></div>
-<div class="subpage" data-efficiency-panel="crimes" hidden><div data-module-root="crimes"></div></div>
-<div class="subpage" data-efficiency-panel="market" hidden><div data-module-root="market"></div></div>
-<div class="subpage" data-efficiency-panel="merits" hidden><div data-module-root="merits"></div></div>
-<div class="subpage" data-efficiency-panel="dollarBazaars" hidden><div data-module-root="dollarBazaars"></div></div>
+${pdaNavigation('efficiency')}
 </section>
 <section class="page" data-page-panel="quality-of-life" hidden>
 <div class="page-head"><div><h1>Quality of Life</h1><p>Convenience tools that work with Torn's visible page data.</p></div></div>
-<nav class="subnav" aria-label="Quality of Life tools"><button type="button" data-quality-of-life-tab="racing">Racing<span class="nav-badge" data-alert-count="module:racing" hidden></span></button><button type="button" data-quality-of-life-tab="abroadStocks">Abroad Stocks<span class="nav-badge" data-alert-count="module:abroadStocks" hidden></span></button><button type="button" data-quality-of-life-tab="company">Company<span class="nav-badge" data-alert-count="module:company" hidden></span></button><button type="button" data-quality-of-life-tab="museums">Museums<span class="nav-badge" data-alert-count="module:museums" hidden></span></button></nav>
-<div class="subpage" data-quality-of-life-panel="racing"><div data-module-root="racing"></div></div>
-<div class="subpage" data-quality-of-life-panel="abroadStocks" hidden><div data-module-root="abroadStocks"></div></div>
-<div class="subpage" data-quality-of-life-panel="company" hidden><div data-module-root="company"></div></div>
-<div class="subpage" data-quality-of-life-panel="museums" hidden><div data-module-root="museums"></div></div>
+${pdaNavigation('quality-of-life')}
 </section>
 <section class="page" data-page-panel="access" hidden>
 <div class="page-head"><div><h1>Access &amp; layout</h1><p>One PDA key, one local session manager, and one shared Torn API limiter.</p></div></div>
@@ -945,19 +942,15 @@ syncPanelLayoutChrome();
 }
 function selectSubpage(group, tab, persist = true) {
 const requestedTab = tab;
-const allowedByGroup = {
-combat:['leveling','bounties','mugging','targetList','war','stats'],
-efficiency:['alerts','crimes','market','merits','dollarBazaars'],
-qualityOfLife:['racing','abroadStocks','company','museums',...pdaPlugins.keys()]
-};
-const allowed = allowedByGroup[group] || allowedByGroup.combat;
-const pendingPlugin = group === 'qualityOfLife' && !allowed.includes(tab) && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(String(tab || ''));
-const permitted = allowed.filter(canAccessModule);
-if (!allowed.includes(tab) || !canAccessModule(tab)) tab = permitted[0] || allowed[0];
-const stateKey = group === 'combat' ? 'combatTab' : group === 'efficiency' ? 'efficiencyTab' : 'qualityOfLifeTab';
-state[stateKey] = tab;
-if (group === 'efficiency' && tab === 'market' && persist) moduleState.market.refreshPermissions = true;
 const attributeGroup = group === 'qualityOfLife' ? 'quality-of-life' : group;
+if (!['combat','efficiency','quality-of-life'].includes(attributeGroup)) return;
+const allowed = pdaRoutes(attributeGroup);
+const pendingPlugin = group === 'qualityOfLife' && !allowed.includes(tab) && !pdaPlugins.has(tab) && !pdaPanels.has(tab) && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(String(tab || ''));
+const permitted = allowed.filter(canAccessModule);
+if (!allowed.includes(tab) || !canAccessModule(tab)) tab = permitted[0] || '';
+const stateKey = group === 'combat' ? 'combatTab' : group === 'efficiency' ? 'efficiencyTab' : 'qualityOfLifeTab';
+if (tab) state[stateKey] = tab;
+if (group === 'efficiency' && tab === 'market' && persist) moduleState.market.refreshPermissions = true;
 shadow.querySelectorAll(`[data-${attributeGroup}-panel]`).forEach(panel => { panel.hidden = panel.dataset[`${group}Panel`] !== tab; });
 shadow.querySelectorAll(`[data-${attributeGroup}-tab]`).forEach(button => button.setAttribute('aria-selected', String(button.dataset[`${group}Tab`] === tab)));
 if (pendingPlugin) state.qualityOfLifeTab = requestedTab;
@@ -990,8 +983,8 @@ function orderModuleNavigation(expanded){
 }
 function syncPanelLayoutChrome(){const label=shadow.querySelector('[data-layout-selector-label]');if(!label)return;const pageButton=shadow.querySelector(`[data-page="${state.page}"]`);const moduleButton=currentModuleButton();const pageName=state.page==='quality-of-life'?'Quality of Life':pageButton?.childNodes?.[0]?.textContent?.trim()||'Access';const moduleName=moduleButton?.childNodes?.[0]?.textContent?.trim()||'Settings';label.textContent=`${pageName} / ${moduleName}`;const selector=shadow.querySelector('[data-layout-selector]');const expanded=host.dataset.layout==='super-compact'&&host.dataset.navExpanded==='true';orderModuleNavigation(expanded);selector?.setAttribute('aria-expanded',String(expanded));const chevron=shadow.querySelector('[data-layout-chevron]');if(chevron)chevron.textContent=expanded?'▴':'▾';syncPanelAlertBadges();const count=Number(shadow.querySelector('[data-alert-count="all"]')?.textContent)||0;selector?.setAttribute('aria-label',`${label.textContent}, ${count} active SLINK alert${count===1?'':'s'}. ${expanded?'Collapse':'Expand'} navigation.`);}
 function scrollActiveModuleIntoView(){if(host.dataset.layout!=='compact')return;const shell=shadow.querySelector('.content-shell'),panel=shadow.querySelector(`[data-${state.page==='quality-of-life'?'quality-of-life':state.page}-panel="${activeModuleName()}"]`)||shadow.querySelector(`[data-page-panel="${state.page}"]`);if(!shell||!panel)return;const target=panel.querySelector('[data-module-root]')||panel.querySelector('.page-head')||panel;const delta=target.getBoundingClientRect().top-shell.getBoundingClientRect().top-12;if(Math.abs(delta)>8)shell.scrollBy({top:delta,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});}
-function classifyNavigationAlert(alert){const id=String(alert?.id||'').toLowerCase();if(alert?.module&&['leveling','bounties','mugging','targetlist','war','stats','alerts','crimes','market','merits','dollarbazaars','racing','abroadstocks','company','museums'].includes(String(alert.module).toLowerCase()))return String(alert.module);for(const module of pdaPlugins.keys())if(id.startsWith(`${String(module).toLowerCase()}:`))return module;if(/^company:|company/.test(id))return'company';if(/stakeout|target-list/.test(id))return'targetList';if(/war|retal/.test(id))return'war';if(/abroad|landing/.test(id))return'abroadStocks';if(/race/.test(id))return'racing';if(id.startsWith('citystock:')||/market/.test(id))return'market';if(typeof isPdaCrimeAlert==='function'&&isPdaCrimeAlert(alert.id))return'crimes';return'alerts';}
-function syncPanelAlertBadges(){const list=shadow.querySelector('[data-alert-count="all"]');if(!list)return;let rows=[];try{rows=alertRows(moduleState.alerts.data||dataState.caches.alerts);}catch{}const byId=new Map();for(const row of rows||[])if(row?.id&&!byId.has(String(row.id)))byId.set(String(row.id),row);try{if(typeof marketOpportunities==='function'&&typeof marketRuntime==='function'){const deals=marketWatchLimit()>0?marketOpportunities(moduleState.market.data||marketRuntime()):[];for(const deal of deals||[])if(deal?.id&&!byId.has(String(deal.id)))byId.set(String(deal.id),{...deal,module:'market'});}}catch{}const counts=new Map();for(const alert of byId.values()){const module=classifyNavigationAlert(alert);counts.set(module,(counts.get(module)||0)+1);}const modulePages={leveling:'combat',bounties:'combat',mugging:'combat',targetList:'combat',war:'combat',stats:'combat',alerts:'efficiency',crimes:'efficiency',market:'efficiency',merits:'efficiency',dollarBazaars:'efficiency',racing:'quality-of-life',abroadStocks:'quality-of-life',company:'quality-of-life',museums:'quality-of-life'};for(const name of pdaPlugins.keys())modulePages[name]='quality-of-life';const moduleNames=new Set(Object.keys(modulePages));for(const button of shadow.querySelectorAll('[data-combat-tab],[data-efficiency-tab],[data-quality-of-life-tab]')){const name=button.dataset.combatTab||button.dataset.efficiencyTab||button.dataset.qualityOfLifeTab;let badge=button.querySelector('.nav-badge');if(!badge){badge=document.createElement('span');badge.className='nav-badge';badge.dataset.alertCount=`module:${name}`;badge.hidden=true;button.append(badge);}modulePages[name]||=button.matches('[data-combat-tab]')?'combat':button.matches('[data-efficiency-tab]')?'efficiency':'quality-of-life';moduleNames.add(name);}let total=0;for(const name of moduleNames)total+=counts.get(name)||0;const update=(badge,count)=>{if(!badge)return;badge.hidden=count<=0;badge.textContent=count>99?'99+':String(count);badge.setAttribute('aria-label',`${count} active alert${count===1?'':'s'}`);const button=badge.closest('button');if(button){const base=button.dataset.baseLabel||(button.dataset.baseLabel=button.childNodes[0]?.textContent?.trim()||'Navigation');button.setAttribute('aria-label',count?`${base}, ${count} active alert${count===1?'':'s'}`:base);}};update(list,total);update(shadow.querySelector('[data-crime-unique-count]'),[...byId.values()].filter(row=>isPdaCrimeAlert(row.id)).length);for(const page of ['combat','efficiency','quality-of-life','access']){const count=[...moduleNames].filter(name=>modulePages[name]===page).reduce((sum,name)=>sum+(counts.get(name)||0),0);update(shadow.querySelector(`[data-alert-count="category:${page}"]`),count);}for(const name of moduleNames)update(shadow.querySelector(`[data-alert-count="module:${name}"]`),counts.get(name)||0);if(total){list.title=`${total} active alerts across SLINK. Expand navigation to locate them.`;list.closest('button')?.setAttribute('title',list.title);}else{list.removeAttribute('title');list.closest('button')?.removeAttribute('title');}}
+function classifyNavigationAlert(alert){const id=String(alert?.id||'').toLowerCase();if(alert?.module){const name=pdaModule(alert.module);if(pdaPanels.has(name)||pdaPlugins.has(name))return name;}for(const module of pdaPlugins.keys())if(id.startsWith(`${String(module).toLowerCase()}:`))return module;if(/^company:|company/.test(id))return'company';if(/stakeout|target-list/.test(id))return'targetList';if(/war|retal/.test(id))return'war';if(/abroad|landing/.test(id))return'abroadStocks';if(/race/.test(id))return'racing';if(id.startsWith('citystock:')||/market/.test(id))return'market';if(typeof isPdaCrimeAlert==='function'&&isPdaCrimeAlert(alert.id))return'crimes';return'alerts';}
+function syncPanelAlertBadges(){const list=shadow.querySelector('[data-alert-count="all"]');if(!list)return;let rows=[];try{rows=alertRows(moduleState.alerts.data||dataState.caches.alerts);}catch{}const byId=new Map();for(const row of rows||[])if(row?.id&&!byId.has(String(row.id)))byId.set(String(row.id),row);try{if(typeof marketOpportunities==='function'&&typeof marketRuntime==='function'){const deals=marketWatchLimit()>0?marketOpportunities(moduleState.market.data||marketRuntime()):[];for(const deal of deals||[])if(deal?.id&&!byId.has(String(deal.id)))byId.set(String(deal.id),{...deal,module:'market'});}}catch{}const counts=new Map();for(const alert of byId.values()){const module=classifyNavigationAlert(alert);counts.set(module,(counts.get(module)||0)+1);}const modulePages=Object.fromEntries(pdaRouteEntries().map(([group,name])=>[name,group]));const moduleNames=new Set(Object.keys(modulePages));for(const button of shadow.querySelectorAll('[data-combat-tab],[data-efficiency-tab],[data-quality-of-life-tab]')){const name=button.dataset.combatTab||button.dataset.efficiencyTab||button.dataset.qualityOfLifeTab;let badge=button.querySelector('.nav-badge');if(!badge){badge=document.createElement('span');badge.className='nav-badge';badge.dataset.alertCount=`module:${name}`;badge.hidden=true;button.append(badge);}modulePages[name]||=button.matches('[data-combat-tab]')?'combat':button.matches('[data-efficiency-tab]')?'efficiency':'quality-of-life';moduleNames.add(name);}let total=0;for(const name of moduleNames)total+=counts.get(name)||0;const update=(badge,count)=>{if(!badge)return;badge.hidden=count<=0;badge.textContent=count>99?'99+':String(count);badge.setAttribute('aria-label',`${count} active alert${count===1?'':'s'}`);const button=badge.closest('button');if(button){const base=button.dataset.baseLabel||(button.dataset.baseLabel=button.childNodes[0]?.textContent?.trim()||'Navigation');button.setAttribute('aria-label',count?`${base}, ${count} active alert${count===1?'':'s'}`:base);}};update(list,total);update(shadow.querySelector('[data-crime-unique-count]'),[...byId.values()].filter(row=>isPdaCrimeAlert(row.id)).length);for(const page of ['combat','efficiency','quality-of-life','access']){const count=[...moduleNames].filter(name=>modulePages[name]===page).reduce((sum,name)=>sum+(counts.get(name)||0),0);update(shadow.querySelector(`[data-alert-count="category:${page}"]`),count);}for(const name of moduleNames)update(shadow.querySelector(`[data-alert-count="module:${name}"]`),counts.get(name)||0);if(total){list.title=`${total} active alerts across SLINK. Expand navigation to locate them.`;list.closest('button')?.setAttribute('title',list.title);}else{list.removeAttribute('title');list.closest('button')?.removeAttribute('title');}}
 let tornPageTheme=null,tornPageSettingsPanel=null,tornPageSettingsQueue=Promise.resolve();
 function syncTornPageTheme(){
 if(!global.SLINK_TORN_THEME)return;
@@ -2035,12 +2028,14 @@ if(module==='kal'){
  finally{control.disabled=false;}
  return;
 }
+const monitor=moduleCatalog.monitors.find(m=>m.key===module);
+if(!monitor)return;
+if(monitor.mode!=='service')dataState.settings.monitoring[module]=enabled;
 if(['faction-officers','travel-run','chat'].includes(module)){
-dataState.settings.monitoring[module]=enabled;
 if(module==='travel-run')global.dispatchEvent(new CustomEvent('slink:travel-run-monitoring'));
 else{
- const plugin=pdaPlugins.get(module==='faction-officers'?'factionOfficers':'chat');
- if(plugin){if(enabled)plugin.start?.();else plugin.stop?.();plugin.render?.();}
+ const plugin=pdaPlugins.get(pdaModule(module));
+ if(plugin){syncPluginAccess(plugin);if(canAccessModule(plugin.id))plugin.render?.();}
  if(module==='faction-officers'){
    renderAlerts();
    dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
@@ -2050,9 +2045,8 @@ await savePdaChanges();
 return;
 }
 if(['bounties','racing','company','museums','money-property','events'].includes(module)){
-dataState.settings.monitoring[module]=enabled;
-const plugin=pdaPlugins.get(module==='money-property'?'moneyProperty':module);
-if(plugin){if(enabled)plugin.start?.();else plugin.stop?.();plugin.render?.();}
+const plugin=pdaPlugins.get(pdaModule(module));
+if(plugin){syncPluginAccess(plugin);if(canAccessModule(plugin.id))plugin.render?.();}
 if(module==='racing'){scheduleRacingScan(0);renderRacing();}
 if(module==='bounties')renderBounties();
 if(module==='company')renderCompany();
@@ -2065,7 +2059,6 @@ await savePdaChanges();
 return;
 }
 if(['target-list','player-stats','abroad-stocks'].includes(module)){
-dataState.settings.monitoring[module]=enabled;
 if(module==='target-list')renderTargetList();
 if(module==='player-stats')renderStats();
 if(module==='abroad-stocks')PDA_ABROAD.render();
@@ -2077,7 +2070,6 @@ await savePdaChanges();
 return;
 }
 if(['war','leveling','alerts'].includes(module)){
-dataState.settings.monitoring[module]=enabled;
 if(module==='war')renderWar(true);
 if(module==='leveling')renderLeveling();
 if(module!=='leveling'){
@@ -2089,11 +2081,11 @@ await savePdaChanges();
 return;
 }
 if(module==='merits'||module==='dollarBazaars'){
-dataState.settings.monitoring[module]=enabled;
 await savePdaChanges();
 if(module==='merits')renderMerits();else renderDollarBazaars();
 return;
 }
+if(monitor.mode!=='service'){await savePdaChanges();return;}
 if(module==='market'){
 marketSettings().enabled=enabled;
 if(!enabled)clearMarketPurchaseFormatting();
@@ -2445,6 +2437,7 @@ return dataState.caches.plugins[id];
 function registerPdaPlugin(plugin) {
 if (!plugin || !/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(String(plugin.id || ''))) throw new Error('Invalid PDA plugin id.');
 const id = String(plugin.id);
+if (pdaPanels.has(id) || (moduleCatalog.get(canonicalModule(id)) && (moduleCatalog.get(canonicalModule(id)).group!=='quality-of-life' || pdaModule(canonicalModule(id))!==id))) throw Error('Reserved module id.');
 if (pdaPlugins.has(id)) return pdaPlugins.get(id);
 pdaPlugins.set(id, plugin);
 if(plugin.accessOnly){if(moduleMonitoringEnabled(id))plugin.start?.();plugin.render?.();return plugin;}
@@ -2454,7 +2447,8 @@ if (nav && !nav.querySelector('[data-quality-of-life-tab="' + id + '"]')) {
 const button = document.createElement('button');
 button.type = 'button';
 button.dataset.qualityOfLifeTab = id;
-button.textContent = String(plugin.shortTitle || plugin.title || id);
+button.hidden = true;
+button.textContent = String(moduleCatalog.get(canonicalModule(id))?.shortTitle || plugin.shortTitle || plugin.title || id);
 nav.appendChild(button);
 }
 if (page && !page.querySelector('[data-quality-of-life-panel="' + id + '"]')) {
@@ -2467,10 +2461,9 @@ root.dataset.moduleRoot = id;
 panel.appendChild(root);
 page.appendChild(panel);
 }
-try { if(moduleMonitoringEnabled(id))plugin.start?.(); } catch (error) { console.warn('[SLINK PDA] Plugin start:', id, error); }
-try { plugin.render?.(); } catch (error) { console.warn('[SLINK PDA] Plugin render:', id, error); }
 applyPermissionGates();
 if (state.qualityOfLifeTab === id) selectSubpage('qualityOfLife', id, false);
+try { if(canAccessModule(id))plugin.render?.(); } catch (error) { console.warn('[SLINK PDA] Plugin render:', id, error); }
 renderAlerts();
 return plugin;
 }

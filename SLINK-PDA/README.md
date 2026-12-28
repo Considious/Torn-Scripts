@@ -380,3 +380,9 @@ The cross-client source catalog is in SLINK-Browser-Extension/tools/shared-runti
 ### Crime services · CORE-02 · 2026-12-28
 
 The mapped 00-crime-service.part owns validation, authorization checks and dispatch. The PDA adapter in 90-shell-bootstrap.part supplies the active session, setting, existing recipe journal and request transport. The launcher and storage protocol are unchanged. Use test-crime-settings.mjs to check the adapter with synthetic responses. The paired pre-migration and pre-service rollback points are in the [checkpoint ledger](https://github.com/Considious/SLINK-Browser-Extension/blob/main/docs/CORE-CHECKPOINTS.md).
+
+### CORE-03 · Module registration and Access · 2026-12-28
+
+Edit the module catalog in SLINK-Browser-Extension/src/core/module-catalog.js. Run the shared runtime generator to update src/00-module-catalog.part. PDA binds its renderers and legacy storage names in 00-runtime-core.part. The catalog supplies group membership, labels, visibility grants, navigation fallback and the shared Access switches. Registered add-ons can require extra scopes. Access-only add-ons stay outside navigation. PDA keeps its full War grant requirement and KAL stays opt-in.
+
+Run `node --test test-module-catalog.mjs test-permissions.mjs test-storage-resilience.mjs` before distribution. Confirm real-device permission loss, saved switches, account changes and late add-on restoration separately. This runtime revision keeps the existing launcher.

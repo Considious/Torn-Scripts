@@ -1,3 +1,4 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -55,7 +56,7 @@ const authStale=clone(authBase);authStale._savedAt=31;
 await runtime.storageWrite('data',authStale,{settings:authBase.settings,targetList:authBase.caches.targetList,protected:{apiKey:authBase.apiKey,sessions:authBase.sessions}});
 assert.equal(native.get('data').apiKey,'synthetic-fresh');assert.equal(native.get('data').sessions.permission.token,'synthetic-after','Unchanged stale background records must not replace current credentials or sessions');
 browser.clear();legacy.clear();const reloaded=await ctx.collectBootstrap();assert.equal(reloaded.data.apiKey,'synthetic-fresh');assert.equal(reloaded.data.settings.plugins.chat.term,'keep');assert.equal(reloaded.ui.theme,'retry');
-const normalizer=vm.createContext({...keys,storageRead:()=>reloaded.data,global:{localStorage},SETTINGS_STORAGE_KEY:'safe',storedRecord:value=>value&&typeof value==='object'?value:null,storedRecordSavedAt:value=>value?._savedAt||0,recordHasData:value=>Boolean(value&&Object.keys(value).length),mergeAlertSnoozes:()=>({}),readAlertSnoozes:()=>({}),normalizePdaAlertTypes:value=>value,normalizeRacingState:value=>value});
+const normalizer=vm.createContext({pdaMonitoring:moduleFixture().pdaMonitoring,...keys,storageRead:()=>reloaded.data,global:{localStorage},SETTINGS_STORAGE_KEY:'safe',storedRecord:value=>value&&typeof value==='object'?value:null,storedRecordSavedAt:value=>value?._savedAt||0,recordHasData:value=>Boolean(value&&Object.keys(value).length),mergeAlertSnoozes:()=>({}),readAlertSnoozes:()=>({}),normalizePdaAlertTypes:value=>value,normalizeRacingState:value=>value});
 vm.runInContext(core.slice(core.indexOf('function readDataState()'),core.indexOf('function portableBackupPayload()')),normalizer);
 assert.equal(normalizer.readDataState().settings.plugins.chat.term,'keep','Startup normalization must preserve unknown/add-on settings');
 runtime.SETTINGS_STORAGE_KEY='safe';runtime.dataState=clone(reloaded.data);runtime.dataState.settings.alerts={enabledTypes:{cityItems:true}};

@@ -160,6 +160,38 @@ mugging:'https://slinkmuggingworker.richard-johnson554.workers.dev',
 torn:'https://api.torn.com',
 weaver:'https://weav3r.dev'
 });
+// Host bindings retain existing PDA storage, deep links and DOM names.
+const moduleCatalog = global.SLINK_MODULE_CATALOG;
+const pdaNames = new Map(Object.entries({
+  'target-list':'targetList', 'player-stats':'stats', adhd:'alerts', 'abroad-stocks':'abroadStocks',
+  'money-property':'moneyProperty', 'faction-officers':'factionOfficers', 'page-tools':'pageTools'
+}));
+const canonicalNames = new Map([...pdaNames].map(([id,name]) => [name,id]));
+function canonicalModule(name) { return canonicalNames.get(name) || name; }
+function pdaModule(id) { return pdaNames.get(id) || id; }
+const pdaPanels = new Map(Object.entries({
+  access:()=>renderAccess(), leveling:()=>renderLeveling(), bounties:()=>renderBounties(),
+  mugging:()=>renderMugging(), targetList:()=>renderTargetList(), war:()=>renderWar(), stats:()=>renderStats(),
+  alerts:()=>renderAlerts(), crimes:()=>renderAlerts(), market:()=>renderMarket(), merits:()=>renderMerits(),
+  dollarBazaars:()=>renderDollarBazaars(), racing:()=>renderRacing(), company:()=>renderCompany(),
+  museums:()=>renderMuseums(), abroadStocks:()=>PDA_ABROAD.render()
+}));
+function panelNames(group) {
+  return moduleCatalog.entries.filter(entry=>entry.group===group && pdaPanels.has(pdaModule(entry.id)))
+    .map(entry=>pdaModule(entry.id));
+}
+function pdaRoutes(group) {
+  const names=panelNames(group);
+  if(group==='quality-of-life') for(const [id,plugin] of pdaPlugins) if(!plugin.accessOnly) names.push(id);
+  return names;
+}
+function pdaRouteEntries() {
+  return moduleCatalog.navigationGroups.filter(group=>group!=='access')
+    .flatMap(group=>pdaRoutes(group).map(name=>[group,name]));
+}
+function pdaMonitoring(saved) {
+  return {...moduleCatalog.normalizeMonitoring(saved), kal:saved?.kal===true};
+}
 const BOUNTY_SCOPE = 'slink.combat.bounties';
 const PLAYER_STATS_SCOPE = 'slink.combat.player-stats';
 const TARGET_LIST_SCOPE = 'slink.combat.target-list';
@@ -1042,8 +1074,8 @@ function normalizeUiState(value) {
 const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 return {
 page:['combat', 'efficiency', 'quality-of-life', 'access'].includes(source.page) ? source.page : defaults.page,
-combatTab:['leveling', 'bounties', 'mugging', 'targetList', 'war', 'stats'].includes(source.combatTab) ? source.combatTab : defaults.combatTab,
-efficiencyTab:['alerts', 'crimes', 'market', 'merits', 'dollarBazaars'].includes(source.efficiencyTab) ? source.efficiencyTab : defaults.efficiencyTab,
+combatTab:panelNames('combat').includes(source.combatTab) ? source.combatTab : defaults.combatTab,
+efficiencyTab:panelNames('efficiency').includes(source.efficiencyTab) ? source.efficiencyTab : defaults.efficiencyTab,
 qualityOfLifeTab:typeof source.qualityOfLifeTab === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(source.qualityOfLifeTab) ? source.qualityOfLifeTab : defaults.qualityOfLifeTab,
 theme:String(source.theme || defaults.theme),
 minimizedMode:['bar', 'bubble', 'chat'].includes(source.minimizedMode) ? source.minimizedMode : defaults.minimizedMode,
@@ -1335,7 +1367,7 @@ armoryMode:'ranked-all', armoryWhitelist:[],
 },
 alerts:{ disposalHelperEnabled:true, forgeryHelperEnabled:true, pickpocketHelperEnabled:true, scammingHelperEnabled:true, hustlingHelperEnabled:true, arsonHelperEnabled:true, crackingHelperEnabled:true, snoozedUntil:{}, cityDoneDay:null, crimeUniqueDoneDay:{}, googlePlayPointsClaimedAt:0, stackModeSince:0, timer24EndsAt:0, ...(settingsSource?.alerts || {}), snoozedUntil:alertSnoozes, enabledTypes:normalizePdaAlertTypes(settingsSource?.alerts?.enabledTypes), crimeUniqueDoneDay:{ ...(settingsSource?.alerts?.crimeUniqueDoneDay || {}) } },
 market:{ enabled:true, quickBuyEnabled:true, lastPriority:'normal', listedItemsEnabled:true, weaverPricelistEnabled:false, weaverSourceOrder:'listed-first', watches:[], dismissals:{}, ...(settingsSource?.market || {}) },
-monitoring:{ 'faction-officers':settingsSource?.monitoring?.['faction-officers']!==false, 'travel-run':settingsSource?.monitoring?.['travel-run']!==false, chat:settingsSource?.monitoring?.chat!==false, 'bounties':settingsSource?.monitoring?.['bounties']!==false, 'racing':settingsSource?.monitoring?.['racing']!==false, 'company':settingsSource?.monitoring?.['company']!==false, 'museums':settingsSource?.monitoring?.['museums']!==false, 'money-property':settingsSource?.monitoring?.['money-property']!==false, 'events':settingsSource?.monitoring?.['events']!==false, 'target-list':settingsSource?.monitoring?.['target-list']!==false, 'player-stats':settingsSource?.monitoring?.['player-stats']!==false, 'abroad-stocks':settingsSource?.monitoring?.['abroad-stocks']!==false, war:settingsSource?.monitoring?.war!==false, leveling:settingsSource?.monitoring?.leveling!==false, alerts:settingsSource?.monitoring?.alerts!==false, merits:settingsSource?.monitoring?.merits!==false, dollarBazaars:settingsSource?.monitoring?.dollarBazaars!==false },
+monitoring:pdaMonitoring(settingsSource?.monitoring),
 merits:{ refreshMinutes:15, filter:'all', page:1, pageSize:20, pinned:[], ...(settingsSource?.merits || {}) },
 racing:normalizeRacingState(settingsSource?.racing),
 abroadStocks:{ ...(settingsSource?.abroadStocks || {}) },
@@ -1640,6 +1672,7 @@ quickPurchaseSyncTimer:null
 const reportedMugNodes = new WeakSet();
 const recentMugResults = new Map();
 const pdaPlugins = new Map();
+const runningPdaPlugins = new Set();
 const moduleState = {
 access:{ busy:false, error:'', notice:'' },
 leveling:{ busy:false, error:'', data:dataState.caches.leveling || null },
@@ -1662,6 +1695,7 @@ const snoozed = dataState.settings.alerts?.snoozedUntil || {};
 const rows = [];
 for (const plugin of pdaPlugins.values()) {
 try {
+if (!canAccessModule(plugin.id) || !moduleMonitoringEnabled(plugin.id)) continue;
 const alerts = typeof plugin.alerts === 'function' ? plugin.alerts() : [];
 for (const alert of Array.isArray(alerts) ? alerts : []) {
 if (alert?.id && Number(snoozed[alert.id] || 0) <= Date.now()) rows.push(alert);

@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-6f2a054861216fd22ad2344841707a3e10448c8bd491581083e58e89c6367581",
+  "revision": "sha256-ba9ca423d3afd76076f3711d69419589bdbbc8c4787759b0865e062c12f69eb4",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -11,6 +11,7 @@
     "src/00-chain-watcher.part",
     "src/00-core-request.part",
     "src/00-access-usage.part",
+    "src/00-module-catalog.part",
     "src/00-torn-components.part",
     "src/00-theme-appearance.part",
     "src/00-theme-artwork.part",

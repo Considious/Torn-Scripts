@@ -1,9 +1,11 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 
 import { runtime as source, fragments, manifest, assertVersionConsistency, extractFunction } from './test-support/runtime.mjs';
 
 assertVersionConsistency();
+const markup=moduleFixture().markup;
 assert.match(source, /@grant\s+GM_xmlhttpRequest/);
 assert.match(source, /@grant\s+GM_notification/);
 assert.match(source, /@connect\s+api\.torn\.com/);
@@ -32,10 +34,10 @@ assert.match(source, /page:\['combat', 'efficiency', 'quality-of-life', 'access'
 assert.match(source, /data-page="combat"/);
 assert.match(source, /data-page="efficiency"/);
 assert.match(source, /data-page="access"/);
-assert.match(source, /data-combat-tab="leveling"/);
-assert.match(source, /data-efficiency-tab="merits"/);
-assert.match(source, /data-efficiency-tab="market"/);
-assert.match(source, /data-efficiency-tab="dollarBazaars"/);
+assert.match(markup, /data-combat-tab="leveling"/);
+assert.match(markup, /data-efficiency-tab="merits"/);
+assert.match(markup, /data-efficiency-tab="market"/);
+assert.match(markup, /data-efficiency-tab="dollarBazaars"/);
 assert.match(source, /slinkcontributionworker\.richard-johnson554\.workers\.dev/);
 assert.match(source, /slinkyleveling\.richard-johnson554\.workers\.dev/);
 assert.match(source, /slinkwarworker\.richard-johnson554\.workers\.dev/);
@@ -95,13 +97,13 @@ assert.match(source, /reconcileAlertNotifications/);
 assert.match(source, /Date\.now\(\) - moduleState\.alerts\.lastAttemptAt >= 5 \* 60_000/);
 assert.match(source, /const visibleGoals = goals\.slice\(\(page - 1\) \* pageSize, page \* pageSize\)/);
 assert.match(source, /considious:torn-api-ledger:v1/);
-assert.match(source, /data-module-root="leveling"/);
-assert.match(source, /data-module-root="war"/);
-assert.match(source, /data-module-root="stats"/);
-assert.match(source, /data-module-root="alerts"/);
-assert.match(source, /data-module-root="market"/);
-assert.match(source, /data-module-root="merits"/);
-assert.match(source, /data-module-root="dollarBazaars"/);
+assert.match(markup, /data-module-root="leveling"/);
+assert.match(markup, /data-module-root="war"/);
+assert.match(markup, /data-module-root="stats"/);
+assert.match(markup, /data-module-root="alerts"/);
+assert.match(markup, /data-module-root="market"/);
+assert.match(markup, /data-module-root="merits"/);
+assert.match(markup, /data-module-root="dollarBazaars"/);
 assert.match(source, /\/v2\/market\/\$\{encodeURIComponent\(watch\.itemId\)\}\/itemmarket\?limit=5/);
 assert.match(source, /\/api\/marketplace\/\$\{encodeURIComponent\(target\.itemId\)\}/);
 assert.match(source, /\/api\/marketplace`/);

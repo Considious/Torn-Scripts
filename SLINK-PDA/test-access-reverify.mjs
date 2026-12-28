@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('./src/30-dashboard-combat.part',import.meta.url),'utf8');
-const fragment=source.slice(source.indexOf('async function saveAccess()'),source.indexOf('const MODULE_SCOPES'));
+const fragment=source.slice(source.indexOf('async function saveAccess()'),source.indexOf('function canAccessModule('));
 async function run({changeKey=false,rejected=false,newTerms=false,blocked=false}={}){
  const session={token:'existing-session',expiresAt:Date.now()+3600000,scopes:['slink.level']};
  const dataState={apiKey:'old-key',ffKey:'',sessions:{permission:session},usePdaApiKey:false};

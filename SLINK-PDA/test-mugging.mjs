@@ -1,3 +1,4 @@
+import {moduleFixture} from './test-support/modules.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +15,9 @@ assertVersionConsistency();
 assert(launcher.includes('// @connect      slinkmuggingworker.richard-johnson554.workers.dev'), 'Launcher must allow Mugging requests.');
 assert(source.includes('// @connect      slinkmuggingworker.richard-johnson554.workers.dev'), 'Mugging Worker is not allowlisted for PDA.');
 assert(source.includes("mugging:'https://slinkmuggingworker.richard-johnson554.workers.dev'"), 'Mugging Worker URL is missing.');
-assert(source.includes('data-combat-tab="mugging" hidden'), 'Unauthorized PDA sessions can see the Mugging tab.');
-assert(source.includes("mugging:'slink.mugging'"), 'Mugging is not tied to the backend-managed scope.');
-const gate = vm.createContext({ MODULE_SCOPES:{mugging:'slink.mugging'}, pdaPlugins:new Map(), hasScope:()=>false });
-vm.runInContext(extractFunction('canAccessModule', 'src/30-dashboard-combat.part'), gate);
+const gate=moduleFixture();
+assert(gate.markup.includes('data-combat-tab="mugging" hidden'), 'Mugging must start hidden.');
+assert(gate.moduleCatalog.get('mugging').scopes.join()==='slink.mugging','Mugging needs its backend scope.');
 assert(!gate.canAccessModule('mugging'), 'Mugging module access must be denied without a grant.');
 gate.hasScope = scope => scope === 'slink.mugging';
 assert(gate.canAccessModule('mugging'), 'Mugging module access must allow an exact grant.');
