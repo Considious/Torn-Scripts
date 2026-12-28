@@ -1,5 +1,5 @@
 adoptPdaLegacyIntelligence();
-let pdaArsonHelper=null,pdaCrimeRecipeJournal=null,pdaCrimeRecipeSync=null;
+let pdaArsonHelper=null,pdaCrimeRecipeJournal=null,pdaCrimeService=null;
 const pdaCrimeHelpers = {
   disposal: { globalName: 'SLINK_DISPOSAL', controller: null },
   forgery: { globalName: 'SLINK_FORGERY', controller: null },
@@ -2652,16 +2652,22 @@ function pdaRecipes(){
       return savePdaChanges().catch(error=>{if(caches['crime-recipes']===value)caches['crime-recipes']=prior;throw error;});
   }});
 }
-function syncPdaCrimeRecipes(){
-  if(pdaCrimeRecipeSync)return pdaCrimeRecipeSync;
-  const owner=pdaRecipeOwner(),session=validSession('permission');
-  const allowed=()=>pdaDomActive()&&dataState.settings.alerts.arsonHelperEnabled===true&&pdaRecipeOwner()===owner;
-  if(!allowed()||!pdaRecipes())return Promise.resolve();
-  pdaCrimeRecipeSync=pdaRecipes().sync(owner,batch=>requestJson(URLS.permission+'/api/crime-recipes',{
-    method:'POST',headers:{Authorization:'Bearer '+session.token},body:{...batch,client:'pda'},timeout:8000
-  }),allowed).finally(()=>{pdaCrimeRecipeSync=null;});
-  return pdaCrimeRecipeSync;
+function pdaCrimes(){
+  return pdaCrimeService ||= global.SLINK_CRIME_SERVICE.create({
+    client:'pda',owner:pdaRecipeOwner,active:pdaDomActive,journal:pdaRecipes,
+    enabled:name=>dataState.settings.alerts[name+'HelperEnabled']===true,
+    sharing:()=>true,
+    request(path,body,id){
+      const session=validSession('permission');
+      if(!session?.token||id!==pdaRecipeOwner())throw Error('Crime account changed');
+      const options=body===undefined?{credentials:'omit'}:{
+        method:'POST',headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body
+      };
+      return requestJson(URLS.permission+path,{...options,retries:0,timeout:8000});
+    }
+  });
 }
+function syncPdaCrimeRecipes(){return pdaCrimes().sync();}
 function syncPdaCrimeHelper(name) {
   const helper = pdaCrimeHelpers[name];
   if (dataState.settings.alerts[name + 'HelperEnabled'] !== true || !hasScope('slink.adhd.alerts')) {
@@ -2675,15 +2681,8 @@ function syncPdaCrimeHelper(name) {
     const eligible = () => pdaDomActive() && hasScope('slink.adhd.alerts');
     const options = { eligible };
     if (name === 'cracking') {
-      options.loadShard = ({length,bucket,page}) => requestJson(URLS.permission+'/api/cracking-dictionary/v1/'+length+'/'+bucket+'/'+page,{credentials:'omit',retries:0});
-      options.contribution = {
-        owner: pdaRecipeOwner,
-        send(batch) {
-          const session = validSession('permission');
-          if (!session?.token || !pdaDomActive()) throw Error('Verify Access to share confirmed answers.');
-          return requestJson(URLS.permission+'/api/cracking-dictionary/contribute',{method:'POST',headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:JSON.stringify(batch),retries:0});
-        }
-      };
+      options.loadShard=input=>pdaCrimes().run('crimes.cracking.dictionary',input);
+      options.contribution={owner:pdaRecipeOwner,send:input=>pdaCrimes().run('crimes.cracking.contribute',input)};
     }
     helper.controller = definition.connect(options);
   }
@@ -2695,10 +2694,10 @@ function syncPdaArsonHelper(){
   const arsonPage=global.SLINK_ARSON_PAGE;
   if(arsonPage&&!pdaArsonHelper)pdaArsonHelper=arsonPage.connect({
     focused:pdaDomActive,eligible:()=>pdaDomActive()&&hasScope('slink.adhd.alerts'),
-    journal:{candidates:(...args)=>pdaRecipes().candidates(...args),record:async(crime,key,steps)=>{
-      const owner=pdaRecipeOwner();await pdaRecipes().record(crime,key,steps,owner||null);
-      void syncPdaCrimeRecipes().catch(()=>{});
-    }}
+    journal:{
+      candidates:(_,key)=>pdaCrimes().run('crimes.recipes.candidates',{key}),
+      record:(_,key,steps)=>pdaCrimes().run('crimes.recipes.record',{key,steps})
+    }
   });
   pdaArsonHelper?.setEnabled(true);
 }

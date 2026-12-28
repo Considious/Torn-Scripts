@@ -1,0 +1,82 @@
+// Host adapters own credentials, persistence and transport. This service never receives a token.
+(function installCrimeService(global){
+  'use strict';
+  const methods=Object.freeze({
+    'crimes.cracking.dictionary':'cracking',
+    'crimes.cracking.contribute':'cracking',
+    'crimes.recipes.candidates':'arson',
+    'crimes.recipes.record':'arson'
+  });
+  function recipe(input){
+    const {key,steps}=input||{};
+    const label=(v,n)=>typeof v==='string'&&v.length>0&&v.length<=n&&/^[\p{L}\p{N} .,'’%&()\-:–/]+$/u.test(v);
+    if(typeof key!=='string'||key.length>1500)throw Error('Invalid recipe key');
+    const parts=JSON.parse(key);
+    if(!Array.isArray(parts)||parts.length!==3||!label(parts[0],90)||!label(parts[1],90)||
+       !Array.isArray(parts[2])||parts[2].length>12||!parts[2].every(s=>label(s,100))||
+       !Array.isArray(steps)||!steps.length||steps.length>24||steps.filter(s=>s?.action==='ignite').length!==1)
+      throw Error('Invalid recipe');
+    return steps.map(({action,item,damageBefore})=>{
+      if(!['place','ignite','stoke','dampen'].includes(action)||!label(item,90)||
+         !Number.isFinite(damageBefore)||damageBefore<0||damageBefore>100)throw Error('Invalid recipe step');
+      return {action,item,damageBefore};
+    });
+  }
+  function create({owner,enabled,active,sharing,journal,request,client}){
+    let pending;
+    async function authorize(name,write,expected){
+      const id=await owner();
+      if(!id||(expected!==undefined&&id!==expected)||await enabled(name)!==true||
+         (write&&await sharing(name,id)!==true)||!active()||await owner()!==id)throw Error('Crime helper inactive');
+      return id;
+    }
+    function sync(){
+      if(!pending)pending=(async()=>{
+        const id=await authorize('arson',true);
+        const allowed=()=>authorize('arson',true,id).then(()=>true,()=>false);
+        await journal(id).sync(id,async batch=>{
+          await authorize('arson',true,id);
+          return request('/api/crime-recipes',{...batch,client},id);
+        },allowed);
+      })().finally(()=>{pending=null});
+      return pending;
+    }
+    async function run(method,input,expected){
+      if(!Object.hasOwn(methods,method))throw Error('Unknown crime operation');
+      const name=methods[method],write=method==='crimes.cracking.contribute'||method==='crimes.recipes.record';
+      const id=await authorize(name,write,expected);
+      let result;
+      switch(method){
+        case 'crimes.cracking.dictionary':{
+          const {length,bucket,page}=input||{};
+          if(!Number.isInteger(length)||length<4||length>10||!Number.isInteger(page)||page<0||page>15||
+             typeof bucket!=='string'||!/^(?:common|dot|[A-Z0-9_])$/.test(bucket))throw Error('Invalid dictionary page');
+          const {schema,words,learned,next}=await request('/api/cracking-dictionary/v1/'+length+'/'+bucket+'/'+page,undefined,id);
+          result={schema,words,learned,next};
+          break;
+        }
+        case 'crimes.cracking.contribute':{
+          const {schema,answers}=input||{};
+          if(schema!==1||!Array.isArray(answers)||!answers.length||answers.length>20||
+             !answers.every(word=>typeof word==='string'&&/^[A-Z0-9_.]{4,10}$/.test(word)))throw Error('Invalid answer batch');
+          const reply=await request('/api/cracking-dictionary/contribute',{schema,answers},id);
+          result={ok:reply?.ok===true,accepted:Array.isArray(reply?.accepted)?reply.accepted.filter(x=>answers.includes(x)):[]};
+          break;
+        }
+        case 'crimes.recipes.candidates':
+          if(typeof input?.key!=='string'||input.key.length>1500)throw Error('Invalid recipe key');
+          result=await journal(id).candidates('arson',input.key);
+          break;
+        case 'crimes.recipes.record':
+          await journal(id).record('arson',input.key,recipe(input),id);
+          void sync().catch(()=>{});
+          result={ok:true};
+          break;
+      }
+      await authorize(name,write,id);
+      return result;
+    }
+    return Object.freeze({run,sync});
+  }
+  global.SLINK_CRIME_SERVICE=Object.freeze({create,methods});
+})(globalThis);

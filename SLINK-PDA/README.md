@@ -376,3 +376,7 @@ The seven helper switches start on when no choice is saved. Saved Off preference
 ### Shared runtime · CORE-01
 
 The cross-client source catalog is in SLINK-Browser-Extension/tools/shared-runtime.json. Keep the PDA crime lifecycle here and edit mapped fragments at their canonical paths in the extension repository. In the three-project workspace run `python3 ../SLINK-Browser-Extension/tools/shared-runtime.py --write` from Torn-Scripts, then repeat without the flag to check. This refreshes the PDA source revision. No launcher or storage migration is required. Runtime 2026-12-28 shares the fault-isolated lifecycle, generates controller registration and defaults, and uses text nodes for Arson timing labels.
+
+### Crime services · CORE-02 · 2026-12-28
+
+The mapped 00-crime-service.part owns validation, authorization checks and dispatch. The PDA adapter in 90-shell-bootstrap.part supplies the active session, setting, existing recipe journal and request transport. The launcher and storage protocol are unchanged. Use test-crime-settings.mjs to check the adapter with synthetic responses. The paired pre-migration and pre-service rollback points are in the [checkpoint ledger](https://github.com/Considious/SLINK-Browser-Extension/blob/main/docs/CORE-CHECKPOINTS.md).

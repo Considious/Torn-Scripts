@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-72d0b52fc9568524df02e52feb281429eb59b5e11d81af367b1dc8b32639c9d6",
+  "revision": "sha256-6f2a054861216fd22ad2344841707a3e10448c8bd491581083e58e89c6367581",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -34,6 +34,7 @@
     "src/00-arson-advice.part",
     "src/00-crime-lifecycle.part",
     "src/00-arson-page.part",
+    "src/00-crime-service.part",
     "src/00-pickpocket-helper.part",
     "src/00-cracking-helper.part",
     "src/00-disposal-helper.part",
