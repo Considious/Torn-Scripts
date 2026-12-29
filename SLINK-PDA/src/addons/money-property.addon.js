@@ -77,6 +77,7 @@ const defaults = Object.freeze({
 enabled:true, bankLeadHours:2, rentalLeadDays:3, cashierLeadHours:24,
 upkeepThreshold:1000000, loanReminder:true, soundEnabled:false, stockAlerts:{}, bankAmount:2000000000
 });
+let stockOrder='monthlyRoi';
 let busy = false;
 let error = '';
 
@@ -102,31 +103,6 @@ if (ms <= 0) return 'now';
 const hours = Math.ceil(ms / 3600000);
 if (hours < 48) return hours + 'h';
 return Math.ceil(hours / 24) + 'd';
-}
-function textAmount(value) {
-const match = String(value || '').replace(/,/g, '').match(/\$?([\d.]+)\s*([kmbt])?/i);
-if (!match) return 0;
-return Math.max(0, Number(match[1]) * ({k:1e3,m:1e6,b:1e9,t:1e12}[String(match[2] || '').toLowerCase()] || 1)) || 0;
-}
-function daysFromFrequency(value, description = '') {
-const parsed = finite(value);
-if (parsed !== null && parsed > 0) return parsed > 366 ? parsed / 86400 : parsed;
-const text = String(description || '').toLowerCase();
-const match = text.match(/every\s+(\d+(?:\.\d+)?)\s*(day|week|month|year)/);
-if (match) return Number(match[1]) * ({day:1,week:7,month:30.4375,year:365}[match[2]] || 1);
-if (/daily|each day/.test(text)) return 1;
-if (/weekly|each week/.test(text)) return 7;
-if (/monthly|each month/.test(text)) return 30.4375;
-return 0;
-}
-function cadenceLabel(days) {
-const value=Number(days);
-if(!Number.isFinite(value)||value<=0)return'Cadence unavailable';
-if(Math.abs(value-1)<0.01)return'Every day';
-if(Math.abs(value-7)<0.01)return'Every week';
-if(Math.abs(value-14)<0.01)return'Every 2 weeks';
-if(Math.abs(value-30.4375)<0.1)return'Every month';
-return'Every '+Number(value.toFixed(1))+' days';
 }
 function settings() {
 const value = api.settings(ID, defaults);
@@ -190,61 +166,12 @@ function achievementNames(user = {}) {
 return [...rows(user.honors),...rows(user.medals),...rows(user.merits),...rows(user.achievements)]
 .map(entry => String(entry?.name ?? entry?.title ?? entry?.description ?? '')).filter(Boolean);
 }
-function benefitValue(benefit = {}, itemCatalog = []) {
-const description = String(benefit.description || benefit.name || '');
-const direct = firstFinite(benefit.value,benefit.cash,benefit.payout,benefit.reward?.value);
-if (direct !== null && direct > 0) return direct;
-const cashMatch = description.match(/\$[\d,.]+\s*[kmbt]?/i);
-if (cashMatch) return textAmount(cashMatch[0]);
-const item = benefit.item || benefit.reward?.item || {};
-const itemId = integer(item.id ?? benefit.item_id);
-const itemName = String(item.name ?? benefit.item_name ?? '');
-const quantity = Math.max(1,integer(item.amount ?? benefit.quantity ?? benefit.amount) || 1);
-const catalog=rows(itemCatalog),lowerDescription=description.toLowerCase();
-const match=catalog.find(row => (itemId && integer(row?.id) === itemId) || (itemName && String(row?.name || '').toLowerCase() === itemName.toLowerCase()))
-||catalog.filter(row=>String(row?.name||'').length>=4&&lowerDescription.includes(String(row.name).toLowerCase())).sort((left,right)=>String(right?.name||'').length-String(left?.name||'').length)[0];
-const describedQuantity=Number(description.match(/(?:^|\s)(\d+)\s*(?:x|×)?\s+/i)?.[1])||quantity;
-return describedQuantity * Math.max(0,firstFinite(match?.marketPrice,match?.market_value,match?.marketValue) || 0);
-}
-function stockRows(userStocks = {}, tornStocks = {}, itemCatalog = [], availableCash = 0) {
-const owned = new Map(rows(userStocks.stocks ?? userStocks).map(entry => {const id=integer(entry?.id??entry?.stock_id);return[id,{shares:integer(entry?.shares??entry?.total_shares??entry?.amount),bonus:entry?.bonus&&typeof entry.bonus==='object'?{...entry.bonus}:{}}]}).filter(([id]) => id));
-return rows(tornStocks.stocks ?? tornStocks).flatMap(stock => {
-const id = integer(stock?.id ?? stock?.stock_id);
-const price = Math.max(0,firstFinite(stock?.market?.price,stock?.current_price,stock?.currentPrice,stock?.price) || 0);
-const definitions = Array.isArray(stock?.benefits) ? stock.benefits.map(entry => ({...entry,repeatable:false})) : Array.isArray(stock?.bonus?.tiers) ? stock.bonus.tiers.map(entry => ({...entry,repeatable:false})) : stock?.bonus && typeof stock.bonus === 'object' ? [{...stock.bonus,repeatable:true}] : [];
-if (!id || !price || !definitions.length) return [];
-const holding=owned.get(id)||{shares:0,bonus:{}};
-const sharesOwned=holding.shares;
-const tiers = definitions.map(benefit => ({benefit,requirement:integer(benefit.requirement ?? benefit.shares_required ?? benefit.shares ?? benefit.minimum_shares)})).filter(entry => entry.requirement > 0).sort((a,b) => a.requirement-b.requirement);
-if (!tiers.length) return [];
-let next = tiers.find(entry => entry.requirement > sharesOwned);
-let threshold = next?.requirement || 0;
-if (!next) {
-const base = tiers[tiers.length-1];
-if (!base.benefit.repeatable) return [];
-next = base;
-if (base.benefit.passive === true) return [];
-threshold = base.requirement;
-const cap = stock.acronym === 'MCS' ? 10 : 53;
-for (let block=1; threshold<=sharesOwned && block<cap; block++) threshold=threshold*2+base.requirement;
-if (!Number.isSafeInteger(threshold) || threshold<=sharesOwned) return [];
-}
-const sharesNeeded = Math.max(0,threshold-sharesOwned);
-const incrementalCost = Math.ceil(sharesNeeded*price);
-const blockCost = Math.ceil(threshold*price);
-const value = benefitValue(next.benefit,itemCatalog);
-const days = daysFromFrequency(next.benefit.frequency ?? next.benefit.interval,next.benefit.description);
-if(!(value>0)||!(days>0))return[];
-const weeklyValue=value*7/days;
-const monthlyValue=value*30.4375/days;
-return [{id,name:String(stock.name || stock.acronym || ''),acronym:String(stock.acronym || ''),sharesOwned,nextThreshold:threshold,sharesNeeded,incrementalCost,blockCost,affordable:incrementalCost > 0 && availableCash >= incrementalCost,benefitDescription:String(next.benefit.description || next.benefit.name || 'Income benefit'),payoutValue:value,periodDays:days,cadenceLabel:cadenceLabel(days),weeklyValue,monthlyValue,weeklyRoi:blockCost ? weeklyValue/blockCost : 0,monthlyRoi:blockCost ? monthlyValue/blockCost : 0,alertKey:id+':'+threshold}];
-}).sort((a,b) => b.monthlyRoi-a.monthlyRoi || a.incrementalCost-b.incrementalCost);
-}
+const {stockRows} = global.SLINK_STOCKS_MODEL;
 function buildStatus(input = {}, now = Date.now()) {
 const user = input.user || {};
 const moneyData = user.money || user;
-const cashOnHand = integer(moneyData.wallet ?? moneyData.cash ?? moneyData.money_onhand ?? moneyData.moneyOnHand);
-const factionCash = integer(moneyData.faction?.money ?? moneyData.faction_money ?? moneyData.armory?.money);
+const funds = global.SLINK_STOCKS_MODEL.balances(user);
+const cashOnHand = integer(funds.cash), factionCash = integer(funds.factionCash);
 const vaultCash = integer(moneyData.vault?.amount ?? moneyData.vault);
 const properties = normalizeProperties(user.properties || {},now);
 const currentPropertyPayload=user.currentProperty||input.currentProperty||null;
@@ -302,10 +229,10 @@ root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-
 bind(root); return;
 }
 const property = status.currentProperty;
-const stockRowsHtml = status.stocks.length ? status.stocks.map(stock => {
+const stockRowsHtml = status.stocks.length ? global.SLINK_STOCKS_MODEL.ordered(status.stocks,stockOrder).map(stock => {
 const checked=config.stockAlerts[stock.alertKey]===true?' checked':'';
 const roi=(stock.monthlyRoi*100).toFixed(3).replace(/0+$/,'').replace(/\.$/,'')+'%';
-return '<article class="card"><div class="card-head"><div><h2>'+api.escapeHtml(stock.acronym||stock.name)+'</h2><span class="muted">'+api.escapeHtml(stock.benefitDescription)+'</span></div><strong title="'+api.escapeHtml(exactMoney(stock.payoutValue))+'">'+money(stock.payoutValue)+'</strong></div><p><strong>Actual payout:</strong> '+money(stock.payoutValue)+' · '+api.escapeHtml(stock.cadenceLabel)+'</p><div class="stats"><div><strong>'+money(stock.incrementalCost)+'</strong><span>Next block · '+stock.sharesNeeded.toLocaleString()+' shares</span></div><div><strong>'+money(Math.round(stock.weeklyValue))+'</strong><span>Weekly value</span></div><div><strong>'+money(Math.round(stock.monthlyValue))+'</strong><span>Monthly value</span></div><div><strong>'+roi+'</strong><span>Monthly ROI</span></div></div><label class="check-row"><input class="slink-switch" role="switch" type="checkbox" data-mp-stock="'+api.escapeHtml(stock.alertKey)+'"'+checked+'> Alert when affordable</label></article>';
+return '<article class="card"><div class="card-head"><div><h2>'+api.escapeHtml(stock.acronym||stock.name)+(stock.tier?' · Tier '+stock.tier:'')+'</h2><span class="muted">'+api.escapeHtml(stock.benefitDescription)+'</span></div><strong title="'+api.escapeHtml(exactMoney(stock.payoutValue))+'">'+money(stock.payoutValue)+'</strong></div><p><strong>Actual payout:</strong> '+money(stock.payoutValue)+' · '+api.escapeHtml(stock.cadenceLabel)+'</p><div class="stats"><div><strong>'+money(stock.incrementalCost)+'</strong><span>'+(stock.affordable?'Affordable':'Next block')+' · '+stock.sharesNeeded.toLocaleString()+' shares</span></div><div><strong>'+money(Math.round(stock.weeklyValue))+'</strong><span>Weekly value</span></div><div><strong>'+money(Math.round(stock.monthlyValue))+'</strong><span>Monthly value</span></div><div><strong>'+roi+'</strong><span>Monthly ROI'+(stock.payoutRoi!=null?' · '+(stock.payoutRoi*100).toFixed(2)+'% per payout':'')+'</span></div></div><label class="check-row"><input class="slink-switch" role="switch" type="checkbox" data-mp-stock="'+api.escapeHtml(stock.alertKey)+'"'+checked+'> Alert when affordable</label></article>';
 }).join('') : '<article class="card wide">No income-producing stock benefit could be valued from Torn’s current stock and item data.</article>';
 root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Money &amp; Property</h2><span class="muted">Updated '+api.relativeTime(status.at)+' · cached for 15 minutes</span></div><button type="button" data-mp-action="refresh">'+(busy?'Checking…':'Refresh')+'</button></div>'+(error?api.moduleMessage(error,'error'):'')+'<label class="check-row"><input type="checkbox" data-mp-setting="enabled"'+(config.enabled?' checked':'')+'> Enable Money &amp; Property reminders</label></article>'+
 summaryCard('Cash on hand',money(status.money.cashOnHand),'Personal cash')+
@@ -314,7 +241,7 @@ summaryCard('Available for stocks',money(status.money.availableCash),'Cash + fac
 summaryCard('Property',property?.name||'Unavailable',property?.rentalEndsAt?'Rental ends in '+duration(property.rentalEndsAt-Date.now()):'No rental timer returned')+
 '<article class="card wide"><h2>Reminder settings</h2><div class="form-grid"><label>Bank lead hours<input type="number" min="0" max="168" data-mp-setting="bankLeadHours" value="'+config.bankLeadHours+'"></label><label>Rental lead days<input type="number" min="0" max="30" data-mp-setting="rentalLeadDays" value="'+config.rentalLeadDays+'"></label><label>Cashier-check lead hours<input type="number" min="0" max="168" data-mp-setting="cashierLeadHours" value="'+config.cashierLeadHours+'"></label><label>Upkeep alert threshold<input type="number" min="0" step="1000" data-mp-setting="upkeepThreshold" value="'+config.upkeepThreshold+'"></label></div><label class="check-row"><input class="slink-switch" role="switch" type="checkbox" data-mp-setting="loanReminder"'+(config.loanReminder?' checked':'')+'> Remind me to pursue Loan Shark when the achievement state is available</label><label class="check-row"><input class="slink-switch" role="switch" type="checkbox" data-mp-setting="soundEnabled"'+(config.soundEnabled?' checked':'')+'> Play sounds for Money &amp; Property alerts</label></article>'+
 '<article class="card wide"><div class="card-head"><div><h2>Financial status</h2><span class="muted">Only fields actually returned by Torn are shown.</span></div></div><p><strong>Bank:</strong> '+(status.bank.amount?money(status.bank.amount)+(status.bank.matured?' · ready to collect':status.bank.maturedAt?' · '+duration(status.bank.maturedAt-Date.now())+' remaining':''):'No active investment returned')+'</p><p><strong>Duke:</strong> '+(status.loan.amount?money(status.loan.amount)+' owed':'No balance returned')+'</p><p><strong>Daily property upkeep:</strong> '+(property?money(property.upkeepPerDay):'Unavailable')+'</p><p><strong>Upkeep owed:</strong> '+(property&&Number.isFinite(property.upkeepOwed)?money(property.upkeepOwed):'Not exposed by Torn API')+'</p><p><strong>Cashier checks:</strong> '+status.cashierChecks.length+'</p><div class="target-actions">'+api.actionLink('Open Bank',URLS.bank)+api.actionLink('Open Property',URLS.property)+api.actionLink('Open Duke',URLS.loan)+'</div></article>'+
-bankPlannerHtml()+'<article class="card full"><div class="card-head"><div><h2>Income-producing stock benefits</h2><span class="muted">Actual payout value and cadence, sorted by estimated monthly ROI. Non-income perks are omitted.</span></div>'+api.actionLink('Open Stocks',URLS.stocks)+'</div><div class="grid">'+stockRowsHtml+'</div></article></div>';
+bankPlannerHtml()+'<article class="card full"><div class="card-head"><div><h2>Income-producing stock benefits</h2><span class="muted">ROI uses the full cost of the next tier.</span></div><select data-mp-order aria-label="Stock benefit order">'+global.SLINK_STOCKS_MODEL.orderOptions(stockOrder)+'</select>'+api.actionLink('Open Stocks',URLS.stocks)+'</div><div class="grid">'+stockRowsHtml+'</div></article></div>';
 bind(root);
 }
 function bind(root) {
@@ -327,6 +254,7 @@ if (button) void refresh(true);
 api.listen(root,'change', async event => {
 const target = event.target;
 const config = settings();
+if(target.matches('[data-mp-order]')){stockOrder=target.value;render();return;}
 if(target.matches('[data-mp-bank-amount]')){
 if(target.validity.valid){config.bankAmount=Number(target.value);await api.save();}
 return;
@@ -349,7 +277,7 @@ async function refresh(force = false) {
 if(!enabled())return cache().status;
 const current = cache();
 if (busy) return current.status;
-if (!force && current.status && current.bankPlanner && Date.now()-Number(current.fetchedAt||0)<CACHE_MS) { render(); return current.status; }
+if (!force && global.SLINK_STOCKS_MODEL.currentRows(current.status) && current.bankPlanner && Date.now()-Number(current.fetchedAt||0)<CACHE_MS) { render(); return current.status; }
 busy = true; error = ''; render();
 try {
 await api.ensurePermission(false);
@@ -380,7 +308,7 @@ current.bankPlanner={...previousPlanner,meritCatalogAt:Date.now()};
 }
 }catch(caught){bankError='Bank comparison refresh: '+api.errorMessage(caught);}
 current.bankPlanner={...(current.bankPlanner||previousPlanner),rates,meritCatalog,fetchedAt,userMerits,userStocks:stocksData,tornStocks,error:bankError};
-const user={...achievements,money:moneyData?.money||{},properties:propertiesData?.properties||[],currentProperty:currentPropertyData?.property||currentPropertyData?.properties?.[0]||null,stocks:stocksData?.stocks||[]};
+const user={...achievements,money:moneyData?.money||{},factionBalance:moneyData?.factionBalance,properties:propertiesData?.properties||[],currentProperty:currentPropertyData?.property||currentPropertyData?.properties?.[0]||null,stocks:stocksData?.stocks||[]};
 if (force || !current.itemCatalogAt || Date.now()-current.itemCatalogAt>=CATALOG_MS) {
 const catalogBody = await api.sharedCatalog({force,maxAgeMs:CATALOG_MS,needPrices:true});
 current.itemCatalog = catalogBody.items;
@@ -396,7 +324,7 @@ error = api.errorMessage(caught);
 throw caught;
 } finally { busy = false; render(); }
 }
-global.SLINK_PDA_STOCK_BENEFITS=Object.freeze({rows:stockRows});
+
 global.SLINK_PDA_BANK_PREVIEW=Object.freeze({
   compare:bankComparison,
   load:async()=>{

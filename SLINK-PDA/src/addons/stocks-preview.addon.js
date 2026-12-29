@@ -22,9 +22,7 @@
         pda.tornJson('/v2/user/education','SLINK Stocks').catch(()=>null),
         catalog().catch(()=>null)
       ]);
-      const cash=money?.money?.cash??money?.money?.wallet??null;
-      return {holdings:holdings.stocks,market:market.stocks,cash,education,educationCourses,
-        benefitRows:g.SLINK_PDA_STOCK_BENEFITS?.rows(holdings,market,items?.items||[],cash??0)||[],fetchedAt:Date.now()};
+      return model.snapshot(holdings,market,money,items,education,educationCourses);
     },
     get:async()=>pdaId()?pda.settings('stocksPreview',{})[pdaId()]:[],
     set:async value=>{const id=pdaId();if(!id)throw Error('Verify Access first.');const prefs=pda.settings('stocksPreview',{}),old=prefs[id];prefs[id]=value;try{await pda.save();}catch(e){if(old===undefined)delete prefs[id];else prefs[id]=old;throw e;}}
@@ -36,7 +34,7 @@
   const money=n=>n==null?'Unavailable':new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(n);
   const element=(tag,text)=>{const el=document.createElement(tag);if(text!=null)el.textContent=text;return el;};
   const button=(label,fn)=>{const b=element('button',label);b.type='button';b.addEventListener('click',fn);return b;};
-  let hidden=new Set(), saving=false, showHidden=false, data=null, root=null, observer=null, pending=false, loading=false, status, summary, controls, picker, search, ownership, panel, tradeTools, recommendationList, recommendationStatus, affordable, sort;
+  let hidden=new Set(), saving=false, showHidden=false, data=null, root=null, observer=null, pending=false, loading=false, status, summary, controls, picker, showAll, ownership, panel, tradeTools, recommendationList, recommendationStatus, affordable, sort;
   const compact=n=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',notation:'compact',maximumFractionDigits:2}).format(n);
   const tradeBlocks=new Map();
   const hideButtons=new WeakSet();
@@ -63,19 +61,24 @@
   }
   function renderRecommendations(){
     if(!recommendationList)return;
-    const rows=model.recommendations(data,{affordableOnly:affordable.checked,sort:sort.value,hidden:[...hidden]});
-    const nodes=rows.map(stock=>{
+    const rows=model.recommendations(data,{affordableOnly:affordable.checked,sort:sort.value,hidden:[...hidden],showAll:true});
+    const expanded=showAll.getAttribute('aria-expanded')==='true';
+    showAll.hidden=rows.length<=3;
+    showAll.textContent=expanded?'Show top 3':'Show all ('+rows.length+')';
+    const nodes=(expanded?rows:rows.slice(0,3)).map(stock=>{
       const item=element('li');
-      const label=element('strong',stock.acronym+' · '+stock.name);
-      const detail=stock.education
-        ? stock.benefitDescription+' · Education still in progress'
-        : compact(stock.weeklyValue)+'/week · '+(stock.monthlyRoi*100).toFixed(2)+'% monthly ROI';
-      item.append(label,element('div',compact(stock.incrementalCost)+' to first benefit · '+detail));
+      const label=element('strong',stock.acronym+' · Tier '+(stock.tier||1)+' · '+stock.name);
+      const detail=stock.education ? stock.benefitDescription+' · Education still in progress'
+        : compact(stock.weeklyValue)+'/week · '+compact(stock.monthlyValue)+'/month · '+
+          (stock.monthlyRoi*100).toFixed(2)+'% monthly ROI · '+(stock.payoutRoi*100).toFixed(2)+'% per payout';
+      item.append(label,element('div',compact(stock.incrementalCost)+' to buy · '+detail));
       return item;
     });
     recommendationList.replaceChildren(...nodes);
-    recommendationStatus.textContent=!data?'Load stock data to see recommendations.':rows.length?'Based on loaded payout prices. Affordability uses cash on hand.':
-      affordable.checked&&data.cash==null?'Cash balance unavailable. Refresh or turn off the affordability filter.':'No qualifying unowned stocks match these filters.';
+    if(!data){recommendationStatus.textContent='Load stock data to see recommendations.';return;}
+    const funds=data.availableCash??data.cash;
+    recommendationStatus.textContent='Cash '+money(data.cash)+' · Faction armory '+money(data.factionCash)+
+      ' · Available '+money(funds)+(rows.length?'':' · No matching benefits.');
   }
   async function toggle(id){
     if(!id||saving)return;
@@ -129,11 +132,10 @@
     for(const row of root.querySelectorAll(rowSelector)){
       const id=rowId(row), stock=lookup.get(id);
       const title=row.querySelector('[class*="stockName___"]');
-      const name=[title?.getAttribute('aria-label'),title?.textContent,stock?.name,stock?.acronym,row.id].join(' ').toLowerCase();
       const count=row.querySelector('p[class*="count___"]')?.textContent.trim();
       const owned=data?Number(holding(id)?.shares)>0:count==='None'?false:count&&/\d/.test(count)?model.amount(count)>0:null;
       const wanted=ownership.value;
-      const filtered=(hidden.has(id)&&!showHidden)||!name.includes(search.value.trim().toLowerCase())||(wanted==='owned'&&owned!==true)||(wanted==='unowned'&&owned!==false);
+      const filtered=(hidden.has(id)&&!showHidden)||(wanted==='owned'&&owned!==true)||(wanted==='unowned'&&owned!==false);
       if(row.classList.contains('slink-stock-filtered')!==filtered)row.classList.toggle('slink-stock-filtered',filtered);
       if(!id)continue;
       row.querySelectorAll(':scope > .slink-stock-detail').forEach(node=>node.remove());
@@ -155,13 +157,14 @@
       const info=row.querySelector('[class*="dividendInfo___"]');
       let benefit=row.querySelector('.slink-stock-benefit');
       const h=holding(id),price=stock?.market?.price,shares=h?.shares??0;
-      const goal=data&&stock&&model.threshold(stock.bonus?.requirement,shares,{passive:stock.bonus?.passive===true,cap:stock.acronym==='MCS'?10:Infinity});
+      const income=data?.benefitRows?.find(entry=>Number(entry.id)===id);
+      const goal=income?.nextThreshold??(data&&stock&&model.threshold(stock.bonus?.requirement,shares,{passive:stock.bonus?.passive===true,cap:stock.acronym==='MCS'?10:Infinity}));
       const show=info&&goal!=null&&price>0&&!info.querySelector('.tt-cost-to-next');
       if(show){
         if(!benefit){benefit=element('small');benefit.className='slink-stock-benefit';globalThis.SLINK_TORN_COMPONENTS?.mark(benefit,'slink-page-positive');info.append(benefit);}
-        const text='Next benefit: '+compact((goal-shares)*price);
+        const text=(income?'Tier '+income.tier+': ':'Next benefit: ')+compact(income?.incrementalCost??(goal-shares)*price);
         if(benefit.textContent!==text)benefit.textContent=text;
-        const detail=(goal-shares).toLocaleString()+' more shares · estimated '+money((goal-shares)*price);
+        const detail=(goal-shares).toLocaleString()+' more shares · estimated '+money(income?.incrementalCost??(goal-shares)*price);
         if(benefit.title!==detail)benefit.title=detail;
       }else if(benefit)benefit.remove();
     }
@@ -214,23 +217,23 @@
     summary=element('div');status=element('div');status.setAttribute('role','status');
     controls=button('',()=>{showHidden=!showHidden;refreshDisplay();schedule();});
     picker=button('Load / refresh stocks',()=>void load());
-    search=element('input');search.type='search';search.placeholder='Stock name or symbol';search.setAttribute('aria-label','Stock name or symbol');search.addEventListener('input',schedule);
     ownership=element('select');ownership.setAttribute('aria-label','Stock ownership');for(const [value,label] of [['','All stocks'],['owned','Owned'],['unowned','Not owned']]){const option=element('option',label);option.value=value;ownership.append(option);}ownership.addEventListener('change',schedule);
     const filterKey='slink-native-extra-filter:v1:stocks';
-    search.maxLength=80;
-    try{const saved=JSON.parse(localStorage.getItem(filterKey)||'{}');if(typeof saved?.query==='string')search.value=saved.query.slice(0,80);if(['owned','unowned'].includes(saved?.ownership))ownership.value=saved.ownership;}catch{}
-    const savePreset=button('Save filter preset',()=>{try{localStorage.setItem(filterKey,JSON.stringify({query:search.value,ownership:ownership.value}));status.textContent='Stock filter preset saved.';}catch{status.textContent='Could not save the preset on this device.';}});
-    const resetFilters=button('Reset filters',()=>{search.value=ownership.value='';try{localStorage.removeItem(filterKey);}catch{}schedule();});
+    try{const saved=JSON.parse(localStorage.getItem(filterKey)||'{}');if(['owned','unowned'].includes(saved?.ownership))ownership.value=saved.ownership;}catch{}
+    const savePreset=button('Save filter preset',()=>{try{localStorage.setItem(filterKey,JSON.stringify({ownership:ownership.value}));status.textContent='Stock filter preset saved.';}catch{status.textContent='Could not save the preset on this device.';}});
+    const resetFilters=button('Reset filters',()=>{ownership.value='';try{localStorage.removeItem(filterKey);}catch{}schedule();});
     const recommendations=element('div');recommendations.className='slink-stock-recommendations';
     const affordLabel=element('label');affordable=element('input');affordable.type='checkbox';affordLabel.append(affordable,'What can I afford');
     sort=element('select');sort.setAttribute('aria-label','Recommendation order');
-    for(const [value,label] of [['monthlyRoi','Monthly ROI'],['weeklyValue','Weekly payout']]){const option=element('option',label);option.value=value;sort.append(option);}
+    for(const [value,label] of Object.entries(model.orders)){const option=element('option',label);option.value=value;sort.append(option);}
+    showAll=button('Show all',()=>{showAll.setAttribute('aria-expanded',String(showAll.getAttribute('aria-expanded')!=='true'));renderRecommendations();});
+    showAll.setAttribute('aria-expanded','false');
     sort.addEventListener('change',renderRecommendations);affordable.addEventListener('change',renderRecommendations);
     recommendationList=element('ol');recommendationStatus=element('small');recommendationStatus.setAttribute('role','status');
-    recommendations.append(element('strong','Top 3 unowned stocks'),affordLabel,sort,recommendationList,recommendationStatus);
+    recommendations.append(element('strong','Next stock benefits'),affordLabel,sort,recommendationList,showAll,recommendationStatus);
     tradeTools=element('div');
     tradeTools.hidden=true;
-    panel.append(element('summary','SLINK Stocks'),summary,picker,controls,search,ownership,savePreset,resetFilters,status,recommendations,tradeTools,style);
+    panel.append(element('summary','SLINK Stocks'),summary,picker,controls,ownership,savePreset,resetFilters,status,recommendations,tradeTools,style);
     globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.bank');
     root.before(panel);
     refreshDisplay();

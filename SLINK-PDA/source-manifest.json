@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-6e046311cea510760ffc1ce2013dd4fdb4366cd232c643733a7a91887531f53a",
+  "revision": "sha256-8f7a101663e5c45be4fb8edb1732de98669471821287147ef45f9ff3ddb9df40",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -69,6 +69,9 @@
     "src/90-shell-bootstrap.part"
   ],
   "startupAddons": [
+    {
+      "source": "src/addons/stocks-model.js"
+    },
     {
       "source": "src/addons/money-property.addon.js"
     },
@@ -140,9 +143,6 @@
     },
     {
       "source": "src/addons/travel-run.js"
-    },
-    {
-      "source": "src/addons/stocks-model.js"
     },
     {
       "source": "src/addons/stocks-preview.addon.js"

@@ -428,3 +428,9 @@ During an active war SLINK can read the player's own attacks once per minute eve
 Stable launcher 0.4.316 loads the generated 00-access-policy and 00-ranked-war fragments and the updated qol-core add-on. Explicit product grants stay separate from administrative access. PDA still checks session validity. War claims use the shared request builder. Retals respect the current server mode, full opponent roster, expiry, dismissals and PDA snoozes.
 
 Inventory, armory and trade item information now comes from the shared item view. The PDA host still manages page activity, inventory remounts, storage, focus and user gestures. Run test-shared-controls.mjs, test-alert-controls.mjs and test-qol-adapter.mjs alongside the full suite.
+
+### Stock benefit planner · 2026-12-29
+
+Launcher 0.4.316 loads stocks-model before Money & Property. The common stock model calculates the next benefit tier, cash needed, estimated payout and affordability. The planner adds the player's positive faction balance to wallet cash. The trade input warning still checks the wallet alone.
+
+The stock page leaves text search to Torn and retains saved ownership filters. Select monthly ROI, ROI per payout, weekly dollars or monthly dollars. Show all expands the three recommendations. Repeating benefits use the extra shares required for each tier as the ROI basis. Payments are averaged over seven days or 30.4375 days. Item payouts use the loaded market estimates.

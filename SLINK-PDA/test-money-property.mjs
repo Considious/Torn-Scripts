@@ -32,6 +32,7 @@ const context = {
   }
 };
 context.globalThis = context;
+vm.runInNewContext(await readFile(new URL('./src/addons/stocks-model.js',import.meta.url),'utf8'),context);
 vm.runInNewContext(await readFile(new URL('./src/addons/money-property.addon.js', import.meta.url), 'utf8'), context);
 assert.equal(plugin.id, 'moneyProperty');
 assert.equal(plugin.scope, 'slink.qol.money-property');

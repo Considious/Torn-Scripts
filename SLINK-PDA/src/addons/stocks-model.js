@@ -47,13 +47,205 @@
     const done=new Set(known);
     return ids.some(id=>!done.has(id));
   }
-  function recommendations(snapshot, {affordableOnly=false,sort='monthlyRoi',hidden=[]}={}){
+  function finite(value) {
+    if(value==null || value==='')return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  function integer(value) {
+    const parsed = finite(value);
+    return parsed === null ? 0 : Math.max(0, Math.trunc(parsed));
+  }
+
+  function rows(value) {
+    if (Array.isArray(value)) return value;
+    if (value && typeof value === 'object') return Object.values(value);
+    return [];
+  }
+
+  function firstFinite(...values) {
+    for (const value of values) {
+      const parsed = finite(value);
+      if (parsed !== null) return parsed;
+    }
+    return null;
+  }
+
+  function textAmount(value) {
+    const text = String(value || '').replace(/,/g, '');
+    const match = text.match(/\$?([\d.]+)\s*([kmbt])?/i);
+    if (!match) return 0;
+    const scale = { k:1e3, m:1e6, b:1e9, t:1e12 }[String(match[2] || '').toLowerCase()] || 1;
+    return Math.max(0, Number(match[1]) * scale) || 0;
+  }
+
+  function daysFromFrequency(value, description = '') {
+    const parsed = finite(value);
+    if (parsed !== null && parsed > 0) return parsed > 366 ? parsed / 86_400 : parsed;
+    const text = String(description || '').toLowerCase();
+    const match = text.match(/every\s+(\d+(?:\.\d+)?)\s*(day|week|month|year)/);
+    if (match) return Number(match[1]) * ({ day:1, week:7, month:30.4375, year:365 }[match[2]] || 1);
+    if (/daily|each day/.test(text)) return 1;
+    if (/weekly|each week/.test(text)) return 7;
+    if (/monthly|each month/.test(text)) return 30.4375;
+    return 0;
+  }
+
+  function cadenceLabel(days) {
+    const value = Number(days);
+    if (!Number.isFinite(value) || value <= 0) return 'Cadence unavailable';
+    if (Math.abs(value - 1) < 0.01) return 'Every day';
+    if (Math.abs(value - 7) < 0.01) return 'Every week';
+    if (Math.abs(value - 14) < 0.01) return 'Every 2 weeks';
+    if (Math.abs(value - 30.4375) < 0.1) return 'Every month';
+    return `Every ${Number(value.toFixed(1))} days`;
+  }
+
+  function catalogStocks(payload = {}) {
+    const source = payload.stocks ?? payload;
+    return rows(source).map(entry => ({
+      ...entry,
+      id:integer(entry?.id ?? entry?.stock_id),
+      name:String(entry?.name || entry?.acronym || ''),
+      acronym:String(entry?.acronym || ''),
+      price:Math.max(0, firstFinite(entry?.market?.price, entry?.current_price, entry?.currentPrice, entry?.price) || 0)
+    })).filter(entry => entry.id > 0);
+  }
+
+  function ownedStocks(payload = {}) {
+    const source = payload.stocks ?? payload;
+    return new Map(rows(source).map(entry => {
+      const id = integer(entry?.id ?? entry?.stock_id);
+      return [id, {
+        shares:integer(entry?.shares ?? entry?.total_shares ?? entry?.amount),
+        bonus:entry?.bonus && typeof entry.bonus === 'object' ? { ...entry.bonus } : {}
+      }];
+    }).filter(([id]) => id > 0));
+  }
+
+  function benefitDefinitions(stock = {}) {
+    const array = stock.benefits || stock.bonus?.tiers || stock.benefit?.tiers;
+    if (Array.isArray(array) && array.length) return array.map(entry => ({ ...entry, repeatable:array.length===1 && entry.repeatable!==false }));
+    const single = stock.bonus || stock.benefit;
+    return single && typeof single === 'object' ? [{ ...single, repeatable:single.repeatable!==false }] : [];
+  }
+
+  function benefitEstimate(benefit = {}, itemCatalog = []) {
+    const description = String(benefit.description || benefit.name || '');
+    const direct = firstFinite(benefit.value, benefit.cash, benefit.payout, benefit.reward?.value);
+    if (direct !== null && direct > 0) return direct;
+    const cashMatch = description.match(/\$[\d,.]+\s*[kmbt]?/i);
+    if (cashMatch) return textAmount(cashMatch[0]);
+    const item = benefit.item || benefit.reward?.item || null;
+    const itemId = integer(item?.id ?? benefit.item_id);
+    const itemName = String(item?.name ?? benefit.item_name ?? '');
+    const quantity = Math.max(1, integer(item?.amount ?? benefit.quantity ?? benefit.amount) || 1);
+    const catalog = rows(itemCatalog);
+    const lowerDescription = description.toLowerCase();
+    const match = catalog.find(row => (itemId && integer(row?.id) === itemId)
+      || (itemName && String(row?.name || '').toLowerCase() === itemName.toLowerCase()))
+      || catalog
+        .filter(row => String(row?.name || '').length >= 4 && lowerDescription.includes(String(row.name).toLowerCase()))
+        .sort((left, right) => String(right?.name || '').length - String(left?.name || '').length)[0];
+    const describedQuantity = Number(description.match(/(?:^|\s)(\d+)\s*(?:x|×)\s*/i)?.[1]
+      ?? description.match(/^\s*(\d+)\s+(?!days?\b|weeks?\b|months?\b)/i)?.[1]) || quantity;
+    return describedQuantity * Math.max(0, firstFinite(match?.marketPrice, match?.market_value, match?.marketValue) || 0);
+  }
+
+  function stockRows(userStocks, tornStocks, itemCatalog = [], availableCash = 0) {
+    const owned = ownedStocks(userStocks);
+    return catalogStocks(tornStocks).flatMap(stock => {
+      const definitions = benefitDefinitions(stock);
+      if (!definitions.length || !stock.price) return [];
+      const holding = owned.get(stock.id) || { shares:0, bonus:{} };
+      const sharesOwned = holding.shares;
+      const tiers = definitions.map((benefit, index) => {
+        const requirement = integer(benefit.requirement ?? benefit.shares_required ?? benefit.shares ?? benefit.minimum_shares);
+        return { benefit, requirement, index };
+      }).filter(entry => entry.requirement > 0).sort((a,b) => a.requirement - b.requirement);
+      if (!tiers.length) return [];
+      const next = tiers.find(entry => entry.requirement > sharesOwned) || tiers.at(-1);
+      if (next.benefit.passive === true) return [];
+      const target = next.benefit.repeatable
+        ? threshold(next.requirement,sharesOwned,{cap:stock.acronym==='MCS'?10:Infinity})
+        : next.requirement;
+      if (!(target > sharesOwned)) return [];
+      const tier = next.benefit.repeatable ? Math.round(Math.log2(target / next.requirement + 1)) : tiers.indexOf(next)+1;
+      const previous = next.benefit.repeatable ? (target-next.requirement)/2 : tiers[tier-2]?.requirement || 0;
+      // Partial purchases lower the cash still needed, not the capital earning this payout.
+      const sharesNeeded = target - sharesOwned;
+      const incrementalCost = Math.ceil(sharesNeeded * stock.price);
+      const blockCost = Math.ceil((target - previous) * stock.price);
+      const benefitValue = benefitEstimate(next.benefit, itemCatalog);
+      const periodDays = daysFromFrequency(next.benefit.frequency ?? next.benefit.interval, next.benefit.description);
+      if (!(benefitValue > 0) || !(periodDays > 0)) return [];
+      const weeklyValue = benefitValue * 7 / periodDays;
+      const monthlyValue = benefitValue * 30.4375 / periodDays;
+      return [{
+        id:stock.id,
+        name:stock.name,
+        acronym:stock.acronym,
+        price:stock.price,
+        sharesOwned,
+        tier,
+        nextThreshold:target,
+        sharesNeeded,
+        incrementalCost,
+        blockCost,
+        affordable:incrementalCost > 0 && availableCash >= incrementalCost,
+        benefitDescription:String(next.benefit.description || next.benefit.name || 'Income benefit'),
+        payoutValue:benefitValue,
+        payoutRoi:benefitValue / blockCost,
+        periodDays,
+        cadenceLabel:cadenceLabel(periodDays),
+        weeklyValue,
+        monthlyValue,
+        weeklyRoi:blockCost > 0 ? weeklyValue / blockCost : 0,
+        monthlyRoi:blockCost > 0 ? monthlyValue / blockCost : 0,
+        alertKey:`${stock.id}:${target}`
+      }];
+    }).sort((a,b) => b.monthlyRoi - a.monthlyRoi || a.incrementalCost - b.incrementalCost);
+  }
+
+
+  function balances(payload) {
+    const m=payload?.money ?? payload ?? {};
+    const balance=value=>typeof value==='number'||(typeof value==='string'&&value.trim()) ? finite(value) : null;
+    const cash=balance(m.wallet ?? m.cash ?? m.money_onhand ?? m.moneyOnHand ?? m.on_hand);
+    const factionCash=balance(m.faction?.money ?? m.faction_balance?.money ?? m.factionBalance?.money ??
+      payload?.factionBalance?.money ?? m.faction_money ?? m.armory?.money ?? m.faction_balance ?? m.faction);
+    const availableCash=cash===null&&factionCash===null?null:Math.max(0,cash||0)+Math.max(0,factionCash||0);
+    return {cash,factionCash,availableCash};
+  }
+
+  function currentRows(status) {
+    return Array.isArray(status?.stocks) && status.stocks.every(row=>row.tier>0 && row.payoutRoi>0);
+  }
+
+  function snapshot(holdings,market,money,items,education,educationCourses) {
+    const funds=balances(money);
+    return {holdings:holdings.stocks,market:market.stocks,...funds,education,educationCourses,
+      benefitRows:stockRows(holdings,market,items?.items||[],funds.availableCash),fetchedAt:Date.now()};
+  }
+
+  const orders=Object.freeze({monthlyRoi:'Monthly ROI',payoutRoi:'ROI per payout',weeklyValue:'Return per week ($)',monthlyValue:'Return per month ($)'});
+  function orderOptions(sort) {
+    return Object.entries(orders).map(([key,label])=>`<option value="${key}"${key===sort?' selected':''}>${label}</option>`).join('');
+  }
+  function ordered(rows,sort) {
+    const key=Object.hasOwn(orders,sort)?sort:'monthlyRoi';
+    return [...rows].sort((a,b)=>Number(Boolean(b.education))-Number(Boolean(a.education))||
+      (b[key]||0)-(a[key]||0)||Number(a.id)-Number(b.id));
+  }
+
+  function recommendations(snapshot, {affordableOnly=false,sort='monthlyRoi',hidden=[],showAll=false}={}){
     if(!Array.isArray(snapshot?.holdings)||!Array.isArray(snapshot?.market))return [];
     const owned=new Set(snapshot.holdings.filter(row=>Number(row.shares)>0).map(row=>Number(row.id)));
     const excluded=new Set(hidden), market=new Map(snapshot.market.map(row=>[Number(row.id),row]));
-    const cash=typeof snapshot.cash==='number'&&Number.isFinite(snapshot.cash)&&snapshot.cash>=0?snapshot.cash:null;
+    const cash=snapshot.availableCash ?? balances({cash:snapshot.cash,faction_money:snapshot.factionCash}).availableCash;
     const choices=(Array.isArray(snapshot.benefitRows)?snapshot.benefitRows:[]).filter(row=>
-      row.acronym!=='WSU'&&!owned.has(Number(row.id))&&!excluded.has(Number(row.id))&&market.get(Number(row.id))?.bonus?.passive!==true&&
+      row.acronym!=='WSU'&&(!owned.has(Number(row.id))||row.nextThreshold>row.sharesOwned)&&!excluded.has(Number(row.id))&&market.get(Number(row.id))?.bonus?.passive!==true&&
       row.incrementalCost>0&&row.weeklyValue>0&&row.monthlyRoi>0&&
       Number.isFinite(row.weeklyValue)&&Number.isFinite(row.monthlyRoi));
     const wsu=snapshot.market.find(row=>row.acronym==='WSU');
@@ -64,10 +256,8 @@
           education:true,benefitDescription:wsu.bonus?.description||'Reduced education time'});
       }
     }
-    return choices.filter(row=>!affordableOnly||(cash!==null&&row.incrementalCost<=cash))
-      .sort((a,b)=>Number(Boolean(b.education))-Number(Boolean(a.education))||
-        (sort==='weeklyValue'?b.weeklyValue-a.weeklyValue:b.monthlyRoi-a.monthlyRoi)||Number(a.id)-Number(b.id))
-      .slice(0,3);
+    return ordered(choices.filter(row=>!affordableOnly||(cash!==null&&row.incrementalCost<=cash)),sort)
+      .slice(0,showAll?undefined:3);
   }
-  g.SLINK_STOCKS_MODEL=Object.freeze({threshold,portfolio,amount,quote,educationRemaining,recommendations});
+  g.SLINK_STOCKS_MODEL=Object.freeze({balances,currentRows,snapshot,stockRows,catalogStocks,cadenceLabel,ordered,orders,orderOptions,threshold,portfolio,amount,quote,educationRemaining,recommendations});
 })(globalThis);
