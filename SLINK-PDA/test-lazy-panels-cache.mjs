@@ -78,6 +78,7 @@ assert.match(galleryHtml,/Requires slink\.theme\.saved/);
 let scheduled=0,rendered=0,lookups=0,notified=0;
 let targets=[],cache={};const runtime={schedule:{},observed:{}};
 const target=vm.createContext({console,Date,JSON,pdaPlayerBasicActive:()=>true,hasScope:()=>true,TARGET_LIST_SCOPE:'targets',TARGET_STAKEOUT_MAX_DUE_PER_TICK:20,targetStakeoutBusy:false,targetPollingBusy:false,beginPdaCacheBatch(){},endPdaCacheBatch(){},targetStakeoutRuntime:()=>runtime,targetStakeoutTargets:()=>targets,targetStakeoutAlertCache:()=>cache,dataState:{settings:{monitoring:{'target-list':true}},caches:{alertNotificationIds:[]}},moduleState:{alerts:{data:null}},schedulePdaCacheSave:()=>{scheduled++;},renderTargetList:()=>{rendered++;},renderAlerts:()=>{rendered++;},reconcileAlertNotifications(){notified++;target.dataState.caches.alertNotificationIds=Object.keys(cache);},targetPollingSettings:()=>({enabled:false,intervalMinutes:10}),targetPollingRuntime:()=>({schedule:{},revision:0}),targetPollingEligible:()=>[],seedTargetPolling(){},refreshPlayerIntelligence:async()=>{lookups++;return {fetched:true,record:{},reason:'api'};},playerIntelligenceRecord:()=>null,collectTargetStakeoutChanges:()=>[],errorMessage:e=>e.message});
+target.global=target;vm.runInContext(fragments.get('src/00-target-list.part'),target);
 load(target,'runTargetStakeouts');load(target,'runTargetPolling');
 for(let i=0;i<5;i++)await target.runTargetStakeouts(1000+i*5000);assert.equal(scheduled,0);assert.equal(rendered,0);
 targets=[{playerId:1,stakeoutIntervalSeconds:10}];runtime.schedule['1']=999999;
@@ -102,7 +103,7 @@ fail=true;queue.schedulePdaCacheSave();await assert.rejects(queue.flushPdaCacheS
 const source=fragments.get(core),intel=vm.createContext({Date,Number,String,Set,Map,Math,Object,dataState:{caches:{playerIntelligence:{'10':{playerId:10,battleStatsEstimate:900,observedAt:2000,checkedAt:2000,source:'torn-api'}},bounties:{statuses:{'10':{playerId:10,battleStatsEstimate:100,observedAt:1000,checkedAt:1000},'20':{playerId:20,battleStatsEstimate:300,observedAt:1000,checkedAt:1000}}}}}});
 vm.runInContext(fragments.get('src/00-core-values.part'),intel);
 intel.validPlayerIntelligenceId=intel.SLINK_CORE.values.playerId;
-vm.runInContext(source.slice(source.indexOf('function normalizePlayerIntelligenceState('),source.indexOf('function normalizeTargetListTag(')),intel);load(intel,'adoptPdaLegacyIntelligence');intel.adoptPdaLegacyIntelligence();
+vm.runInContext(source.slice(source.indexOf('function normalizePlayerIntelligenceState('),source.indexOf('function normalizeTargetListTags(')),intel);load(intel,'adoptPdaLegacyIntelligence');intel.adoptPdaLegacyIntelligence();
 assert.equal(intel.dataState.caches.playerIntelligence['10'].battleStatsEstimate,900);assert.equal(intel.dataState.caches.playerIntelligence['20'].battleStatsEstimate,300);assert.equal(intel.dataState.caches.bounties.statuses,intel.dataState.caches.playerIntelligence);
 const stored=JSON.parse(JSON.stringify(intel.dataState));assert.equal(stored.caches.bounties.statuses,undefined);assert.equal(stored.caches.playerIntelligence['20'].battleStatsEstimate,300);
 intel.dataState=stored;intel.adoptPdaLegacyIntelligence();assert.equal(intel.dataState.caches.bounties.statuses,intel.dataState.caches.playerIntelligence,'Restart restores the live alias without a second saved copy');

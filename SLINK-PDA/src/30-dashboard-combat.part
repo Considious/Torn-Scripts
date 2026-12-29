@@ -272,20 +272,8 @@ writeDataState();
 finally { current.busy = false; renderLeveling(); }
 }
 function bountySettings() {
-const source = dataState.settings.bounties || {};
-source.enabled = source.enabled === true;
-source.minimumReward = Math.max(1, Math.trunc(Number(source.minimumReward) || 300000));
-source.scanFullList = source.scanFullList === true;
-source.minFF = Math.max(1, Math.min(3, Number(source.minFF) || 1));
-source.maxFF = Math.max(1, Math.min(3, Number(source.maxFF) || 3));
-source.maxBattleStats = Math.max(0, Math.trunc(Number(source.maxBattleStats) || 0));
-source.includeUnknownEstimates = source.includeUnknownEstimates === true;
-source.includeAbroad = source.includeAbroad === true;
-source.statusFilter = ['all', 'okay', 'hospital', 'hide-hospital'].includes(source.statusFilter) ? source.statusFilter : 'hide-hospital';
-source.tornCallsPerMinute = Math.max(1, Math.min(20, Math.trunc(Number(source.tornCallsPerMinute) || 20)));
-source.ffBatchesPerMinute = Math.max(1, Math.min(20, Math.trunc(Number(source.ffBatchesPerMinute) || 5)));
-dataState.settings.bounties = source;
-return source;
+const {tornKey,ffKey,...settings} = global.SLINK_BOUNTIES.normalizeSettings(dataState.settings.bounties);
+return dataState.settings.bounties = settings;
 }
 function freshBountyRuntime(previous = null) {
 return { targets:[], fairFight:previous?.fairFight && typeof previous.fairFight === 'object' ? previous.fairFight : {}, statuses:previous?.statuses && typeof previous.statuses === 'object' ? previous.statuses : {}, nextUrl:`${URLS.torn}/v2/torn/bounties?limit=${BOUNTY_PAGE_LIMIT}&offset=0`, scannedRows:0, reportedTotal:0, pagesFetched:0, completed:false, stoppedAtMinimum:false, snapshotTimestamp:0, cacheDelaySeconds:30, nextRefreshAt:0, at:0 };
@@ -356,91 +344,21 @@ if (!input) return '';
 try { const url = new URL(input, URLS.torn); if (url.origin !== URLS.torn) return ''; url.searchParams.delete('key'); return url.href; }
 catch { return ''; }
 }
-function mergeBountyRows(targets, rows) {
-const map = new Map((targets || []).map(target => [Number(target.id), { ...target }]));
-for (const row of rows || []) {
-const id = Math.trunc(Number(row?.target_id ?? row?.id) || 0);
-const reward = Math.max(0, Number(row?.reward) || 0);
-if (!id || !reward) continue;
-const quantity = Math.max(1, Number(row?.quantity) || 1);
-const previous = map.get(id);
-if (!previous) {
-map.set(id, { id, name:String(row?.target_name || row?.name || `Player ${id}`).slice(0, 80), level:Math.max(0, Number(row?.target_level ?? row?.level) || 0), highestReward:reward, highestQuantity:quantity, apiRows:1 });
-} else {
-previous.apiRows = Number(previous.apiRows || 0) + 1;
-if (reward > Number(previous.highestReward || 0)) { previous.highestReward = reward; previous.highestQuantity = quantity; }
-else if (reward === Number(previous.highestReward || 0)) previous.highestQuantity = Number(previous.highestQuantity || 0) + quantity;
-}
-}
-return [...map.values()].sort((a, b) => b.highestReward - a.highestReward || a.id - b.id);
-}
-function bountyFfRows(response) {
-if (Array.isArray(response)) return response;
-if (Array.isArray(response?.results)) return response.results;
-if (Array.isArray(response?.data)) return response.data;
-const object = response?.results || response?.data || response;
-return object && typeof object === 'object' ? Object.entries(object).map(([id, row]) => ({ player_id:Number(row?.player_id ?? row?.id ?? id), ...(row || {}) })) : [];
-}
 async function enrichBountyFairFight(runtime, targets) {
 if(dataState.settings.monitoring.bounties===false)return;
 const key = currentFfKey();
-if (!key || !targets.length) return;
-const now = Date.now();
-const ids = [...new Set(targets.map(target => Number(target.id)).filter(id => id > 0 && now - Number(runtime.fairFight[id]?.checkedAt || 0) >= BOUNTY_FF_CACHE_MS))];
-for (let index = 0; index < ids.length; index += BOUNTY_FF_BATCH_SIZE) {
-const chunk = ids.slice(index, index + BOUNTY_FF_BATCH_SIZE);
-try {
-await bountyReserve('ff', bountySettings().ffBatchesPerMinute);
-const response = await requestJson(`https://ffscouter.com/api/v1/get-stats?key=${encodeURIComponent(key)}&targets=${encodeURIComponent(chunk.join(','))}`);
-if (response?.error) throw new Error('FFScouter unavailable.');
-const returned = new Set();
-for (const row of bountyFfRows(response)) {
-const id = Math.trunc(Number(row?.player_id ?? row?.id) || 0);
-if (!id || !chunk.includes(id)) continue;
-returned.add(id);
-runtime.fairFight[id] = { fairFight:finite(row?.fair_fight), battleStats:finite(row?.bs_estimate), source:String(row?.source || 'FFScouter'), checkedAt:row?.backup?Number(row.last_updated)*1000:now };
-}
-for (const id of chunk) if (!returned.has(id) && !runtime.fairFight[id]) runtime.fairFight[id] = { fairFight:null, battleStats:null, source:'FFScouter', checkedAt:now };
-dataState.caches.bounties = runtime; writeDataState();
-} catch { break; /* Continue status/reward scanning during FF outages. */ }
-}
-}
-function bountyStateName(value) {
-const lower = String(value || '').trim().toLowerCase();
-if (lower.includes('hospital')) return 'Hospital';
-if (lower.includes('federal')) return 'Federal';
-if (lower.includes('hiding')) return 'Hiding Out';
-if (lower.includes('travel') || lower.includes('flying')) return 'Traveling';
-if (lower.includes('abroad')) return 'Abroad';
-if (lower === 'okay' || lower === 'ok') return 'Okay';
-return String(value || 'Unknown').slice(0, 40);
-}
-function effectiveBountyStatus(record) {
-if (!record) return { state:'Unknown', label:'Unknown', until:0 };
-const status = effectivePlayerIntelligenceStatus(record);
-return {
-state:status.state,
-label:status.presumed ? 'Presumed Okay' : status.state,
-until:status.until
-};
+return global.SLINK_BOUNTIES.enrich(targets,key,runtime.fairFight,{
+  request:async url=>{
+    await bountyReserve('ff',bountySettings().ffBatchesPerMinute);
+    if(dataState.settings.monitoring.bounties===false || key!==currentFfKey())throw Error('Bounty access changed.');
+    return requestJson(url);
+  },
+  save:()=>{dataState.caches.bounties=runtime;writeDataState();}
+});
 }
 function bountyCandidates(runtime) {
-const settings = bountySettings();
-const low = Math.min(settings.minFF, settings.maxFF), high = Math.max(settings.minFF, settings.maxFF);
-return runtime.targets.map(target => {
-const estimate = runtime.fairFight[target.id] || {};
-return { ...target, estimateSource:String(estimate.source||''), fairFight:finite(estimate.fairFight), battleStats:finite(estimate.battleStats), fairFightStale:Date.now()-Number(estimate.checkedAt||0)>=BOUNTY_FF_CACHE_MS, fairFightCheckedAt:Number(estimate.checkedAt)||0, status:effectiveBountyStatus(runtime.statuses[target.id]) };
-}).filter(target => {
-if (!settings.scanFullList && target.highestReward < settings.minimumReward) return false;
-if (target.fairFight === null || target.battleStats === null) { if (!settings.includeUnknownEstimates) return false; }
-else if (target.fairFight < low || target.fairFight > high || (settings.maxBattleStats > 0 && target.battleStats > settings.maxBattleStats)) return false;
-if (target.status.state === 'Federal') return false;
-if (!settings.includeAbroad && ['Abroad', 'Traveling', 'Hiding Out'].includes(target.status.state)) return false;
-if (settings.statusFilter === 'okay' && target.status.state !== 'Okay') return false;
-if (settings.statusFilter === 'hospital' && target.status.state !== 'Hospital') return false;
-if (settings.statusFilter === 'hide-hospital' && target.status.state === 'Hospital') return false;
-return true;
-}).sort((a, b) => b.highestReward - a.highestReward || (b.fairFight || 0) - (a.fairFight || 0));
+return global.SLINK_BOUNTIES.filteredCandidates(runtime.targets,runtime.fairFight,runtime.statuses,bountySettings())
+  .map(row=>({...row,battleStats:row.bsEstimate}));
 }
 let pdaBountyTab='torn',pdaFfBoardRoot=null;
 const pdaFfBounties=global.SLINK_FF_BOUNTIES.service({
@@ -553,31 +471,8 @@ pending[record?.payout?.id || String(playerId)+(estimateOnly?':ff':'')] = { play
 const rows = Object.values(pending).sort((left, right) => Number(right.observedAt) - Number(left.observedAt)).slice(0, 500);
 dataState.caches.muggingPendingSync = Object.fromEntries(rows.map(row => [row.record?.payout?.id || String(row.playerId)+(row.estimateOnly?':ff':''), row]));
 }
-function muggingContributorReport(row, client) {
-if (row?.record?.payout) return {
-  report_id:row.record.payout.id,payout_id:row.record.payout.id,player_id:row.playerId,
-  amount:row.record.payout.amount,observed_at:row.observedAt
-};
-const record = row?.record && typeof row.record === 'object' ? row.record : {};
-const playerId = validPlayerIntelligenceId(row?.playerId ?? record.playerId ?? record.id) || 0;
-const observedAt = Math.max(0, Number(row?.observedAt ?? record.observedAt) || Date.now());
-return {
-report_id:`${client}:${playerId}:${Math.trunc(observedAt)}${row.estimateOnly?':ff':''}`,
-estimate_only:row.estimateOnly===true,
-urgent:row.mode === 'urgent',
-player_id:playerId,
-name:String(record.name || '').slice(0, 80),
-observed_at:observedAt,
-state:String(record.state ?? record.status?.state ?? '').slice(0, 40),
-description:String(record.description ?? record.status?.description ?? '').slice(0, 500),
-until:Math.max(0, Math.trunc(Number(record.until ?? record.status?.until) || 0)),
-level:Math.max(0, Number(record.level) || 0),
-bountyCount:Math.max(0, Math.trunc(Number(record.bountyCount) || 0)),
-bountyTotal:Math.max(0, Number(record.bountyTotal) || 0),
-battleStatsEstimate:record.battleStatsEstimate != null && typeof record.battleStatsEstimate !== 'boolean' && Number.isFinite(Number(record.battleStatsEstimate)) && Number(record.battleStatsEstimate) > 0 ? Number(record.battleStatsEstimate) : null,
-battle_stats_observed_at:Math.max(0,Number(record.fieldMeta?.battleStatsEstimate?.at ?? record.battleStatsCheckedAt)||0),
-fairFight:null // Observer-dependent values are not portable contributor intelligence.
-};
+function muggingContributorReport(row,client) {
+return global.SLINK_MUGGING_FF.reportForObservation(row,client);
 }
 async function syncMuggingContributorReports(force = false, immediateEstimates = false) {
 const now = Date.now();
@@ -779,34 +674,9 @@ const relation = difference === 0 ? 'same as you' : difference < 0 ? `${Math.abs
 return `<span class="badge" style="background:hsl(${hue} ${saturation}% ${lightness}%);color:#fff;border-color:rgba(255,255,255,.24);font-weight:800" title="${escapeHtml(`Level ${target} · ${relation}`)}">Level ${target}</span>`;
 }
 function muggingCache() {
-const value = dataState.caches.mugging && typeof dataState.caches.mugging === 'object'
-? dataState.caches.mugging
-: {};
-const ownStats=pdaStoredOwnBattleStats();
-return {
-updatedAt:Math.max(0, Number(value.updatedAt ?? value.generated_at) || 0),
-estimateKind:String((value.estimateKind ?? value.estimate_kind) || 'rough'),
-estimateSource:String((value.estimateSource ?? value.estimate_source) || 'cached battle-stat estimate'),
-ffCheckNotice:String(value.ffCheckNotice||''),
-userBattleStats:Math.max(0, Number(ownStats?.total) || 0),
-userLevel:Math.max(0, Math.trunc(Number(ownStats?.level) || 0)),
-pool:{
-total:Math.max(0, Number(value.pool?.total) || 0),
-estimable:Math.max(0, Number(value.pool?.estimable) || 0),
-eligible:Math.max(0, Number(value.pool?.eligible) || 0),
-excluded:value.pool?.excluded && typeof value.pool.excluded === 'object' ? value.pool.excluded : null
-},
-targets:(Array.isArray(value.targets) ? value.targets : []).map(target => ({
-...target,
-id:validPlayerIntelligenceId(target?.id ?? target?.playerId),
-level:Math.max(0, Math.trunc(Number(target?.level) || 0)),
-fairFight:finite(target?.fairFight ?? target?.fair_fight),
-battleStatsEstimate:finite(target?.battleStatsEstimate ?? target?.battle_stats_estimate),
-estimateKind:String((target?.estimateKind ?? target?.estimate_kind) || 'rough'),
-estimateSource:String((target?.estimateSource ?? target?.estimate_source) || 'cached'),
-confidence:String(target?.confidence || '')
-})).filter(target => target.id)
-};
+const own = pdaStoredOwnBattleStats();
+return global.SLINK_MUGGING_FF.normalizeCache({...dataState.caches.mugging,
+  userBattleStats:own?.total || 0,userLevel:own?.level || 0});
 }
 function muggingDeadline(controller, work) {
   let timer;
@@ -858,30 +728,14 @@ const response=await muggingRequest('/api/assignments/rough', {
 method:'POST',
 timeout:20_000,
 signal,
-body:{
-assignment_mode:options.background?'background':'manual',
-user_battle_stats:userBattleStats,
-exclude_target_ids:Array.isArray(excludeTargetIds)?[...new Set(excludeTargetIds.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100):undefined,
-verify_fair_fight:true,
-min_fair_fight:Number(settings.minFairFight) || 1,
-max_fair_fight:Number(settings.maxFairFight) || 3,
-limit:100
-}
+body:global.SLINK_MUGGING_FF.assignmentBody(settings,userBattleStats,excludeTargetIds,options.background)
 });
 await ensureEnabled();
 const candidates=Array.isArray(response?.targets)?response.targets:[];
 const checked=await muggingFairFightChecks.check(candidates,true,{signal,active:ensureEnabled});
 await ensureEnabled();
 const ownProfile=pdaStoredOwnBattleStats();
-dataState.caches.mugging = {
-...response,
-targets:global.SLINK_MUGGING_FF.applyRange(candidates,checked.scores,ownProfile?.score,Number(settings.minFairFight)||1,Number(settings.maxFairFight)||3,Math.max(1,Math.min(100,Math.trunc(Number(settings.limit)||50)))),
-ffCheckNotice:checked.keyMissing?'Save your FFScouter key in Access to check unknown targets.':checked.error||'',
-userBattleStats,
-userLevel:Math.max(0, Math.trunc(Number(ownProfile?.level) || 0)),
-ownBattleStatsCheckedAt:Math.max(0,Number(ownProfile?.checkedAt)||0),
-updatedAt:Math.max(0, Number(response?.generated_at) || Date.now())
-};
+dataState.caches.mugging = global.SLINK_MUGGING_FF.assignments(response,checked,ownProfile,userBattleStats,settings);
 schedulePdaCacheSave();
 const cache = muggingCache();
 if(checked.queued>0&&!signal.aborted)void syncMuggingContributorReports(true,options.background !== true).catch(()=>null);
@@ -1024,22 +878,13 @@ if ((force && runtime.completed) || !runtime.nextUrl || (runtime.completed && Da
 if (runtime.completed) return;
 for (let page = 0; page < BOUNTY_PAGES_PER_BATCH; page++) {
 const data = await bountyTornJson(cleanBountyNext(runtime.nextUrl) || `/v2/torn/bounties?limit=${BOUNTY_PAGE_LIMIT}&offset=${runtime.scannedRows}`);
-const rows = Array.isArray(data?.bounties) ? data.bounties : [];
-const eligible = settings.scanFullList ? rows : rows.filter(row => Number(row?.reward) >= settings.minimumReward);
-runtime.targets = mergeBountyRows(runtime.targets, eligible);
-runtime.scannedRows += rows.length; runtime.pagesFetched += 1;
-runtime.reportedTotal = Math.max(Number(data?._metadata?.total) || 0, runtime.reportedTotal || 0);
-runtime.snapshotTimestamp = Math.max(Number(data?.bounties_timestamp) || 0, runtime.snapshotTimestamp || 0);
-runtime.cacheDelaySeconds = Math.max(1, Number(data?.bounties_delay) || runtime.cacheDelaySeconds || 30);
-runtime.nextUrl = cleanBountyNext(data?._metadata?.links?.next);
-const crossed = !settings.scanFullList && rows.some(row => Number(row?.reward) < settings.minimumReward);
-const exhausted = rows.length < BOUNTY_PAGE_LIMIT || !runtime.nextUrl || (runtime.reportedTotal > 0 && runtime.scannedRows >= runtime.reportedTotal);
-runtime.stoppedAtMinimum = crossed; runtime.completed = crossed || exhausted; runtime.at = Date.now();
+global.SLINK_BOUNTIES.applyPage(runtime,data,settings,cleanBountyNext);
+runtime.at = Date.now();
 dataState.caches.bounties = runtime; writeDataState();
 if (runtime.completed) break;
 }
 await enrichBountyFairFight(runtime, runtime.targets);
-if (runtime.completed) runtime.nextRefreshAt = Math.max(Date.now() + runtime.cacheDelaySeconds * 1000, (runtime.snapshotTimestamp + runtime.cacheDelaySeconds) * 1000);
+if (runtime.completed) runtime.nextRefreshAt = global.SLINK_BOUNTIES.nextRefresh(runtime);
 runtime.at = Date.now(); dataState.caches.bounties = runtime; current.data = runtime; writeDataState();
 } catch (error) { current.error = errorMessage(error); }
 finally { current.busy = false; renderBounties(); }
@@ -1254,10 +1099,10 @@ return { reports, count:amounts.length, total, min:amounts.length ? Math.min(...
 function saveMugResult(result, active) {
 if (!active || active.phase !== 'active') return false;
 const victimId = attackPageTargetId();
-const fingerprint = `${active.warId}|${victimId}|${result.victimName.toLowerCase()}|${result.amount}`;
+const fingerprint = global.SLINK_RANKED_WAR.mugFingerprint(active,victimId,result.victimName,result.amount);
 const now = Date.now();
 for (const [key, at] of recentMugResults) if (now - at > MUG_RESULT_DEDUPE_MS) recentMugResults.delete(key);
-if (recentMugResults.has(fingerprint) || pdaMugReports().some(report => report.fingerprint === fingerprint && now - Number(report.at || 0) <= MUG_RESULT_DEDUPE_MS)) return false;
+if (recentMugResults.has(fingerprint) || pdaMugReports().some(report => report.warId === active.warId && global.SLINK_RANKED_WAR.mugFingerprint(active,report.victimId,report.victimName,report.amount) === fingerprint && now - Number(report.at || 0) <= MUG_RESULT_DEDUPE_MS)) return false;
 recentMugResults.set(fingerprint, now);
 dataState.caches.warMugReports = [...pdaMugReports(), { warId:active.warId, victimId, victimName:result.victimName, amount:result.amount, at:now, fingerprint, source:'torn_attack_result_dom' }].slice(-1_000);
 writeDataState();

@@ -64,3 +64,45 @@ await Promise.all([ctx.refreshStats(true),ctx.refreshLeveling(true),ctx.refreshW
 assert.equal(JSON.stringify(caches),saved);
 assert.equal(calls,5);
 assert.equal(scans,2);
+
+// Account for personal attacks even when this device is not the faction collector.
+load('40-war','function updateWarPersonalStats','const readPdaChain');
+load('30-dashboard-combat','function pdaMugReports','function recordMugResultNode');
+settings.monitoring.war=true;
+ctx.ensurePermissionSession=async()=>({userId:12,factionId:5});
+ctx.hasScope=scope=>scope==='slink.war';
+let personalReads=0,uploads=0;
+ctx.productRequest=async(module,path)=>{
+  if(path.endsWith('/heartbeat'))return {collectAttacks:true};
+  if(path.endsWith('/attacks'))uploads++;
+  return {};
+};
+const active=caches.war.activeWar;
+const attack={attacker:{id:12},defender:{id:18,faction:{id:8}},result:'Mugged',ended:now/1000};
+caches.warMugReports=[{warId:active.warId,victimId:18,at:now,amount:100}];
+ctx.tornJson=async path=>{
+  if(path.startsWith('/v2/user/attacks?')){
+    personalReads++;
+    return {attacks:{a:{...attack,money:100},incoming:{defender:{id:12}},old:{...attack,ended:now/1000-500}}};
+  }
+  if(path.startsWith('/v2/faction/attacks?'))return {attacks:{a:attack,b:attack}};
+  return {};
+};
+now+=30000;
+await ctx.refreshWar();
+assert.equal(personalReads,1);
+assert.equal(uploads,0);
+assert.equal(caches.warPersonalStats.attacks,1);
+assert.equal(caches.warMugReports.length,1);
+assert.equal(caches.warMugReports[0].matchedAttackId,'a');
+ctx.hasScope=()=>true;
+now+=30000;
+await ctx.refreshWar();
+assert.equal(personalReads,1);
+assert.equal(uploads,1);
+assert.equal(caches.warPersonalStats.warAttacks,2);
+const paid={...attack,id:'b',money:250};
+ctx.updateWarPersonalStats([paid,paid],active,{userId:12},true);
+assert.equal(caches.warPersonalStats.attacks,2);
+assert.equal(caches.warPersonalStats.mugTotal,350);
+assert.equal(caches.warMugReports.length,2);

@@ -100,5 +100,127 @@
     return {detectedAt, detected:currentRankedWar(payload,factionId,now), outcome:recentRankedResult(payload,factionId,now)};
   }
 
-  global.SLINK_RANKED_WAR = Object.freeze({discover, discoveryDue, phaseForStart, currentRankedWar, recentRankedResult, membersOf});
+  function emptyPersonalStats(warId) {
+    return { warId, attacks:0, warAttacks:0, mugs:0, mugTotal:0, mugMin:0, mugMax:0 };
+  }
+
+  function mugFingerprint(activeWar, victimId, victimName, amount) {
+    return `${activeWar.warId}:${Number(victimId) || String(victimName || '').trim().toLocaleLowerCase()}:${Number(amount) || 0}`;
+  }
+
+  function mugReportMatchesAttack(report, attack, activeWar, amount) {
+    if (!report || report.warId !== activeWar.warId || report.matchedAttackId || Number(report.amount) !== amount) return false;
+    const defenderId = Number(attack?.defender?.id ?? attack?.defender_id ?? 0) || 0;
+    const defenderName = String(attack?.defender?.name ?? attack?.defender_name ?? '').trim().toLocaleLowerCase();
+    const sameVictim = Number(report.victimId) > 0 && defenderId > 0
+      ? Number(report.victimId) === defenderId
+      : Boolean(defenderName && defenderName === String(report.victimName || '').trim().toLocaleLowerCase());
+    if (!sameVictim) return false;
+    const endedAt = Number(attack?.ended ?? attack?.ended_at ?? 0) * 1000;
+    return !endedAt || Math.abs(Number(report.observedAt) - endedAt) <= 10 * 60_000;
+  }
+
+  function mugAmount(attack) {
+    for (const value of [
+      attack?.money_mugged,
+      attack?.moneyMugged,
+      attack?.stealthed_money,
+      attack?.money,
+      attack?.details?.money_mugged,
+      attack?.details?.money
+    ]) {
+      const amount = Number(value);
+      if (Number.isFinite(amount) && amount > 0) return Math.floor(amount);
+    }
+    return 0;
+  }
+
+  function addPersonalAttacks(storedStats, storedSeen, activeWar, session, attacks, assumeCurrentUser = false, storedMugReports = []) {
+    const stats = storedStats?.warId === activeWar.warId ? { ...emptyPersonalStats(activeWar.warId), ...storedStats } : emptyPersonalStats(activeWar.warId);
+    const seen = new Set(storedSeen?.warId === activeWar.warId ? (storedSeen.ids || []).map(String) : []);
+    const pending = new Set(stats.pendingMugs || []);
+    const mugReports = (Array.isArray(storedMugReports) ? storedMugReports : []).filter(report => report?.warId === activeWar.warId).map(report => ({ ...report, observedAt:report.observedAt ?? report.at }));
+    for (const attack of attacks) {
+      const id = String(attack?.id ?? attack?.attack_id ?? '');
+      const attackerId = Number(attack?.attacker?.id ?? attack?.attacker_id ?? (assumeCurrentUser ? session.userId : 0));
+      const ended = Number(attack?.ended ?? attack?.ended_at) * 1000;
+      const defender = Number(attack?.defender?.id ?? attack?.defender_id);
+      if (!id || !(attackerId > 0) || attackerId !== Number(session.userId) || defender === attackerId ||
+          (ended && ended < activeWar.startedAt)) continue;
+      if (!seen.has(id)) {
+        seen.add(id);
+        stats.attacks += 1;
+        const faction = Number(attack?.defender?.faction?.id ?? attack?.defender?.faction_id ?? attack?.defender_faction_id);
+        if (attack?.is_ranked_war === true || (faction > 0 && faction === Number(activeWar.opponentFactionId ?? activeWar.opponentId))) stats.warAttacks += 1;
+        if (String(attack?.result ?? attack?.outcome ?? '').toLowerCase() === 'mugged') pending.add(id);
+      }
+      // The faction feed may omit a payout supplied later by the personal feed.
+      if (pending.has(id)) {
+        const amount = mugAmount(attack);
+        if (!amount) continue;
+        pending.delete(id);
+        const reported = mugReports.find(report => mugReportMatchesAttack(report, attack, activeWar, amount));
+        if (reported) {
+          reported.matchedAttackId = id;
+        } else {
+          stats.mugs += 1;
+          stats.mugTotal += amount;
+          if (amount > 0) {
+            stats.mugMin = stats.mugMin > 0 ? Math.min(stats.mugMin, amount) : amount;
+            stats.mugMax = Math.max(stats.mugMax, amount);
+            const victimId = Number(attack?.defender?.id ?? attack?.defender_id ?? 0) || 0;
+            const victimName = String(attack?.defender?.name ?? attack?.defender_name ?? '').trim().slice(0, 80);
+            const observedAt = (Number(attack?.ended ?? attack?.ended_at ?? 0) * 1000) || Date.now();
+            mugReports.push({
+              id:`api:${id}`,
+              warId:activeWar.warId,
+              victimId,
+              victimName,
+              amount,
+              observedAt,
+              fingerprint:mugFingerprint(activeWar, victimId, victimName, amount),
+              source:'torn_api',
+              matchedAttackId:id
+            });
+          }
+        }
+      }
+    }
+    const ids = [...seen].slice(-1000);
+    stats.pendingMugs = ids.filter(id => pending.has(id));
+    return { stats, seen:ids, mugReports:mugReports.slice(-1000) };
+  }
+
+
+  function canCollect(war, heartbeat, permitted, last, now = Date.now()) {
+    return war.phase === 'active' && Boolean(heartbeat?.collectAttacks && permitted) && now - Number(last || 0) >= 30_000;
+  }
+
+  async function readAttacks(war, request, feed, cursor = 0) {
+    const now = Math.floor(Date.now() / 1000);
+    const previous = Number(cursor) > 0 && Number(cursor) <= now ? Number(cursor) : 0;
+    const from = Math.max(now - 600, Math.floor(war.startedAt / 1000) || 0, previous - 60);
+    const payload = await request(`/v2/${feed}/attacks?from=${from}&to=${now}&limit=100&sort=desc`);
+    const rows = payload?.attacks ?? payload?.data ?? [];
+    const attacks = Array.isArray(rows) ? rows : Object.entries(rows).map(([id,row]) => ({...row,id:row?.id ?? row?.attack_id ?? id}));
+    const newest = attacks.reduce((latest,row) => {
+      const ended = Number(row?.ended ?? row?.ended_at);
+      return ended > latest && ended <= now ? ended : latest;
+    }, previous);
+    return {attacks,newest};
+  }
+
+  async function collectFaction(war, cursor, request, post) {
+    const result = await readAttacks(war, request, 'faction', cursor);
+    await post(`/api/wars/${encodeURIComponent(war.warId)}/attacks`, {
+      method:'POST', body:{opponent_faction_id:war.opponentFactionId ?? war.opponentId, attacks:result.attacks}
+    });
+    return result;
+  }
+
+  async function personalAttacks(war, request) {
+    return (await readAttacks(war, request, 'user')).attacks;
+  }
+
+  global.SLINK_RANKED_WAR = Object.freeze({emptyPersonalStats, mugFingerprint, addPersonalAttacks, canCollect, collectFaction, personalAttacks, discover, discoveryDue, phaseForStart, currentRankedWar, recentRankedResult, membersOf});
 })(globalThis);

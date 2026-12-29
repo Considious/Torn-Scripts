@@ -35,6 +35,8 @@ const context=vm.createContext({console,Date:class extends Date{static now(){ret
  clientId:async()=> 'synthetic',SLINK:{core:{storage:{get:async(key,fallback)=>structuredClone(map.get(key)??fallback),set:async(key,value)=>map.set(key,structuredClone(value))},
  permissions:{hasScope:()=>true},http:{requestJson:async(_,url,options)=>transport(JSON.parse(options.body))}},services:{permissionAccess:{ensureSession:async()=>({token:'synthetic'})}}}});
 map.set('settings',{enabled:true});
+context.global=context;
+vm.runInContext(fs.readFileSync(new URL(pda?'./src/00-mugging-ff.part':'../src/core/mugging-ff.js',import.meta.url),'utf8'),context);
 vm.runInContext(source.slice(reportStart,reportEnd)+source.slice(syncStart,syncEnd),context);
 const report=context[reportName],sync=context[pda?'syncMuggingContributorReports':'syncPending'];
 for(const value of [undefined,null,0,-1,'',true,NaN,Infinity])assert.equal(report({playerId:42,record:{battleStatsEstimate:value}},'synthetic').battleStatsEstimate,null);

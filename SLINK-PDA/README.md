@@ -416,3 +416,9 @@ The 0.4.316 launcher loads the shared award and progress engine from src/00-meri
 Launcher 0.4.316 receives these changes through the existing stable channel. The three generated parts 00-player-daily, 00-ranked-war and 00-leveling-targets come from extension src/core. Edit the shared sources, regenerate and run test-shared-stats-war-level.mjs.
 
 Player Stats reads previous mobile caches and uses the common daily reset and faction balance formats. War rechecks discovery on schedule even when opening an empty panel and advances the phase on cached matches. Leveling requests the shared 40-target list with the same Fair Fight range, filtering and estimates. It uses the shared personal stats provider and can continue without local battle stats. PDA keeps the five-minute refresh, read-only role, mobile controls and launcher. No automated Torn actions were added.
+
+### Shared combat logic · 2026-12-29
+
+Launcher 0.4.316 continues to use the stable bundle. Target List polling and stakeouts, bounty scanning and filters, Mugging assignments and reports, and War attack tracking come from extension src/core via tools/shared-runtime.py. Regenerate the 00-*.part sources before publishing.
+
+During an active war SLINK can read the player's own attacks once per minute even when someone else is collecting faction attacks. The personal feed stays local. Faction uploads require the assigned heartbeat and faction scope. Limited keys can still display the war snapshot. The mobile adapter keeps its request budget, controls and storage. Run test-shared-stats-war-level.mjs to check permission changes, overlapping feeds and delayed payouts.

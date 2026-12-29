@@ -1,0 +1,296 @@
+(function installTargetListCore(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+  const DEFAULT_TAGS = Object.freeze(['Level', 'Mug', 'War', 'Target']);
+  const TAG_LIMIT = 16;
+  const NOTE_LIMIT = 500;
+  const STAKEOUT_DEFAULT_SECONDS = 10;
+  const STAKEOUT_MIN_SECONDS = 10;
+  const STAKEOUT_MAX_SECONDS = 3600;
+
+  function normalizeStakeoutInterval(value) {
+    return Math.max(
+      STAKEOUT_MIN_SECONDS,
+      Math.min(STAKEOUT_MAX_SECONDS, Math.trunc(Number(value) || STAKEOUT_DEFAULT_SECONDS))
+    );
+  }
+
+  function validPlayerId(value) {
+    const parsed = Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  function normalizeTag(value) {
+    const text = String(value || '').trim().replace(/\s+/g, ' ').slice(0, 32);
+    if (!text) return '';
+    const known = DEFAULT_TAGS.find(tag => tag.toLowerCase() === text.toLowerCase());
+    return known || text;
+  }
+
+  function normalizeTags(values) {
+    const tags = [];
+    const seen = new Set();
+    for (const value of Array.isArray(values) ? values : [values]) {
+      const tag = normalizeTag(value);
+      const key = tag.toLowerCase();
+      if (!tag || seen.has(key)) continue;
+      seen.add(key);
+      tags.push(tag);
+      if (tags.length >= TAG_LIMIT) break;
+    }
+    return tags;
+  }
+
+  function safeContext(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+    const result = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (!/^[a-z0-9_.-]{1,40}$/i.test(key)) continue;
+      if (['string', 'number', 'boolean'].includes(typeof item) || item === null) {
+        result[key] = typeof item === 'string' ? item.slice(0, 200) : item;
+      }
+    }
+    return result;
+  }
+
+  function normalizeSource(input = {}, now = Date.now()) {
+    const source = String(input.source || input.id || 'manual').trim().slice(0, 40) || 'manual';
+    return {
+      source,
+      label:String(input.label || source).trim().slice(0, 60) || source,
+      addedAt:Math.max(0, Number(input.addedAt) || now),
+      updatedAt:Math.max(0, Number(input.updatedAt) || now),
+      context:safeContext(input.context)
+    };
+  }
+
+  function mergeSources(existing = [], incoming = [], now = Date.now()) {
+    const bySource = new Map();
+    for (const value of Array.isArray(existing) ? existing : []) {
+      const source = normalizeSource(value, now);
+      bySource.set(source.source.toLowerCase(), source);
+    }
+    for (const value of Array.isArray(incoming) ? incoming : []) {
+      const source = normalizeSource(value, now);
+      const key = source.source.toLowerCase();
+      const previous = bySource.get(key);
+      bySource.set(key, previous ? {
+        ...previous,
+        ...source,
+        addedAt:Math.min(previous.addedAt, source.addedAt),
+        updatedAt:Math.max(previous.updatedAt, source.updatedAt),
+        context:{ ...previous.context, ...source.context }
+      } : source);
+    }
+    return [...bySource.values()].sort((a, b) => a.addedAt - b.addedAt || a.source.localeCompare(b.source));
+  }
+
+  function sourceInputs(input = {}, now = Date.now()) {
+    const sources = Array.isArray(input.sources) ? [...input.sources] : [];
+    if (input.source || !sources.length) {
+      sources.push({
+        source:input.source || 'manual',
+        label:input.sourceLabel || input.source || 'Manual',
+        context:input.sourceContext || input.context,
+        addedAt:input.sourceAddedAt || now,
+        updatedAt:now
+      });
+    }
+    return sources;
+  }
+
+  function normalizeTarget(input = {}, existing = {}) {
+    const playerId = validPlayerId(
+      input.playerId ?? input.player_id ?? input.targetId ?? input.id ??
+      existing.playerId ?? existing.id
+    );
+    if (!playerId) throw new Error('A valid Torn player ID is required.');
+    const now = Math.max(0, Number(input.updatedAt) || Date.now());
+    const createdAt = Math.max(0, Number(input.createdAt ?? existing.createdAt) || now);
+    return {
+      playerId,
+      id:playerId,
+      name:String(input.name ?? existing.name ?? `Player ${playerId}`).trim().slice(0, 80) || `Player ${playerId}`,
+      tags:normalizeTags(input.tags ?? existing.tags ?? ['Target']),
+      description:String(input.description ?? input.notes ?? existing.description ?? '').trim().slice(0, NOTE_LIMIT),
+      stakeout:Object.hasOwn(input, 'stakeout') ? input.stakeout === true : existing.stakeout === true,
+      stakeoutIntervalSeconds:normalizeStakeoutInterval(
+        input.stakeoutIntervalSeconds ?? input.stakeout_interval_seconds ??
+        existing.stakeoutIntervalSeconds
+      ),
+      createdAt,
+      updatedAt:Math.max(createdAt, now),
+      sources:mergeSources(existing.sources, sourceInputs(input, now), now)
+    };
+  }
+
+  function mergeTarget(existing = null, incoming = {}) {
+    if (!existing) return normalizeTarget(incoming);
+    const previous = normalizeTarget(existing);
+    const next = normalizeTarget(incoming, previous);
+    const hasOwn = key => Object.prototype.hasOwnProperty.call(incoming, key);
+    return {
+      ...previous,
+      playerId:next.playerId,
+      id:next.playerId,
+      name:next.name !== `Player ${next.playerId}` || !previous.name ? next.name : previous.name,
+      tags:normalizeTags([...previous.tags, ...next.tags]),
+      description:hasOwn('description') || hasOwn('notes') ? next.description : previous.description,
+      stakeout:next.stakeout,
+      stakeoutIntervalSeconds:next.stakeoutIntervalSeconds,
+      createdAt:Math.min(previous.createdAt, next.createdAt),
+      updatedAt:Math.max(previous.updatedAt, next.updatedAt),
+      sources:mergeSources(previous.sources, next.sources, next.updatedAt)
+    };
+  }
+
+  function updateTarget(existing, patch = {}) {
+    if (!existing) throw new Error('The saved target was not found.');
+    const merged = mergeTarget(existing, patch);
+    if (Object.prototype.hasOwnProperty.call(patch, 'tags')) {
+      merged.tags = normalizeTags(patch.tags);
+    }
+    if (!merged.tags.length) merged.tags = ['Target'];
+    return merged;
+  }
+
+  function enrichTarget(target, intelligence = null, observerContext = {}) {
+    const record = intelligence && typeof intelligence === 'object' ? intelligence : null;
+    return {
+      ...normalizeTarget(target),
+      intelligence:record,
+      status:record?.status || null,
+      lastChecked:Math.max(0, Number(record?.checkedAt || record?.observedAt) || 0),
+      lastSeenMugged:Math.max(0, Number(record?.lastSeenMugged) || 0),
+      bountyCount:Math.max(0, Math.trunc(Number(record?.bountyCount) || 0)),
+      bountyTotal:Math.max(0, Number(record?.bountyTotal) || 0),
+      fairFight:SLINK.core.playerIntelligence.contextualFairFight(record, observerContext),
+      battleStatsEstimate:record?.battleStatsEstimate != null && Number.isFinite(Number(record.battleStatsEstimate)) ? Number(record.battleStatsEstimate) : null
+    };
+  }
+
+  const DEFAULT_INTERVAL_MINUTES = 10;
+  const MIN_INTERVAL_MINUTES = 1;
+  const MAX_INTERVAL_MINUTES = 1440;
+  function normalizePollingSettings(value = {}) {
+    return {
+      enabled:value.enabled === true,
+      intervalMinutes:Math.max(
+        MIN_INTERVAL_MINUTES,
+        Math.min(MAX_INTERVAL_MINUTES, Math.trunc(Number(value.intervalMinutes) || DEFAULT_INTERVAL_MINUTES))
+      ),
+      mugOnly:value.mugOnly === true,
+      revision:Math.max(0, Number(value.revision) || 0)
+    };
+  }
+
+  function normalizePollingRuntime(value = {}) {
+    const schedule = value.schedule && typeof value.schedule === 'object' && !Array.isArray(value.schedule)
+      ? value.schedule
+      : {};
+    return {
+      revision:Math.max(0, Number(value.revision) || 0),
+      schedule,
+      lastRunAt:Math.max(0, Number(value.lastRunAt) || 0),
+      lastPlanned:Math.max(0, Math.trunc(Number(value.lastPlanned) || 0)),
+      lastProcessed:Math.max(0, Math.trunc(Number(value.lastProcessed) || 0)),
+      lastApiFetched:Math.max(0, Math.trunc(Number(value.lastApiFetched) || 0)),
+      lastSkipped:Math.max(0, Math.trunc(Number(value.lastSkipped) || 0)),
+      lastError:String(value.lastError || '').slice(0, 500)
+    };
+  }
+
+  function eligibleTargets(entries, settings) {
+    return Object.values(entries)
+      .map(target => normalizeTarget(target))
+      .filter(target => !target.stakeout)
+      .filter(target => !settings.mugOnly || target.tags.some(tag => String(tag).toLowerCase() === 'mug'))
+      .sort((left, right) => left.playerId - right.playerId);
+  }
+
+  function seedSchedule(runtime, targets, settings, now = Date.now(), changes = {}) {
+    const targetIds = new Set(targets.map(target => String(target.playerId)));
+    for (const id of Object.keys(runtime.schedule)) {
+      if (!targetIds.has(id)) { delete runtime.schedule[id]; changes.value = true; }
+    }
+    if (runtime.revision !== settings.revision) {
+      runtime.schedule = {};
+      changes.value = true;
+      runtime.revision = settings.revision;
+    }
+    const intervalMs = settings.intervalMinutes * 60_000;
+    const spacingMs = targets.length ? intervalMs / targets.length : intervalMs;
+    targets.forEach((target, index) => {
+      const id = String(target.playerId);
+      const due = Number(runtime.schedule[id]);
+      if (!Number.isFinite(due) || due <= 0) {
+        changes.value = true;
+        runtime.schedule[id] = Math.floor(now + index * spacingMs);
+      }
+    });
+    return runtime;
+  }
+
+  function stakeoutTargets(entries) {
+    return Object.values(entries)
+      .map(target => normalizeTarget(target))
+      .filter(target => target.stakeout)
+      .sort((left, right) =>
+        left.stakeoutIntervalSeconds - right.stakeoutIntervalSeconds ||
+        left.name.localeCompare(right.name)
+      );
+  }
+
+
+  function dueTargets(targets, runtime, now, limit) {
+    return targets.filter(target=>Number(runtime.schedule[target.playerId])<=now)
+      .sort((a,b)=>runtime.schedule[a.playerId]-runtime.schedule[b.playerId]).slice(0,limit);
+  }
+
+  function duePolls(targets, runtime, settings, now) {
+    return dueTargets(targets,runtime,now,Math.max(1,Math.ceil(targets.length/settings.intervalMinutes)));
+  }
+
+  function planStakeouts(targets, runtime, now) {
+    let changed=false;
+    const ids=new Set(targets.map(target=>String(target.playerId)));
+    for (const map of [runtime.schedule,runtime.observed]) {
+      for (const id of Object.keys(map)) if (!ids.has(id)) { delete map[id]; changed=true; }
+    }
+    targets.forEach((target,index)=>{
+      const due=Number(runtime.schedule[target.playerId]);
+      if (!Number.isFinite(due) || due<=0) {
+        runtime.schedule[target.playerId]=now+Math.min(index*1000,target.stakeoutIntervalSeconds*1000);
+        changed=true;
+      }
+    });
+    return {changed,due:dueTargets(targets,runtime,now,20)};
+  }
+
+  function nextCheck(result, now, intervalMs, stakeout=false) {
+    if (!['known-timer','fresh-cache','in-flight-cache'].includes(result.reason)) return now+intervalMs;
+    return Math.max(now+(stakeout?1000:30000),Number(result.nextCheckAt)||now+intervalMs);
+  }
+
+  global.SLINK_TARGET_LIST = Object.freeze({
+    normalizePollingSettings, normalizePollingRuntime, eligibleTargets, seedSchedule, duePolls,
+    stakeoutTargets, planStakeouts, nextCheck,
+    DEFAULT_TAGS,
+    STAKEOUT_DEFAULT_SECONDS,
+    STAKEOUT_MIN_SECONDS,
+    STAKEOUT_MAX_SECONDS,
+    enrichTarget,
+    mergeSources,
+    mergeTarget,
+    normalizeSource,
+    normalizeStakeoutInterval,
+    normalizeTag,
+    normalizeTags,
+    normalizeTarget,
+    updateTarget,
+    validPlayerId
+  });
+  SLINK?.define?.('core','targetList',global.SLINK_TARGET_LIST);
+})(globalThis);

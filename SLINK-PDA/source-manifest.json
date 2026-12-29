@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-b3a0825f2b3132e7ac89d427c61466d898db2c9e09c79dc882f92ca27aa359e1",
+  "revision": "sha256-6a12230d195397ab38c4717e2fd64ffeab9bc2831b59576666810c35874a32b9",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -17,6 +17,8 @@
     "src/00-market-watch.part",
     "src/00-player-daily.part",
     "src/00-ranked-war.part",
+    "src/00-target-list.part",
+    "src/00-bounties.part",
     "src/00-leveling-targets.part",
     "src/00-merits.part",
     "src/00-torn-components.part",

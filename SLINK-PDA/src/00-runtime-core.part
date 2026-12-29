@@ -816,7 +816,6 @@ const TARGET_STAKEOUT_MIN_SECONDS = 10;
 const TARGET_STAKEOUT_MAX_SECONDS = 3600;
 const TARGET_STAKEOUT_ALERT_LIFETIME_MS = 24 * 60 * 60_000;
 const TARGET_STAKEOUT_MAX_DUE_PER_TICK = 20;
-const BOUNTY_ACTIVE_GRACE_MS = 5 * 60_000;
 const MUGGING_INACTIVE_AFTER_MS = MODULE_INACTIVE_AFTER_MS;
 const MUGGING_CONTRIBUTION_INTERVAL_MS = 60_000;
 const MUGGING_ASSIGNMENT_REFRESH_MS = 5 * 60_000;
@@ -831,10 +830,9 @@ const PLAYER_INTELLIGENCE_TIMER_BUFFER_MS = 15_000;
 const PLAYER_INTELLIGENCE_TIMED_STATES = new Set(['Hospital', 'Jail', 'Traveling']);
 const TARGET_LIST_DEFAULT_TAGS = Object.freeze(['Level', 'Mug', 'War', 'Target']);
 const PLAYER_PROFILE_INTENT_KEY = 'slink-pda-dashboard:player-profile-intent:v1';
-const BOUNTY_FF_CACHE_MS = 7 * 86_400_000;
-const BOUNTY_PAGE_LIMIT = 100;
-const BOUNTY_PAGES_PER_BATCH = 2;
-const BOUNTY_FF_BATCH_SIZE = 205;
+const {ACTIVE_GRACE_MS:BOUNTY_ACTIVE_GRACE_MS,FF_CACHE_MS:BOUNTY_FF_CACHE_MS,
+PAGE_LIMIT:BOUNTY_PAGE_LIMIT,PAGES_PER_BATCH:BOUNTY_PAGES_PER_BATCH}=global.SLINK_BOUNTIES;
+
 const PDA_KEY_TOKEN = ['###', 'PDA-APIKEY', '###'].join('');
 const PDA_API_KEY = String('###PDA-APIKEY###').trim();
 const PDA_API_KEY_AVAILABLE = Boolean(PDA_API_KEY && PDA_API_KEY !== PDA_KEY_TOKEN);
@@ -2295,102 +2293,9 @@ nextCheckAt:playerIntelligenceRequestDecision(record, input).nextCheckAt
 playerIntelligenceInFlight.set(playerId, pending);
 return pending;
 }
-function normalizeTargetListTag(value) {
-const text = String(value || '').trim().replace(/\s+/g, ' ').slice(0, 32);
-if (!text) return '';
-return TARGET_LIST_DEFAULT_TAGS.find(tag => tag.toLowerCase() === text.toLowerCase()) || text;
-}
-function normalizeTargetListTags(values) {
-const tags = [], seen = new Set();
-for (const value of Array.isArray(values) ? values : [values]) {
-const tag = normalizeTargetListTag(value), key = tag.toLowerCase();
-if (!tag || seen.has(key)) continue;
-seen.add(key); tags.push(tag);
-if (tags.length >= 16) break;
-}
-return tags;
-}
-function targetListSafeContext(value) {
-if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-const result = {};
-for (const [key, item] of Object.entries(value)) {
-if (!/^[a-z0-9_.-]{1,40}$/i.test(key)) continue;
-if (['string', 'number', 'boolean'].includes(typeof item) || item === null) result[key] = typeof item === 'string' ? item.slice(0, 200) : item;
-}
-return result;
-}
-function normalizeTargetListSource(input = {}, now = Date.now()) {
-const source = String(input.source || input.id || 'manual').trim().slice(0, 40) || 'manual';
-return {
-source,
-label:String(input.label || source).trim().slice(0, 60) || source,
-addedAt:Math.max(0, Number(input.addedAt) || now),
-updatedAt:Math.max(0, Number(input.updatedAt) || now),
-context:targetListSafeContext(input.context)
-};
-}
-function mergeTargetListSources(existing = [], incoming = [], now = Date.now()) {
-const bySource = new Map();
-for (const value of Array.isArray(existing) ? existing : []) {
-const source = normalizeTargetListSource(value, now);
-bySource.set(source.source.toLowerCase(), source);
-}
-for (const value of Array.isArray(incoming) ? incoming : []) {
-const source = normalizeTargetListSource(value, now), key = source.source.toLowerCase(), previous = bySource.get(key);
-bySource.set(key, previous ? {
-...previous, ...source,
-addedAt:Math.min(previous.addedAt, source.addedAt),
-updatedAt:Math.max(previous.updatedAt, source.updatedAt),
-context:{ ...previous.context, ...source.context }
-} : source);
-}
-return [...bySource.values()].sort((a, b) => a.addedAt - b.addedAt || a.source.localeCompare(b.source));
-}
-function normalizePdaTarget(input = {}, existing = {}) {
-const playerId = validPlayerIntelligenceId(input.playerId ?? input.player_id ?? input.targetId ?? input.id ?? existing.playerId ?? existing.id);
-if (!playerId) throw new Error('Enter a valid Torn player ID.');
-const now = Math.max(0, Number(input.updatedAt) || Date.now());
-const sourceRows = Array.isArray(input.sources) ? [...input.sources] : [];
-if (input.source || !sourceRows.length) sourceRows.push({
-source:input.source || 'manual',
-label:input.sourceLabel || input.source || 'Manual',
-context:input.sourceContext || input.context,
-addedAt:input.sourceAddedAt || now,
-updatedAt:now
-});
-const createdAt = Math.max(0, Number(input.createdAt ?? existing.createdAt) || now);
-return {
-playerId, id:playerId,
-name:String(input.name ?? existing.name ?? `Player ${playerId}`).trim().slice(0, 80) || `Player ${playerId}`,
-tags:normalizeTargetListTags(input.tags ?? existing.tags ?? ['Target']),
-description:String(input.description ?? input.notes ?? existing.description ?? '').trim().slice(0, 500),
-stakeout:Object.hasOwn(input, 'stakeout') ? input.stakeout === true : existing.stakeout === true,
-stakeoutIntervalSeconds:Math.max(
-TARGET_STAKEOUT_MIN_SECONDS,
-Math.min(TARGET_STAKEOUT_MAX_SECONDS, Math.trunc(Number(input.stakeoutIntervalSeconds ?? existing.stakeoutIntervalSeconds) || TARGET_STAKEOUT_DEFAULT_SECONDS))
-),
-createdAt,
-updatedAt:Math.max(createdAt, now),
-sources:mergeTargetListSources(existing.sources, sourceRows, now)
-};
-}
-function mergePdaTarget(existing = null, incoming = {}) {
-if (!existing) return normalizePdaTarget(incoming);
-const previous = normalizePdaTarget(existing), next = normalizePdaTarget(incoming, previous);
-const hasOwn = key => Object.prototype.hasOwnProperty.call(incoming, key);
-return {
-...previous,
-playerId:next.playerId, id:next.playerId,
-name:next.name !== `Player ${next.playerId}` || !previous.name ? next.name : previous.name,
-tags:normalizeTargetListTags([...previous.tags, ...next.tags]),
-description:hasOwn('description') || hasOwn('notes') ? next.description : previous.description,
-stakeout:next.stakeout,
-stakeoutIntervalSeconds:next.stakeoutIntervalSeconds,
-createdAt:Math.min(previous.createdAt, next.createdAt),
-updatedAt:Math.max(previous.updatedAt, next.updatedAt),
-sources:mergeTargetListSources(previous.sources, next.sources, next.updatedAt)
-};
-}
+function normalizeTargetListTags(values) { return global.SLINK_TARGET_LIST.normalizeTags(values); }
+function normalizePdaTarget(input, existing) { return global.SLINK_TARGET_LIST.normalizeTarget(input,existing); }
+function mergePdaTarget(existing, incoming) { return global.SLINK_TARGET_LIST.mergeTarget(existing,incoming); }
 function pdaTargetListMap() {
 const stored = dataState.caches.targetList;
 if (stored && typeof stored === 'object' && !Array.isArray(stored)) return stored;
@@ -2413,48 +2318,13 @@ bountyTotal:Math.max(0, Number(intelligence?.bountyTotal) || 0)
 }).sort((a, b) => Number(b.stakeout) - Number(a.stakeout) || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name));
 }
 function targetPollingSettings() {
-const value = dataState.settings.targetListPolling && typeof dataState.settings.targetListPolling === 'object'
-? dataState.settings.targetListPolling
-: {};
-const settings = {
-enabled:value.enabled === true,
-intervalMinutes:Math.max(TARGET_POLL_MIN_MINUTES, Math.min(TARGET_POLL_MAX_MINUTES, Math.trunc(Number(value.intervalMinutes) || TARGET_POLL_DEFAULT_MINUTES))),
-mugOnly:value.mugOnly === true,
-revision:Math.max(0, Number(value.revision) || 0)
-};
-dataState.settings.targetListPolling = settings;
-return settings;
+return dataState.settings.targetListPolling = global.SLINK_TARGET_LIST.normalizePollingSettings(dataState.settings.targetListPolling || {});
 }
 function targetPollingRuntime() {
-const value = dataState.caches.targetPolling && typeof dataState.caches.targetPolling === 'object'
-? dataState.caches.targetPolling
-: {};
-const runtime = {
-revision:Math.max(0, Number(value.revision) || 0),
-schedule:value.schedule && typeof value.schedule === 'object' && !Array.isArray(value.schedule) ? value.schedule : {},
-lastRunAt:Math.max(0, Number(value.lastRunAt) || 0),
-lastPlanned:Math.max(0, Math.trunc(Number(value.lastPlanned) || 0)),
-lastProcessed:Math.max(0, Math.trunc(Number(value.lastProcessed) || 0)),
-lastApiFetched:Math.max(0, Math.trunc(Number(value.lastApiFetched) || 0)),
-lastSkipped:Math.max(0, Math.trunc(Number(value.lastSkipped) || 0)),
-lastError:String(value.lastError || '').slice(0, 500)
-};
-dataState.caches.targetPolling = runtime;
-return runtime;
+return dataState.caches.targetPolling = global.SLINK_TARGET_LIST.normalizePollingRuntime(dataState.caches.targetPolling || {});
 }
 function targetPollingEligible(settings = targetPollingSettings()) {
-return pdaTargetListEntries()
-.filter(target => !target.stakeout)
-.filter(target => !settings.mugOnly || target.tags.some(tag => String(tag).toLowerCase() === 'mug'))
-.sort((left, right) => left.playerId - right.playerId);
-}
-function seedTargetPolling(runtime, targets, settings, now = Date.now(), changes = {}) {
-const ids = new Set(targets.map(target => String(target.playerId)));
-for (const id of Object.keys(runtime.schedule)) if (!ids.has(id)) { delete runtime.schedule[id]; changes.value=true; }
-if (runtime.revision !== settings.revision) {runtime.schedule={};runtime.revision=settings.revision;changes.value=true;}
-const intervalMs=settings.intervalMinutes*60_000,spacingMs=targets.length?intervalMs/targets.length:intervalMs;
-targets.forEach((target,index)=>{const id=String(target.playerId);if(!Number.isFinite(Number(runtime.schedule[id]))||Number(runtime.schedule[id])<=0){runtime.schedule[id]=Math.floor(now+index*spacingMs);changes.value=true;}});
-return runtime;
+return global.SLINK_TARGET_LIST.eligibleTargets(pdaTargetListMap(),settings);
 }
 async function runTargetPolling(now = Date.now()) {
 if(dataState.settings.monitoring['target-list']===false)return;
@@ -2465,16 +2335,16 @@ targetPollingBusy=true;
 beginPdaCacheBatch();
 try {
 const runtime=targetPollingRuntime(),targets=targetPollingEligible(settings),changes={};
-seedTargetPolling(runtime,targets,settings,now,changes);
-const intervalMs=settings.intervalMinutes*60_000,perMinute=Math.max(1,Math.ceil(targets.length/settings.intervalMinutes));
-const due=targets.filter(target=>Number(runtime.schedule[String(target.playerId)])<=now).sort((a,b)=>Number(runtime.schedule[String(a.playerId)])-Number(runtime.schedule[String(b.playerId)])).slice(0,perMinute);
+global.SLINK_TARGET_LIST.seedSchedule(runtime,targets,settings,now,changes);
+const intervalMs=settings.intervalMinutes*60_000;
+const due=global.SLINK_TARGET_LIST.duePolls(targets,runtime,settings,now);
 if(!due.length){if(changes.value)schedulePdaCacheSave();return;}
 let processed=0,apiFetched=0,skipped=0,lastError='';
 for(const target of due){if(dataState.settings.monitoring['target-list']===false||!pdaPlayerBasicActive())break;const id=String(target.playerId);try{
 const result=await refreshPlayerIntelligence({playerId:target.playerId,maxAgeMs:intervalMs,owner:'polling',adaptive:true,background:true});
 if(result.reason==='inactive')break;
 processed++;if(result.fetched)apiFetched++;else skipped++;
-runtime.schedule[id]=result.reason==='known-timer'||result.reason==='fresh-cache'?Math.max(now+30_000,Number(result.nextCheckAt)||now+intervalMs):now+intervalMs;
+runtime.schedule[id]=global.SLINK_TARGET_LIST.nextCheck(result,now,intervalMs);
 }catch(error){processed++;lastError=errorMessage(error);runtime.schedule[id]=now+60_000;}}
 Object.assign(runtime,{lastRunAt:now,lastPlanned:due.length,lastProcessed:processed,lastApiFetched:apiFetched,lastSkipped:skipped,lastError});
 schedulePdaCacheSave();
@@ -2498,9 +2368,7 @@ dataState.caches.targetStakeout = runtime;
 return runtime;
 }
 function targetStakeoutTargets() {
-return pdaTargetListEntries()
-.filter(target => target.stakeout)
-.sort((left, right) => left.stakeoutIntervalSeconds - right.stakeoutIntervalSeconds || left.name.localeCompare(right.name));
+return global.SLINK_TARGET_LIST.stakeoutTargets(pdaTargetListMap());
 }
 function targetStakeoutAlertCache() {
 const value = dataState.caches.targetStakeoutAlerts && typeof dataState.caches.targetStakeoutAlerts === 'object'
@@ -2590,14 +2458,11 @@ if (!pdaPlayerBasicActive() || !hasScope(TARGET_LIST_SCOPE) || targetStakeoutBus
 targetStakeoutBusy=true;
 beginPdaCacheBatch();
 try {
-const runtime=targetStakeoutRuntime(),targets=targetStakeoutTargets(),ids=new Set(targets.map(target=>String(target.playerId)));
-let changed=false;
-for(const id of Object.keys(runtime.schedule))if(!ids.has(id)){delete runtime.schedule[id];changed=true;}
-for(const id of Object.keys(runtime.observed))if(!ids.has(id)){delete runtime.observed[id];changed=true;}
-targets.forEach((target,index)=>{const id=String(target.playerId);if(!Number.isFinite(Number(runtime.schedule[id]))||Number(runtime.schedule[id])<=0){runtime.schedule[id]=now+Math.min(index*1000,target.stakeoutIntervalSeconds*1000);changed=true;}});
+const runtime=targetStakeoutRuntime(),targets=targetStakeoutTargets();
+const {due,changed:planChanged}=global.SLINK_TARGET_LIST.planStakeouts(targets,runtime,now);
+let changed=planChanged;
 const cache=targetStakeoutAlertCache();let alertsChanged=false;
 for(const [id,alert]of Object.entries(cache))if(Number(alert?.expiresAt)<=now){delete cache[id];changed=alertsChanged=true;}
-const due=targets.filter(target=>Number(runtime.schedule[String(target.playerId)])<=now).sort((a,b)=>Number(runtime.schedule[String(a.playerId)])-Number(runtime.schedule[String(b.playerId)])).slice(0,TARGET_STAKEOUT_MAX_DUE_PER_TICK);
 if(!due.length){
 if(alertsChanged||Object.keys(cache).length){
 const before=JSON.stringify(dataState.caches.alertNotificationIds);
@@ -2616,7 +2481,7 @@ try{const result=await refreshPlayerIntelligence({playerId:target.playerId,maxAg
 if(result.reason==='inactive')break;
 processed++;if(result.fetched)apiFetched++;else skipped++;
 generated.push(...collectTargetStakeoutChanges(target,runtime,result.record,now));
-runtime.schedule[id]=result.reason==='known-timer'||result.reason==='fresh-cache'?Math.max(now+1000,Number(result.nextCheckAt)||now+intervalMs):now+intervalMs;
+runtime.schedule[id]=global.SLINK_TARGET_LIST.nextCheck(result,now,intervalMs,true);
 }catch(error){processed++;lastError=errorMessage(error);runtime.schedule[id]=now+Math.max(10000,intervalMs);}}
 generated.forEach(alert=>{cache[alert.id]=alert;});
 Object.assign(runtime,{lastRunAt:now,lastProcessed:processed,lastApiFetched:apiFetched,lastSkipped:skipped,lastError});

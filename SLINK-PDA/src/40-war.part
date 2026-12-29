@@ -41,24 +41,15 @@ const chain = panelStats?.chain?.current ? `${number(panelStats.chain.current)}$
 const itemRequestCount = armoryOfficer && Array.isArray(snapshot.itemRequests) ? snapshot.itemRequests.length : 0;
 root.innerHTML = `${warRetalControls()}<div class="grid"><article class="card full"><div class="card-head"><div><h2>${escapeHtml(active.opponentName)}</h2><span class="muted">${active.phase === 'active' ? 'Ranked war active' : `Assigned · starts ${new Date(active.start * 1000).toLocaleString()}`}</span></div><span class="badge ${officer ? 'ready' : ''}">${officer ? 'Officer' : 'Member'}</span></div><nav class="war-tabs">${allowedTabs.map(name => `<button type="button" data-action="select-war-tab" data-war-tab="${name}" aria-selected="${tab === name}">${name[0].toUpperCase()}${name.slice(1)}${name === 'armory' && itemRequestCount ? `<span class="nav-count">${itemRequestCount > 99 ? '99+' : itemRequestCount}</span>` : ''}</button>`).join('')}</nav>${tab === 'armory' ? '' : `<div class="stats"><div class="stat"><strong>${number(panelStats.attacks || 0)}</strong><span>Attacks</span></div><div class="stat"><strong>${number(panelStats.warAttacks || 0)}${Number(snapshot?.config?.insideHitCap) ? `/${number(snapshot.config.insideHitCap)}` : ''}</strong><span>War / cap</span></div><div class="stat"><strong>${number(mugStats.count)}</strong><span>Mugs</span></div><div class="stat"><strong>${chain}</strong><span>Chain</span></div></div><article class="mug-report"><div><strong>Mug report</strong><span>${mugStats.count ? `${number(mugStats.count)} mugs · ${money(mugStats.total)} total · ${money(mugStats.average)} average · ${money(mugStats.min)} min · ${money(mugStats.max)} max` : 'No completed war mugs captured on this device yet.'}</span></div><button type="button" data-action="copy-war-mug-report" ${mugStats.count ? '' : 'disabled'}>Copy report</button></article>${warItemRequests(snapshot)}${warRetalCards(snapshot, active)}`}<div class="module-toolbar"><span>Updated ${relativeTime(current.data.at)} · ${members.length} ranked-war opponents${current.busy ? ' · refreshing…' : ''}</span></div>${current.error ? moduleMessage(current.error, 'error') : ''}<div class="war-tab-body">${tabBody}</div></article></div>`;
 }
-function warAttackRows(payload) {
-const source = payload?.attacks ?? payload?.data ?? [];
-return Array.isArray(source) ? source : Object.values(source || {});
-}
-function updateWarPersonalStats(attacks, active, session) {
-if (!Array.isArray(attacks) || !attacks.length) return;
-const cache = dataState.caches.warPersonalStats?.warId === active.warId ? dataState.caches.warPersonalStats : { warId:active.warId, attacks:0, warAttacks:0, seen:[] };
-const seen = new Set(cache.seen || []);
-for (const attack of attacks) {
-const attackId = String(attack?.id ?? attack?.attack_id ?? '');
-const attackerId = Number(attack?.attacker?.id ?? attack?.attacker_id) || 0;
-if (!attackId || seen.has(attackId) || attackerId !== Number(session.userId)) continue;
-seen.add(attackId); cache.attacks += 1;
-const factionId = Number(attack?.defender?.faction?.id ?? attack?.defender?.faction_id ?? attack?.defender_faction_id) || 0;
-if (attack?.is_ranked_war === true || factionId === Number(active.opponentId)) cache.warAttacks += 1;
-}
-cache.seen = [...seen].slice(-1000);
-dataState.caches.warPersonalStats = cache;
+function updateWarPersonalStats(attacks, active, session, personalFeed = false) {
+const cache = dataState.caches.warPersonalStats;
+const mugs = mugStatsForWar(active.warId);
+const stats = { ...(cache?.warId === active.warId ? cache : {}), warId:active.warId,
+  mugs:mugs.count, mugTotal:mugs.total, mugMin:mugs.min, mugMax:mugs.max };
+const result = global.SLINK_RANKED_WAR.addPersonalAttacks(stats,{warId:cache?.warId,ids:cache?.seen},active,session,attacks,personalFeed,mugs.reports);
+dataState.caches.warPersonalStats = {...result.stats, seen:result.seen};
+const others = pdaMugReports().filter(row => row.warId !== active.warId);
+dataState.caches.warMugReports = others.concat(result.mugReports.map(row => ({...row, at:row.observedAt}))).slice(-1000);
 }
 const readPdaChain = global.SLINK_CHAIN_WATCHER.createRead();
 function fetchPdaWarChain() {
@@ -106,15 +97,30 @@ await runMonitoredPdaRequest('war',productRequest,'war', `/api/wars/${encodeURIC
 dataState.settings.war.lastStatusAt = Date.now();
 }
 }
-if (heartbeat?.collectAttacks && hasScope('slink.war.faction') && Date.now() - Number(dataState.settings.war.lastAttackAt || 0) >= 30_000) {
-const now = Math.floor(Date.now() / 1000);
-const from = Math.max(now - 600, Number(dataState.settings.war.lastAttackEnded || 0) - 60);
-const response = await runMonitoredPdaRequest('war',tornJson,`/v2/faction/attacks?from=${from}&to=${now}&limit=100&sort=desc`, 'SLINK PDA War attack collection');
-const attacks = warAttackRows(response);
-await runMonitoredPdaRequest('war',productRequest,'war', `/api/wars/${encodeURIComponent(activeWar.warId)}/attacks`, { method:'POST', body:{ ...body, attacks } });
+const key = currentApiKey();
+const enabled = () => currentApiKey() === key && dataState.settings.monitoring.war !== false && hasScope('slink.war');
+const settings = dataState.settings.war;
+if (ranked.canCollect(activeWar,heartbeat,hasScope('slink.war.faction'),settings.lastAttackAt)) {
+const {attacks,newest} = await ranked.collectFaction(activeWar, settings.lastAttackEnded,
+  path => runMonitoredPdaRequest('war',tornJson,path,'SLINK PDA War attack collection',{apiKey:key,active:enabled}),
+  (path,options) => {
+    if (!enabled() || !hasScope('slink.war.faction')) throw new Error('War collection permission changed.');
+    return runMonitoredPdaRequest('war',productRequest,'war',path,options);
+  });
+if (!enabled()) return;
 updateWarPersonalStats(attacks, activeWar, session);
-dataState.settings.war.lastAttackAt = Date.now();
-dataState.settings.war.lastAttackEnded = attacks.reduce((maximum, attack) => Math.max(maximum, Number(attack?.ended ?? attack?.ended_at) || 0), Number(dataState.settings.war.lastAttackEnded) || 0);
+settings.lastAttackAt = Date.now();
+settings.lastAttackEnded = newest;
+}
+const attempt = dataState.caches.warPersonalAttempt;
+if (session.userId > 0 && enabled() && (attempt?.warId !== activeWar.warId || Date.now() - attempt.at >= 60_000)) {
+dataState.caches.warPersonalAttempt = {warId:activeWar.warId,at:Date.now()};
+let personal;
+try {
+personal = await ranked.personalAttacks(activeWar,path => runMonitoredPdaRequest('war',tornJson,path,'SLINK PDA personal War attacks',{apiKey:key,active:enabled}));
+} catch { /* Limited keys can still use the faction snapshot. */ }
+if (!enabled()) return;
+if (personal) updateWarPersonalStats(personal, activeWar, session, true);
 }
 }
 const query = new URLSearchParams({ opponent_faction_id:String(activeWar.opponentId), mode:String(dataState.settings.war.mode || 'war'), idle_minutes:String(dataState.settings.war.idleMinutes || 5) });

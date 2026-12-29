@@ -80,5 +80,94 @@
    Promise.resolve(promise).then(resolve,reject).finally(()=>signal.removeEventListener('abort',abort));
   });
  }
- global.SLINK_MUGGING_FF=Object.freeze({positive,publicEstimate,applyRange,create});
+  function reportForObservation(row, client) {
+    const payout = row.payout ?? row.record?.payout;
+    if (payout) return {
+      report_id:payout.id, payout_id:payout.id, player_id:row.playerId,
+      amount:payout.amount, observed_at:row.observedAt
+    };
+    const record = row?.record && typeof row.record === 'object' ? row.record : {};
+    const playerId = Math.max(0, Math.trunc(Number(row?.playerId ?? record.playerId ?? record.id) || 0));
+    const observedAt = Math.max(0, Number(row?.observedAt ?? record.observedAt) || Date.now());
+    return {
+      report_id:`${client}:${playerId}:${Math.trunc(observedAt)}${row.estimateOnly?':ff':''}`,
+      estimate_only:row.estimateOnly===true,
+      urgent:row.mode === 'urgent',
+      player_id:playerId,
+      name:String(record.name || '').slice(0, 80),
+      observed_at:observedAt,
+      state:String(record.state ?? record.status?.state ?? '').slice(0, 40),
+      description:String(record.description ?? record.status?.description ?? '').slice(0, 500),
+      until:Math.max(0, Math.trunc(Number(record.until ?? record.status?.until) || 0)),
+      level:Math.max(0, Number(record.level) || 0),
+      bountyCount:Math.max(0, Math.trunc(Number(record.bountyCount) || 0)),
+      bountyTotal:Math.max(0, Number(record.bountyTotal) || 0),
+      battleStatsEstimate:record.battleStatsEstimate != null && typeof record.battleStatsEstimate !== 'boolean' && Number.isFinite(Number(record.battleStatsEstimate)) && Number(record.battleStatsEstimate) > 0 ? Number(record.battleStatsEstimate) : null,
+      battle_stats_observed_at:Math.max(0, Number(record.fieldMeta?.battleStatsEstimate?.at ?? record.battleStatsCheckedAt) || 0),
+      fairFight:null // Observer-dependent values are not portable contributor intelligence.
+    };
+  }
+
+  function normalizeCache(value = {}) {
+    return {
+      updatedAt:Math.max(0, Number(value.updatedAt ?? value.generated_at) || 0),
+      estimateKind:String((value.estimateKind ?? value.estimate_kind) || 'rough'),
+      estimateSource:String((value.estimateSource ?? value.estimate_source) || 'cached battle-stat estimate'),
+      ffCheckNotice:String(value.ffCheckNotice||''),
+      userBattleStats:Math.max(0, Number(value.userBattleStats ?? value.user_battle_stats) || 0),
+      userLevel:Math.max(0, Math.trunc(Number(value.userLevel ?? value.user_level) || 0)),
+      pool:{
+        total:Math.max(0, Number(value.pool?.total) || 0),
+        estimable:Math.max(0, Number(value.pool?.estimable) || 0),
+        eligible:Math.max(0, Number(value.pool?.eligible) || 0),
+        excluded:value.pool?.excluded && typeof value.pool.excluded === 'object' ? value.pool.excluded : null
+      },
+      targets:(Array.isArray(value.targets) ? value.targets : []).map(target => ({
+        id:Math.max(0, Math.trunc(Number(target?.id ?? target?.playerId ?? target?.player_id) || 0)),
+        name:String(target?.name || '').trim(),
+        level:Math.max(0, Math.trunc(Number(target?.level) || 0)),
+        status:target?.status && typeof target.status === 'object' ? target.status : null,
+        fairFight:positive(target?.fairFight ?? target?.fair_fight),
+        roughFairFight:positive(target?.roughFairFight ?? target?.rough_fair_fight),
+        battleStatsEstimate:positive(target?.battleStatsEstimate ?? target?.battle_stats_estimate ?? target?.battleStats),
+        battleStatsCheckedAt:Math.max(0, Number(target?.battleStatsCheckedAt ?? target?.battle_stats_checked_at) || 0),
+        estimateKind:String((target?.estimateKind ?? target?.estimate_kind) || 'rough'),
+        estimateSource:String((target?.estimateSource ?? target?.estimate_source) || 'cached'),
+        confidence:String(target?.confidence || ''),
+        priorityMultiplier:Math.max(0, Number(target?.priorityMultiplier ?? target?.priority_multiplier) || 0),
+        mugCount7d:Math.max(0, Number(target?.mugCount7d ?? target?.mug_count_7d) || 0),
+        mugCount30d:Math.max(0, Number(target?.mugCount30d ?? target?.mug_count_30d) || 0),
+        mugValueAverage:Math.max(0, Number(target?.mugValueAverage ?? target?.mug_value_average) || 0)
+      })).filter(target => target.id > 0)
+    };
+  }
+
+
+  function assignmentOptions(settings) {
+    const a = positive(settings.minFairFight) || 1;
+    const b = positive(settings.maxFairFight) || 3;
+    return {min:Math.min(a,b),max:Math.max(a,b),limit:Math.max(1,Math.min(100,Math.trunc(Number(settings.limit)||50)))};
+  }
+
+  function assignmentBody(settings,userBattleStats,excludeTargetIds,background) {
+    const {min,max} = assignmentOptions(settings);
+    const ids = Array.isArray(excludeTargetIds)
+      ? [...new Set(excludeTargetIds.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,100)
+      : undefined;
+    return {assignment_mode:background?'background':'manual',user_battle_stats:userBattleStats,
+      exclude_target_ids:ids,verify_fair_fight:true,min_fair_fight:min,max_fair_fight:max,limit:100};
+  }
+
+  function assignments(response,checked,ownProfile,userBattleStats,settings) {
+    const {min,max,limit} = assignmentOptions(settings);
+    const candidates = Array.isArray(response?.targets) ? response.targets : [];
+    return normalizeCache({
+      ...response,updatedAt:Number(response?.generated_at)||Date.now(),
+      targets:applyRange(candidates,checked.scores,ownProfile?.score,min,max,limit),
+      ffCheckNotice:checked.keyMissing?'Save your FFScouter key in Access to check unknown targets.':checked.error||'',
+      userBattleStats,userLevel:ownProfile?.level
+    });
+  }
+
+ global.SLINK_MUGGING_FF=Object.freeze({positive,publicEstimate,applyRange,create,normalizeCache,assignmentBody,assignments,reportForObservation});
 })(globalThis);

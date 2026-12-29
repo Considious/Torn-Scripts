@@ -1,0 +1,262 @@
+(function installBounties(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+  const ACTIVE_GRACE_MS = 5 * 60 * 1000;
+  const FF_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+  const MAX_FF_TARGETS = 205;
+
+  function clamp(value, minimum, maximum, fallback = minimum) {
+    const parsed = Number(value);
+    return Math.min(maximum, Math.max(minimum, Number.isFinite(parsed) ? parsed : fallback));
+  }
+
+  function defaultSettings() {
+    return {
+      enabled:false,
+      minimumReward:300_000,
+      scanFullList:false,
+      minFF:1,
+      maxFF:3,
+      maxBattleStats:0,
+      includeUnknownEstimates:false,
+      includeAbroad:false,
+      statusFilter:'hide-hospital',
+      tornCallsPerMinute:20,
+      ffBatchesPerMinute:5,
+      tornKey:'',
+      ffKey:''
+    };
+  }
+
+  function normalizeSettings(value = {}) {
+    const source = value && typeof value === 'object' ? value : {};
+    const statusFilter = ['all', 'okay', 'hospital', 'hide-hospital'].includes(String(source.statusFilter))
+      ? String(source.statusFilter)
+      : 'hide-hospital';
+    return {
+      enabled:source.enabled === true,
+      minimumReward:Math.max(1, Math.trunc(Number(source.minimumReward) || 300_000)),
+      scanFullList:source.scanFullList === true,
+      minFF:clamp(source.minFF, 1, 3, 1),
+      maxFF:clamp(source.maxFF, 1, 3, 3),
+      maxBattleStats:Math.max(0, Math.trunc(Number(source.maxBattleStats) || 0)),
+      includeUnknownEstimates:source.includeUnknownEstimates === true,
+      includeAbroad:source.includeAbroad === true,
+      statusFilter,
+      tornCallsPerMinute:Math.trunc(clamp(source.tornCallsPerMinute, 1, 20, 20)),
+      ffBatchesPerMinute:Math.trunc(clamp(source.ffBatchesPerMinute, 1, 20, 5)),
+      tornKey:String(source.tornKey || '').trim(),
+      ffKey:String(source.ffKey || '').trim()
+    };
+  }
+
+  function validTargetId(value) {
+    if (typeof value !== 'number' && typeof value !== 'string') return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  function mergeTargets(existing = [], rows = []) {
+    const targets = new Map();
+    for (const target of Array.isArray(existing) ? existing : []) {
+      const id = validTargetId(target?.id ?? target?.target_id);
+      if (!id) continue;
+      targets.set(id, {
+        id,
+        name:String(target.name || target.target_name || `Player ${id}`).slice(0, 80),
+        level:Math.max(0, Number(target.level ?? target.target_level) || 0),
+        highestReward:Math.max(0, Number(target.highestReward ?? target.reward) || 0),
+        highestQuantity:Math.max(0, Number(target.highestQuantity ?? target.quantity) || 0),
+        apiRows:Math.max(0, Number(target.apiRows) || 0),
+        validUntil:Math.max(0, Number(target.validUntil ?? target.valid_until) || 0)
+      });
+    }
+    for (const row of Array.isArray(rows) ? rows : []) {
+      const id = validTargetId(row?.target_id ?? row?.id);
+      const reward = Math.max(0, Number(row?.reward) || 0);
+      if (!id || reward <= 0) continue;
+      const quantity = Math.max(1, Number(row?.quantity) || 1);
+      const previous = targets.get(id);
+      if (!previous) {
+        targets.set(id, {
+          id,
+          name:String(row?.target_name || row?.name || `Player ${id}`).slice(0, 80),
+          level:Math.max(0, Number(row?.target_level ?? row?.level) || 0),
+          highestReward:reward,
+          highestQuantity:quantity,
+          apiRows:1,
+          validUntil:Math.max(0, Number(row?.valid_until) || 0)
+        });
+        continue;
+      }
+      previous.apiRows += 1;
+      if (reward > previous.highestReward) {
+        previous.highestReward = reward;
+        previous.highestQuantity = quantity;
+      } else if (reward === previous.highestReward) {
+        previous.highestQuantity += quantity;
+      }
+      previous.validUntil = Math.max(previous.validUntil, Number(row?.valid_until) || 0);
+      if (!previous.name && row?.target_name) previous.name = String(row.target_name).slice(0, 80);
+      if (!previous.level && row?.target_level) previous.level = Math.max(0, Number(row.target_level) || 0);
+    }
+    return [...targets.values()].sort((left, right) => right.highestReward - left.highestReward || left.id - right.id);
+  }
+
+  function normalizeState(value) {
+    const lower = String(value || '').trim().toLowerCase();
+    if (!lower) return 'Unknown';
+    if (lower.includes('hospital')) return 'Hospital';
+    if (lower.includes('federal')) return 'Federal';
+    if (lower.includes('jail')) return 'Jail';
+    if (lower.includes('hiding')) return 'Hiding Out';
+    if (lower.includes('travel') || lower.includes('flying')) return 'Traveling';
+    if (lower.includes('abroad')) return 'Abroad';
+    if (lower === 'okay' || lower === 'ok') return 'Okay';
+    return String(value).trim().slice(0, 40) || 'Unknown';
+  }
+
+  function effectiveStatus(record, now = Date.now()) {
+    const state = normalizeState(record?.state);
+    const until = Math.max(0, Number(record?.until) || 0);
+    if (['Hospital','Jail','Traveling'].includes(state) && until > 0 && until * 1000 <= now) {
+      return { state:'Okay', label:'Presumed Okay', until:0, presumed:true, source:String(record?.source || '') };
+    }
+    return { state, label:state, until, presumed:false, source:String(record?.source || '') };
+  }
+
+  function isAbroadState(state) {
+    return ['Abroad', 'Traveling', 'Hiding Out'].includes(normalizeState(state));
+  }
+
+  function filteredCandidates(targets, fairFightCache = {}, statusCache = {}, inputSettings = {}, now = Date.now()) {
+    const settings = normalizeSettings(inputSettings);
+    const minimumFF = Math.min(settings.minFF, settings.maxFF);
+    const maximumFF = Math.max(settings.minFF, settings.maxFF);
+    return (Array.isArray(targets) ? targets : []).map(target => {
+      const id = validTargetId(target?.id ?? target?.target_id);
+      if (!id) return null;
+      const estimate = fairFightCache[String(id)] || {};
+      const fairFight = Number(estimate.fairFight);
+      const bsEstimate = Number(estimate.bsEstimate ?? estimate.battleStats);
+      const hasEstimate = Number.isFinite(fairFight) && fairFight > 0 && Number.isFinite(bsEstimate) && bsEstimate > 0;
+      const status = effectiveStatus(statusCache[String(id)], now);
+      return {
+        ...target,
+        id,
+        fairFight:hasEstimate ? fairFight : null,
+        bsEstimate:hasEstimate ? bsEstimate : null,
+        estimateSource:String(estimate.source || ''),
+        estimateCheckedAt:Number(estimate.checkedAt) || 0,
+        fairFightCheckedAt:Number(estimate.checkedAt) || 0,
+        fairFightStale:now - Number(estimate.checkedAt || 0) >= FF_CACHE_MS,
+        status
+      };
+    }).filter(target => {
+      if (!target) return false;
+      if (target.highestReward < settings.minimumReward && !settings.scanFullList) return false;
+      if (target.fairFight === null || target.bsEstimate === null) {
+        if (!settings.includeUnknownEstimates) return false;
+      } else {
+        if (target.fairFight < minimumFF || target.fairFight > maximumFF) return false;
+        if (settings.maxBattleStats > 0 && target.bsEstimate > settings.maxBattleStats) return false;
+      }
+      if (!settings.includeAbroad && isAbroadState(target.status.state)) return false;
+      if (settings.statusFilter === 'okay' && target.status.state !== 'Okay') return false;
+      if (settings.statusFilter === 'hospital' && target.status.state !== 'Hospital') return false;
+      if (settings.statusFilter === 'hide-hospital' && target.status.state === 'Hospital') return false;
+      return target.status.state !== 'Federal';
+    }).sort((left, right) => right.highestReward - left.highestReward || (right.fairFight || 0) - (left.fairFight || 0));
+  }
+
+  function ffRows(response) {
+    if (Array.isArray(response)) return response;
+    if (Array.isArray(response?.results)) return response.results;
+    if (Array.isArray(response?.data)) return response.data;
+    const object = response?.results || response?.data || response;
+    return object && typeof object === 'object'
+      ? Object.entries(object).map(([id, row]) => ({ player_id:Number(row?.player_id ?? row?.id ?? id), ...(row || {}) }))
+      : [];
+  }
+
+  async function enrich(targets,key,cache,{request,save}) {
+    if (!key || !targets.length) return;
+    const now = Date.now();
+    const ids = [...new Set(targets
+      .map(target => Number(target?.id))
+      .filter(id => Number.isInteger(id) && id > 0)
+      .filter(id => !cache[id]?.checkedAt || now - Number(cache[String(id)]?.checkedAt || 0) >= FF_CACHE_MS))];
+    for (let index = 0; index < ids.length; index += MAX_FF_TARGETS) {
+      const chunk = ids.slice(index, index + MAX_FF_TARGETS);
+      if (!chunk.length) continue;
+      try {
+        const url = 'https://ffscouter.com/api/v1/get-stats' +
+          `?key=${encodeURIComponent(key)}` +
+          `&targets=${encodeURIComponent(chunk.join(','))}`;
+        const response = await request(url);
+        if (response?.error) throw new Error('FFScouter unavailable.');
+        const returned = new Set();
+        for (const row of ffRows(response)) {
+          const id = Number(row?.player_id ?? row?.id);
+          if (!Number.isInteger(id) || id <= 0 || !chunk.includes(id)) continue;
+          returned.add(String(id));
+          const fairFight = Number(row?.fair_fight);
+          const bsEstimate = Number(row?.bs_estimate);
+          // An incomplete primary response cannot make an old estimate fresh.
+          if (!row.backup && (!(fairFight > 0) || !(bsEstimate > 0)) && cache[id]?.fairFight > 0) continue;
+          cache[id] = {
+            fairFight:Number.isFinite(fairFight) && fairFight > 0 ? fairFight : null,
+            bsEstimate:Number.isFinite(bsEstimate) && bsEstimate > 0 ? bsEstimate : null,
+            source:String(row?.source || 'FFScouter').slice(0, 100),
+            checkedAt:row?.backup?Number(row.last_updated)*1000:now
+          };
+        }
+        for (const id of chunk) {
+          if (!returned.has(String(id)) && !cache[id]) cache[id] = { fairFight:null, bsEstimate:null, source:'FFScouter', checkedAt:now };
+        }
+        await save(cache);
+      } catch { break; /* Continue the bounty scan with known or unknown estimates. */ }
+    }
+  }
+
+  const PAGE_LIMIT = 100;
+  const PAGES_PER_BATCH = 2;
+  function applyPage(runtime,data,settings,cleanNext) {
+    if (!Array.isArray(data?.bounties)) throw Error('Torn returned no bounty list.');
+    const rows = data.bounties;
+    const eligible = settings.scanFullList ? rows : rows.filter(row=>Number(row?.reward)>=settings.minimumReward);
+    runtime.targets = mergeTargets(runtime.targets,eligible);
+    runtime.scannedRows = (Number(runtime.scannedRows)||0)+rows.length;
+    runtime.pagesFetched = (Number(runtime.pagesFetched)||0)+1;
+    runtime.reportedTotal = Math.max(0,Number(data?._metadata?.total)||runtime.reportedTotal||0);
+    runtime.snapshotTimestamp = Math.max(0,Number(data.bounties_timestamp)||runtime.snapshotTimestamp||0);
+    runtime.cacheDelaySeconds = Math.max(1,Number(data.bounties_delay)||runtime.cacheDelaySeconds||30);
+    runtime.nextUrl = cleanNext(data?._metadata?.links?.next);
+    runtime.stoppedAtMinimum = !settings.scanFullList && rows.some(row=>Number(row?.reward)<settings.minimumReward);
+    runtime.completed = runtime.stoppedAtMinimum || rows.length<PAGE_LIMIT || !runtime.nextUrl ||
+      (runtime.reportedTotal>0 && runtime.scannedRows>=runtime.reportedTotal);
+    return runtime.completed;
+  }
+
+  function nextRefresh(runtime,now=Date.now()) {
+    return Math.max(now,runtime.snapshotTimestamp*1000)+runtime.cacheDelaySeconds*1000;
+  }
+
+  global.SLINK_BOUNTIES = Object.freeze({
+    PAGE_LIMIT, PAGES_PER_BATCH, enrich, applyPage, nextRefresh,
+    ACTIVE_GRACE_MS,
+    FF_CACHE_MS,
+    MAX_FF_TARGETS,
+    defaultSettings,
+    effectiveStatus,
+    filteredCandidates,
+    isAbroadState,
+    mergeTargets,
+    normalizeSettings,
+    normalizeState,
+    validTargetId
+  });
+  SLINK?.define?.('core','bounties',global.SLINK_BOUNTIES);
+})(globalThis);

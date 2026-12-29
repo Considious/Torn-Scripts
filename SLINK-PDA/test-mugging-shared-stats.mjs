@@ -15,7 +15,8 @@ assert.match(core, /storageWrite\(OWN_BATTLE_STATS_STORAGE_KEY,\{.*sharedProvide
 assert.match(combat, /delete dataState\.caches\.muggingOwnBattleStats/);
 assert.doesNotMatch(combat, /Number\(shared\.checkedAt\)>=Number\(legacy\.checkedAt\)/);
 assert.match(combat, /pdaOwnBattleStats\(force === true && options\.background !== true\)/);
-assert.match(combat, /userBattleStats:Math\.max\(0, Number\(ownStats\?\.total/);
+assert.match(combat, /SLINK_MUGGING_FF\.normalizeCache/);
+assert.match(combat, /userBattleStats:own\?\.total \|\| 0/);
 assert.match(combat, /userBattleStats,/);
 
 // Reproduce the recording: fresh Torn stats survive an obsolete GM copy,
