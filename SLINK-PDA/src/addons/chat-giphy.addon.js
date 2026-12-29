@@ -2,14 +2,14 @@
   'use strict';
   // Owner explicitly approved publication as a shared client-side application key.
   const APPLICATION_KEY = '3HOMWQm6YvOIVJfRZsTNjiE3g86AqzoW';
-  const DEFAULTS = Object.freeze({ enabled:true, inlineMedia:true, keyMode:'integrated', apiKey:'' });
+  const DEFAULTS = Object.freeze({ enabled:true, inlineMedia:true, youtubePreviews:true, keyMode:'integrated', apiKey:'' });
   function normalize(value = {}) {
-    return { ...DEFAULTS, ...value, enabled:value.enabled !== false, inlineMedia:value.inlineMedia !== false,
+    return { ...DEFAULTS, ...value, enabled:value.enabled !== false, inlineMedia:value.inlineMedia !== false, youtubePreviews:value.youtubePreviews !== false,
       keyMode:value.keyMode === 'custom' ? 'custom' : 'integrated', apiKey:String(value.apiKey || '').trim() };
   }
   function publicSettings(value) {
     const settings = normalize(value);
-    return { enabled:settings.enabled, inlineMedia:settings.inlineMedia, keyMode:settings.keyMode, hasCustomKey:!!settings.apiKey };
+    return { enabled:settings.enabled, inlineMedia:settings.inlineMedia, youtubePreviews:settings.youtubePreviews, keyMode:settings.keyMode, hasCustomKey:!!settings.apiKey };
   }
   function mediaUrl(value) {
     try {
@@ -96,6 +96,7 @@
       const task = saves.catch(()=>{}).then(async()=>{
         await authorize(); const previous = normalize(await read()), next = { ...previous };
         if (Object.hasOwn(captured,'enabled')) next.enabled = captured.enabled === true;
+        if (Object.hasOwn(captured,'youtubePreviews')) next.youtubePreviews = captured.youtubePreviews === true;
         if (Object.hasOwn(captured,'inlineMedia')) next.inlineMedia = captured.inlineMedia !== false;
         if (Object.hasOwn(captured,'keyMode')) {
           if (!['integrated','custom'].includes(captured.keyMode)) throw Error('Choose a GIPHY key option.');
