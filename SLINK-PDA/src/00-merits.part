@@ -1,0 +1,431 @@
+(function installMeritsCore(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+
+  const REQUIRED_SCOPE = 'slink.efficiency.merits';
+  const TRACK_LIMIT = 3;
+  const DEFAULT_REFRESH_MINUTES = 15;
+  const CATALOG_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+  const FINISHER_TARGET = 1_000;
+  const PLAYER_RANKS = Object.freeze(['Beginner','Inexperienced','Rookie','Novice','Below Average','Average','Reasonable','Above Average','Competent','Highly Competent','Veteran','Distinguished','Highly Distinguished','Professional','Star','Master','Outstanding','Celebrity','Supreme','Idolized','Champion','Heroic','Legendary','Elite','Invincible']);
+  const FINISHER_LABELS = Object.freeze({
+    heavy_artillery:'Heavy artillery', machine_guns:'Machine guns', rifles:'Rifles',
+    sub_machine_guns:'Sub-machine guns', shotguns:'Shotguns', pistols:'Pistols',
+    temporary:'Temporary', piercing:'Piercing', slashing:'Slashing', clubbing:'Clubbing',
+    mechanical:'Mechanical', hand_to_hand:'Hand-to-hand'
+  });
+
+  function defaultSettings() {
+    return { refreshMinutes:DEFAULT_REFRESH_MINUTES, filter:'all', pinned:[] };
+  }
+
+  function normalizeSettings(input = {}) {
+    const refreshMinutes = Math.min(120, Math.max(5, Math.round(Number(input?.refreshMinutes) || DEFAULT_REFRESH_MINUTES)));
+    const filter = /^(?:all|medal|honor)$/.test(String(input?.filter || '')) ? String(input.filter) : 'all';
+    const pinned = [...new Set((Array.isArray(input?.pinned) ? input.pinned : []).map(String)
+      .filter(key => /^(?:medal|honor):\d+$/.test(key)))].slice(0, TRACK_LIMIT);
+    return { refreshMinutes, filter, pinned };
+  }
+
+  function awardKey(kind, id) {
+    return `${kind}:${Math.trunc(Number(id) || 0)}`;
+  }
+
+  function cleanText(value) {
+    return String(value || '').replace(/<[^>]*>/g, ' ').replace(/&(?:nbsp|#160);/gi, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function numericRequirementText(award) {
+    const units = { zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19 };
+    const tens = { twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90 };
+    const word = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)';
+    return cleanText(award?.description || award?.name).replace(/\b(?:one|1)[ -]hit\b/gi,'single-hit').replace(new RegExp(`\\b${word}(?:[ -]+${word})*\\b`, 'gi'), phrase => {
+      let value = 0;
+      for (const token of phrase.toLowerCase().split(/[ -]+/)) {
+        if (Object.hasOwn(units, token)) value += units[token];
+        else if (Object.hasOwn(tens, token)) value += tens[token];
+        else if (token === 'hundred') value = Math.max(1, value) * 100;
+      }
+      return String(value);
+    });
+  }
+
+  function normalizedRequirement(award) {
+    return numericRequirementText(award).toLowerCase().replace(/\b(year|month|week|day|hour|minute|second)s?\b/g, '$1');
+  }
+
+  function requirementNumbers(award) {
+    const matches = numericRequirementText(award).match(/\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion|trillion|mil|bn|[kmbt])\b|\s*(?:st|nd|rd|th)\b)?/gi) || [];
+    const multipliers = { k:1e3, thousand:1e3, m:1e6, mil:1e6, million:1e6, b:1e9, bn:1e9, billion:1e9, t:1e12, trillion:1e12 };
+    return matches.map(match => {
+      const clean = match.toLowerCase().replace(/[$,\s]/g, '').replace(/(?:st|nd|rd|th)$/i, '');
+      const unit = clean.match(/(thousand|million|billion|trillion|mil|bn|[kmbt])$/i)?.[1]?.toLowerCase() || '';
+      return Number((unit ? clean.slice(0, -unit.length) : clean)) * (multipliers[unit] || 1);
+    }).filter(Number.isFinite).map(value => Math.max(0, value));
+  }
+
+  function progressionFamily(award) {
+    const text = normalizedRequirement(award);
+    if (/\breach (?:the )?rank of\b/.test(text)) return `${award.kind}|${award?.type?.id ?? award?.type?.title ?? ''}|player-rank`;
+    if (!requirementNumbers(award).length) return '';
+    const requirement = normalizedRequirement(award)
+      .replace(/\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion|trillion|mil|bn|[kmbt])\b|\s*(?:st|nd|rd|th)\b)?/gi, '#')
+      .replace(/\s+/g, ' ').trim();
+    return `${award.kind}|${award?.type?.id ?? award?.type?.title ?? ''}|${requirement}`;
+  }
+
+  function numeric(value) {
+    return (typeof value === 'number' || (typeof value === 'string' && value.trim())) && Number.isFinite(Number(value));
+  }
+
+  function numericPersonalStats(body) {
+    const result = {};
+    const visited = new Set();
+    const normalizePart = value => String(value || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    function visit(value, path = [], depth = 0) {
+      if (depth > 10 || value === null || value === undefined) return;
+      if (Array.isArray(value)) {
+        for (const row of value) {
+          const name = normalizePart(row?.name ?? row?.key ?? row?.stat);
+          if (name && numeric(row?.value)) result[[...path,name].join('.')] = Number(row.value);
+          else visit(row, path, depth + 1);
+        }
+        return;
+      }
+      if (typeof value === 'object') {
+        if (visited.has(value)) return;
+        visited.add(value);
+        if (path.length && numeric(value.value)) result[path.join('.')] = Number(value.value);
+        for (const [key, child] of Object.entries(value)) visit(child, [...path, normalizePart(key)], depth + 1);
+        return;
+      }
+      if (path.length && numeric(value)) result[path.join('.')] = Number(value);
+    }
+    visit(body?.personalstats ?? body?.personal_stats);
+    return result;
+  }
+
+  function profileFromBody(body) {
+    const profile = body?.profile && typeof body.profile === 'object' ? body.profile : {};
+    const rankIndex = PLAYER_RANKS.findIndex(rank => rank.toLowerCase() === String(profile.rank || '').trim().toLowerCase()) + 1;
+    const count = value => numeric(value) ? Math.max(0, Math.trunc(Number(value))) : null;
+    return {
+      id:count(profile.id), level:count(profile.level), age:count(profile.age), awards:count(profile.awards),
+      forumPosts:count(profile.forum_posts), friends:count(profile.friends), enemies:count(profile.enemies),
+      karma:numeric(profile.karma) ? Number(profile.karma) : null,
+      daysMarried:count(profile.spouse?.days_married),
+      factionDays:count(body?.faction?.days_in_faction ?? profile.faction?.days_in_faction ?? profile.faction?.days),
+      rank:String(profile.rank || ''), rankIndex:rankIndex || null
+    };
+  }
+
+  const FINISHER_STATS = { heavy_artillery:'heavyhits', machine_guns:'machinehits', rifles:'riflehits', sub_machine_guns:'smghits', shotguns:'shotgunhits', pistols:'pistolhits', temporary:'temphits', piercing:'piercinghits', slashing:'slashinghits', clubbing:'clubbinghits', mechanical:'mechanicalhits', hand_to_hand:'h2hhits' };
+  const FINISHER_ALIASES = {
+    heavy_artillery:['heavy_weapons'], machine_guns:['machine_gun','machineguns'], sub_machine_guns:['submachine_guns','submachineguns','sub_machine_gun','smgs','smg'],
+    rifles:['rifle'], shotguns:['shotgun'], pistols:['pistol'], temporary:['temporary_weapons','temporary_items'],
+    hand_to_hand:['unarmed','h2h']
+  };
+
+  function finishers(stats) {
+    const hits = {};
+    for (const [key, legacy] of Object.entries(FINISHER_STATS)) {
+      const paths = [key,...(FINISHER_ALIASES[key] || [])].flatMap(name =>
+        ['finishing_hits.', 'attacking.finishing_hits.', 'finishing_hits_', 'attacking_finishing_hits_'].map(prefix=>prefix+name));
+      const match = [...paths,legacy].find(path=>numeric(stats[path]) && stats[path]>=0);
+      if (match) hits[key] = Math.trunc(Number(stats[match]));
+    }
+    return Object.keys(hits).length ? hits : null;
+  }
+
+  function finishingHitsFromPersonalStats(body) {
+    return finishers(numericPersonalStats(body));
+  }
+
+  function categoryTitle(award) {
+    return String(award?.type?.title || '').trim().toLowerCase();
+  }
+
+  function catalogRows(snapshot = {}) {
+    const completedMedals = new Set((snapshot.medals || []).map(row => Math.trunc(Number(row?.id ?? row))));
+    const completedHonors = new Set((snapshot.honors || []).map(row => Math.trunc(Number(row?.id ?? row))));
+    return [
+      ...(snapshot.catalogMedals || []).map(award => ({ ...award, kind:'medal', completed:completedMedals.has(Math.trunc(Number(award?.id))) })),
+      ...(snapshot.catalogHonors || []).map(award => ({ ...award, kind:'honor', completed:completedHonors.has(Math.trunc(Number(award?.id))) }))
+    ].filter(award => Number(award?.id) > 0 && award?.name)
+      .filter(award => !(award.kind === 'honor' && (categoryTitle(award) === 'default' || Number(award?.type?.id) === 1)))
+      .filter(award => !/\b(?:auto thefts?|grand theft auto)\b/i.test(`${categoryTitle(award)} ${cleanText(award.description)}`));
+  }
+
+  function statValue(snapshot, ...paths) {
+    for (const path of paths.flat()) {
+      const value = snapshot?.personalStats?.[path];
+      if (numeric(value)) return Number(value);
+    }
+    return null;
+  }
+
+  const isFinisher = text => /\b(?:finishing[ -](?:hits?|blows?)|finishers?)\b/i.test(text);
+  function finisherCategory(text) {
+    const match = Object.entries({
+      sub_machine_guns:/\b(?:sub[ -]?machine[ -]?guns?|smgs?)\b/,
+      machine_guns:/\bmachine[ -]?guns?\b/, heavy_artillery:/\bheavy[ -](?:artillery|weapons?)\b/,
+      rifles:/\brifles?\b/, shotguns:/\bshotguns?\b/, pistols:/\bpistols?\b/,
+      temporary:/\btemporary\b/, piercing:/\bpiercing\b/, slashing:/\bslashing\b/,
+      clubbing:/\bclubbing\b/, mechanical:/\bmechanical\b/, hand_to_hand:/\b(?:hand[ -]to[ -]hand|unarmed|fists?)\b/
+    }).find(([,pattern])=>pattern.test(text));
+    return match?.[0];
+  }
+
+  function objectiveProgress(award, snapshot = {}) {
+    const text = normalizedRequirement(award);
+    const numbers = requirementNumbers(award);
+    const target = numbers[0];
+    const result = (current, label, customTarget = target) => numeric(current) && Number(customTarget) > 0
+      ? { rows:[{ current:Math.max(0, Number(current)), target:Number(customTarget), label }] }
+      : null;
+    const stat = (paths, label, customTarget = target, transform = value => value) => {
+      const current = statValue(snapshot, paths);
+      return current === null ? null : result(transform(current), label, customTarget);
+    };
+    const profile = snapshot.profile || {};
+    // Match qualified objectives before broad attack, travel and drug totals.
+    if (/\bwin\b.*\battacks?\b.*\babroad\b/.test(text)) return stat(['attacking.attacks.won_abroad','attackswonabroad'], 'attacks won abroad');
+    if (/\b(?:take|taken|use|used)\b.*\bxanax\b/.test(text)) return stat(['drugs.xanax','drugs.types.xanax','xantaken'],'Xanax taken');
+    if (/\b(?:eat|use|consume)\b.*\b(?:candy|candies)\b/.test(text)) return stat(['items.used.candy','items.used.candies','candyused'],'candies used');
+    if (/\b(?:drink|use|consume)\b.*\balcohol\b/.test(text)) return stat(['items.used.alcohol','alcoholused'],'alcohol used');
+    if (/\b(?:buy|purchase)\b.*\bmerits?\b/.test(text)) return stat(['other.merits_bought','meritsbought'],'merits bought');
+    if (/\b(?:earn|achieve|obtain)\b.*\bawards?\b/.test(text)) return result(profile.awards,'awards earned');
+    if (/\b(?:earn|collect)\b.*\$.*\bbounties\b/.test(text)) return stat(['bounties.collected.reward','totalbountyreward'],'bounty rewards');
+    if (/\btravel\b.*\btimes?\b/.test(text)) {
+      const destination = ['south africa','cayman islands','united kingdom','mexico','canada','hawaii','argentina','switzerland','japan','china','uae']
+        .find(country=>text.includes(country));
+      if (destination) return stat('travel.'+destination.replaceAll(' ','_'), 'trips to '+destination);
+      if (/\bto\b/.test(text)) return null;
+    }
+
+    if (/\b(?:live|living|citizen|been)\b.*\btorn\b.*\b(?:year|day)/i.test(text)) return result(profile.age, 'days in Torn', /\byear\b/.test(text) ? target * 365 : target);
+    if (/\bmarriage\b|\bmarried\b.*\b(?:day|year|commitment)\b|\b(?:day|year)\b.*\bmarried\b/i.test(text)) return result(profile.daysMarried, 'days married', /\byear\b/.test(text) ? target * 365 : target);
+    if (/\bfaction\b.*\b(?:commitment|days?|years?)\b|\b(?:days?|years?)\b.*\b(?:same )?faction\b/i.test(text)) return result(profile.factionDays, 'days in faction', /\byear\b/.test(text) ? target * 365 : target);
+    if (/\bdonator\b.*\b(?:days?|years?|commitment)\b/i.test(text)) return stat('other.donator_days', 'donator days', /\byear\b/.test(text) ? target * 365 : target);
+    if (/\breach\s+(?:level\s+)?\d|\battain\s+level\b/i.test(text) && /\blevel\b/i.test(text)) return result(profile.level, 'level');
+    if (/\breach (?:the )?rank of\b/i.test(text)) {
+      const targetRank = PLAYER_RANKS.findIndex(rank => text.replace(/^.*?rank of\s+/,'').replace(/[.!]+$/,'') === rank.toLowerCase()) + 1;
+      return result(profile.rankIndex, 'rank', targetRank);
+    }
+    if (/\bforum posts?\b/i.test(text)) return result(profile.forumPosts, 'forum posts');
+    if (/\bkarma\b/i.test(text)) return result(profile.karma, 'karma');
+
+    if (isFinisher(text)) {
+      const key = finisherCategory(text);
+      return key ? result(snapshot.finishingHits?.[key], FINISHER_LABELS[key]+' finishing hits') : null;
+    }
+    if (/\bwin\b.*\battacks?\b.*\band\b.*\bdefends?\b/i.test(text) && numbers.length >= 2) {
+      const attacks = statValue(snapshot, 'attacking.attacks.won');
+      const defends = statValue(snapshot, 'attacking.defends.won');
+      return attacks === null || defends === null ? null : { rows:[{ current:attacks, target:numbers[0], label:'attacks won' }, { current:defends, target:numbers[1], label:'defends won' }] };
+    }
+    if (/\bwin\b.*\bstealth(?:ed)? attacks?\b/i.test(text)) return stat('attacking.attacks.stealth', 'stealthed attacks won');
+    if (/\bwin\b.*\battacks?\b/i.test(text)) return stat(['attacking.attacks.won','attackswon'], 'attacks won');
+    if (/\b(?:lose|lost)\b.*\battacks?\b/i.test(text)) return stat('attacking.attacks.lost', 'attacks lost');
+    if (/\bassist(?:ed)?\b.*\battacks?\b/i.test(text)) return stat('attacking.attacks.assist', 'attack assists');
+    if (/\bstalemates?\b/i.test(text)) return stat('attacking.attacks.stalemate', 'attack stalemates');
+    if (/\bwin\b.*\bdefends?\b|\bsuccessfully defend(?:ed)?\b/i.test(text)) return stat(['attacking.defends.won','defendswon'], 'defends won');
+    if (/\b(?:lose|lost)\b.*\bdefends?\b/i.test(text)) return stat('attacking.defends.lost', 'defends lost');
+    if (/\benemies? escape\b|\bfoes? escape\b/i.test(text)) return stat('attacking.escapes.foes', 'enemies escaped');
+    if (/\b(?:escape|run away)\b.*\b(?:foes?|opponents?|attacks?)\b/i.test(text)) return stat('attacking.escapes.player', 'successful escapes');
+    if (/\bkill streak\b/i.test(text)) return stat('attacking.killstreak.best', 'best kill streak');
+    if (/\bcritical hits?\b/i.test(text)) return stat('attacking.hits.critical', 'critical hits');
+    if (/\bsingle[ -]hit kills?\b/i.test(text)) return stat('attacking.hits.one_hit_kills', 'one-hit kills');
+    if (/\bretaliation hits?\b|\bperform\b.*\bretaliations?\b/i.test(text)) return stat(['attacking.faction.retaliations','retals'], 'retaliation hits');
+    if (/\branked war hits?\b/i.test(text)) return stat('attacking.faction.ranked_war_hits', 'ranked war hits');
+    if (/\braid hits?\b/i.test(text)) return stat('attacking.faction.raid_hits', 'raid hits');
+    if (/\b(?:earn|gain)\b.*\bfaction respect\b|\brespect\b.*\bfor (?:your )?faction\b/i.test(text)) return stat(['attacking.faction.respect','respectforfaction'], 'faction respect earned');
+    if (/\bcollect\b.*\bbounties?\b/i.test(text)) return stat(['bounties.collected.amount','bountiescollected'], 'bounties collected');
+    if (/\bbust\b.*\bpeople|\bpeople busted\b/i.test(text)) return stat('jail.busts.success', 'successful busts');
+    if (/\bmedical items?\b/i.test(text)) return stat('hospital.medical_items_used', 'medical items used');
+    if (/\bwithdraw\b.*\bblood\b/i.test(text)) return stat('hospital.blood_withdrawn', 'blood bags withdrawn');
+    if (/\brevive\b.*\b(?:people|players?|times?)\b|\bperform\b.*\brevives?\b/i.test(text)) return stat('hospital.reviving.revives', 'revives performed');
+    if (/\borganized crimes?\b/i.test(text)) return stat(['crimes.offenses.organized_crimes','crimes.organized_crimes'], 'organized crimes');
+    if (/\btotal crimes?\b|\bcriminal offenses?\b/i.test(text)) return stat(['crimes.offenses.total','crimes.total'], 'criminal offenses');
+    const crimeType = Object.entries({
+      vandalism:/vandalism/, fraud:/fraud/, theft:/\bthefts?\b/, counterfeiting:/counterfeit/,
+      illicit_services:/illicit services?/, cybercrime:/cybercrime/, extortion:/extortion/,
+      illegal_production:/illegal production/
+    }).find(([, pattern]) => pattern.test(text));
+    if (/\b(?:crimes?|offenses?)\b/i.test(text) && crimeType) return stat([`crimes.offenses.${crimeType[0]}`, `crimes.${crimeType[0]}`], `${crimeType[0].replace(/_/g, ' ')} offenses`);
+    if (/\bfind\b.*\bitems?\b.*\bcity\b/i.test(text)) return stat('items.found.city', 'items found in the city');
+    if (/\bfind\b.*\bitems?\b.*\bdump\b/i.test(text)) return stat('items.found.dump', 'items found in the dump');
+    if (/\b(?:use|used)\b.*\bboosters?\b/i.test(text)) return stat('items.used.boosters', 'boosters used');
+    if (/\b(?:drink|use|used)\b.*\benergy drinks?\b/i.test(text)) return stat(['items.used.energy_drinks','energydrinkused'], 'energy drinks used');
+    if (/\b(?:use|used|take|taken)\b.*\bdrugs?\b/i.test(text)) return stat('drugs.total', 'drugs used');
+    if (/\boverdoses?\b/i.test(text)) return stat('drugs.overdoses', 'overdoses');
+    if (/\bmission contracts?\b/i.test(text)) return stat('missions.contracts.total', 'mission contracts');
+    if (/\bmission credits?\b/i.test(text)) return stat('missions.credits', 'mission credits');
+    if (/\bcomplete\b.*\bmissions?\b/i.test(text)) return stat('missions.missions', 'missions completed');
+    if (/\bwin\b.*\braces?\b/i.test(text)) return stat('racing.races.won', 'races won');
+    if (/\benter\b.*\braces?\b/i.test(text)) return stat('racing.races.entered', 'races entered');
+    if (/\btravel\b.*\btimes?\b/i.test(text)) return stat('travel.total', 'trips completed');
+    if (/\benergy refills?\b/i.test(text)) return stat(['other.refills.energy','refills'], 'energy refills used');
+    if (/\bnerve refills?\b/i.test(text)) return stat('other.refills.nerve', 'nerve refills used');
+    if (/\branked war wins?\b/i.test(text)) return stat('other.ranked_war_wins', 'ranked war wins');
+    if (/\bnet\s*worth\b/i.test(text)) return stat(['networth.total','networth'], 'networth');
+    return null;
+  }
+
+  function isWarMachine(award) {
+    return /\bwar\s+machine\b/i.test(String(award?.name || '')) || (/\b1,?000\b/i.test(cleanText(award?.description)) && /finishing hits?/i.test(cleanText(award?.description)) && /\b(?:every|each|all) (?:weapon )?categor(?:y|ies)\b/i.test(cleanText(award?.description)));
+  }
+
+  function warMachineProgress(snapshot = {}) {
+    if (!snapshot.finishingHits) return null;
+    const rows = Object.entries(FINISHER_LABELS).map(([key,label]) => ({
+      current:numeric(snapshot.finishingHits[key]) ? Number(snapshot.finishingHits[key]) : null,
+      target:FINISHER_TARGET, label
+    }));
+    return {rows};
+  }
+
+  function progressDetails(progress) {
+    const rows = progress?.rows || [];
+    const complete = rows.length && rows.every(row=>numeric(row.current) && row.target > 0);
+    const percent = complete ? Math.min(100,...rows.map(row=>Math.floor(row.current/row.target*100))) : null;
+    const format = value=>Number(value).toLocaleString('en-US',{maximumFractionDigits:1});
+    const lines = rows.map(({current,target,label}) => numeric(current)
+      ? format(current)+' / '+format(target)+' '+label+(current < target ? ' · '+format(target-current)+' left' : '')
+      : label+' · unavailable');
+    return {percent,lines};
+  }
+
+  function withProgress(award, snapshot) {
+    const progress = isWarMachine(award) ? warMachineProgress(snapshot) : objectiveProgress(award, snapshot);
+    const {percent} = progressDetails(progress);
+    return { ...award, key:awardKey(award.kind, award.id), progress, percent };
+  }
+
+  function buildView(snapshot = {}, inputSettings = {}) {
+    const settings = normalizeSettings(inputSettings);
+    // Older cached snapshots dropped the entire finishingHits object if a single field was absent.
+    const recovered = finishers(snapshot.personalStats || {});
+    if (recovered) snapshot = {...snapshot,finishingHits:{...snapshot.finishingHits,...recovered}};
+    const all = catalogRows(snapshot);
+    const byKey = new Map(all.map(award => [awardKey(award.kind, award.id), award]));
+    const incomplete = all.filter(award => !award.completed && (settings.filter === 'all' || award.kind === settings.filter));
+    const activePinned = settings.pinned.filter(key => byKey.has(key) && !byKey.get(key).completed);
+    const families = new Map();
+    for (const award of incomplete) {
+      const family = progressionFamily(award) || `unique:${awardKey(award.kind, award.id)}`;
+      if (!families.has(family)) families.set(family, []);
+      families.get(family).push(award);
+    }
+    const goals = [];
+    for (const family of families.values()) {
+      family.sort((a, b) => {
+        const left = requirementNumbers(a), right = requirementNumbers(b);
+        for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+          if ((left[index] || 0) !== (right[index] || 0)) return (left[index] || 0) - (right[index] || 0);
+        }
+        return Number(a.id) - Number(b.id);
+      });
+      const current = withProgress(family[0], snapshot);
+      current.laterMilestones = family.slice(1).map(award => ({ key:awardKey(award.kind, award.id), name:String(award.name), targets:requirementNumbers(award) }));
+      goals.push(current);
+    }
+    goals.sort((a, b) => Number(activePinned.includes(b.key)) - Number(activePinned.includes(a.key)) || categoryTitle(a).localeCompare(categoryTitle(b)) || String(a.name).localeCompare(String(b.name)));
+    const pinned = activePinned.map(key => byKey.get(key)).map(award => withProgress(award, snapshot));
+    return {
+      goals,
+      pinned,
+      completedCount:all.filter(award => award.completed).length,
+      totalCount:all.length,
+      availableMerits:Number(snapshot?.merits?.available ?? snapshot?.merits?.points ?? 0) || 0,
+      settings:{ ...settings, pinned:activePinned }
+    };
+  }
+
+  async function refreshSnapshot({before = {}, request, errorMessage, settings, forceCatalog=false}) {
+    const now = Date.now();
+    const old = before.snapshot || {};
+    let catalogFetchedAt = Number(before.catalogFetchedAt) || 0;
+    const catalogDue = forceCatalog || !old.catalogMedals?.length || !old.catalogHonors?.length
+      || !catalogFetchedAt || now - catalogFetchedAt >= CATALOG_MAX_AGE_MS;
+    const [player, stats, catalog] = await Promise.allSettled([
+      request('user',{selections:'profile,faction,medals,honors,merits'},'SLINK Merit completion'),
+      request('user/personalstats',{cat:'all'},'SLINK Merit progress'),
+      catalogDue ? request('torn',{selections:'medals,honors'},'SLINK Merit catalog') : null
+    ]);
+    const errors = [];
+    const snapshot = {...old};
+    const validAwards = body => Array.isArray(body?.medals) && Array.isArray(body?.honors);
+    if (catalogDue) {
+      if (validAwards(catalog.value) && catalog.value.medals.length && catalog.value.honors.length) {
+        snapshot.catalogMedals = catalog.value.medals;
+        snapshot.catalogHonors = catalog.value.honors;
+        catalogFetchedAt = now;
+      } else errors.push(catalog.reason ? errorMessage(catalog.reason) : 'Torn returned an incomplete award catalog.');
+    }
+    if (!snapshot.catalogMedals?.length || !snapshot.catalogHonors?.length) throw Error(errors.join(' '));
+    if (!validAwards(player.value)) throw Error(player.reason ? errorMessage(player.reason) : 'Torn did not return achieved awards.');
+    snapshot.medals = player.value.medals;
+    snapshot.honors = player.value.honors;
+    snapshot.merits = player.value.merits || null;
+    snapshot.profile = profileFromBody(player.value);
+    const counters = numericPersonalStats(stats.value);
+    if (stats.value?.personalstats || stats.value?.personal_stats) {
+      const hits = finishers(counters) || {};
+      const needed = new Set();
+      for (const award of catalogRows(snapshot)) {
+        if (award.completed) continue;
+        const text = normalizedRequirement(award);
+        if (isWarMachine(award)) Object.keys(FINISHER_STATS).forEach(key=>needed.add(key));
+        else if (isFinisher(text)) needed.add(finisherCategory(text));
+      }
+      const missing = [...needed].filter(key=>key && !Object.hasOwn(hits,key));
+      // One batched lookup for missing objectives. Never count an attack locally or add two lifetime totals together.
+      if (missing.length) {
+        try {
+          const body = await request('user/personalstats',{stat:missing.map(key=>FINISHER_STATS[key]).join(',')},'SLINK Merit finishers');
+          const extra = finishingHitsFromPersonalStats(body);
+          for (const key of missing) if (numeric(extra?.[key])) counters['finishing_hits.'+key] = extra[key];
+        } catch (error) { errors.push('Finishing hits unavailable. '+errorMessage(error)); }
+      }
+    }
+    if (Object.keys(counters).length) {
+      snapshot.personalStats = counters;
+      snapshot.finishingHits = finishers(counters);
+      snapshot.statsAt = now;
+    } else {
+      const samePlayer = snapshot.profile.id && snapshot.profile.id === old.profile?.id;
+      if (!samePlayer) {
+        delete snapshot.personalStats;
+        delete snapshot.finishingHits;
+        delete snapshot.statsAt;
+      }
+      errors.push(samePlayer && old.personalStats ? 'Showing saved personal stats.' : 'Personal stats unavailable.');
+      if (stats.reason) errors.push(errorMessage(stats.reason));
+    }
+    snapshot.fetchedAt = now;
+    return {snapshot,catalogFetchedAt,fetchedAt:now,lastError:errors.join(' '),
+      nextRefreshAt:now + normalizeSettings(settings).refreshMinutes * 60_000};
+  }
+
+  global.SLINK_MERITS = Object.freeze({
+    refreshSnapshot, progressDetails, cleanText,
+    CATALOG_MAX_AGE_MS,
+    DEFAULT_REFRESH_MINUTES,
+    REQUIRED_SCOPE,
+    TRACK_LIMIT,
+    awardKey,
+    buildView,
+    catalogRows,
+    defaultSettings,
+    finishingHitsFromPersonalStats,
+    normalizeSettings,
+    numericPersonalStats,
+    objectiveProgress,
+    profileFromBody,
+    requirementNumbers
+  });
+  SLINK?.define?.('core','merits',global.SLINK_MERITS);
+})(globalThis);

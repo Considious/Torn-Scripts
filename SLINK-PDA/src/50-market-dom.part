@@ -1387,74 +1387,32 @@ async function refreshDollarBazaars(force = false, input = null) {
   }
   return true;
 }
-function cleanAwardText(value) {
-return String(value || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();
-}
-function numericRequirementText(award) {
-const units = { zero:0, one:1, two:2, three:3, four:4, five:5, six:6, seven:7, eight:8, nine:9, ten:10, eleven:11, twelve:12, thirteen:13, fourteen:14, fifteen:15, sixteen:16, seventeen:17, eighteen:18, nineteen:19 };
-const tens = { twenty:20, thirty:30, forty:40, fifty:50, sixty:60, seventy:70, eighty:80, ninety:90 };
-const word = '(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)';
-return cleanAwardText(award?.description || award?.name).replace(new RegExp(`\\b${word}(?:[ -]+${word})*\\b`, 'gi'), phrase => {
-let value = 0;
-for (const token of phrase.toLowerCase().split(/[ -]+/)) {
-if (Object.hasOwn(units, token)) value += units[token];
-else if (Object.hasOwn(tens, token)) value += tens[token];
-else if (token === 'hundred') value = Math.max(1, value) * 100;
-}
-return String(value);
-});
-}
-function awardTargets(award) {
-const matches = numericRequirementText(award).match(/\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion|trillion|mil|bn|[kmbt])\b|\s*(?:st|nd|rd|th)\b)?/gi) || [];
-const multipliers = { k:1e3, thousand:1e3, m:1e6, mil:1e6, million:1e6, b:1e9, bn:1e9, billion:1e9, t:1e12, trillion:1e12 };
-return matches.map(match => {
-const clean = match.toLowerCase().replace(/[$,\s]/g, '').replace(/(?:st|nd|rd|th)$/i, '');
-const unit = clean.match(/(thousand|million|billion|trillion|mil|bn|[kmbt])$/i)?.[1]?.toLowerCase() || '';
-return Number(unit ? clean.slice(0, -unit.length) : clean) * (multipliers[unit] || 1);
-}).filter(Number.isFinite);
-}
-function awardFamily(award) {
-const text = numericRequirementText(award).toLowerCase().replace(/\b(year|month|week|day|hour|minute|second)s?\b/g, '$1');
-if (/\breach (?:the )?rank of\b/.test(text)) return `${award.kind}|${award?.type?.id ?? award?.type?.title ?? ''}|player-rank`;
-if (!awardTargets(award).length) return '';
-return `${award.kind}|${award?.type?.id ?? award?.type?.title ?? ''}|${text.replace(/\$?\s*\d[\d,]*(?:\.\d+)?(?:\s*(?:thousand|million|billion|trillion|mil|bn|[kmbt])\b|\s*(?:st|nd|rd|th)\b)?/gi, '#').replace(/\s+/g, ' ').trim()}`;
+const meritEngine = globalThis.SLINK_MERITS;
+function meritSnapshot(data) {
+  if (!data) return null;
+  const player = data.player || {};
+  return {
+    medals:player.medals, honors:player.honors, merits:player.merits,
+    catalogMedals:data.catalog?.medals, catalogHonors:data.catalog?.honors,
+    profile:data.profile || meritEngine.profileFromBody(player),
+    personalStats:data.counters || meritEngine.numericPersonalStats(data.personalStats),
+    statsAt:data.statsAt
+  };
 }
 function meritGoals(data) {
-if (!data) return [];
-const completedMedals = new Set((data.player?.medals || []).map(row => Number(row?.id ?? row)));
-const completedHonors = new Set((data.player?.honors || []).map(row => Number(row?.id ?? row)));
-const catalog = [
-...(Array.isArray(data.catalog?.medals) ? data.catalog.medals : []).map(row => ({ ...row, kind:'medal' })),
-...(Array.isArray(data.catalog?.honors) ? data.catalog.honors : []).map(row => ({ ...row, kind:'honor' }))
-].filter(row => Number(row?.id) > 0 && row?.name)
-.filter(row => row.kind === 'medal' ? !completedMedals.has(Number(row.id)) : !completedHonors.has(Number(row.id)));
-const pinned = new Set(dataState.settings.merits.pinned || []);
-const families = new Map();
-for (const award of catalog.map(row => ({ ...row, key:`${row.kind}:${row.id}` }))) {
-const familyKey = awardFamily(award) || `unique:${award.key}`;
-if (!families.has(familyKey)) families.set(familyKey, []);
-families.get(familyKey).push(award);
+  if (!data) return [];
+  const view = meritEngine.buildView(meritSnapshot(data), {...dataState.settings.merits,filter:'all'});
+  const pins = new Set(view.settings.pinned);
+  return view.goals.map(goal=>{
+    const pinKey = pins.has(goal.key) ? goal.key : goal.laterMilestones.find(row=>pins.has(row.key))?.key;
+    return {...goal,pinned:Boolean(pinKey),pinKey:pinKey || goal.key};
+  }).sort((a,b)=>Number(b.pinned)-Number(a.pinned));
 }
-const goals = [];
-for (const family of families.values()) {
-family.sort((a, b) => {
-const left = awardTargets(a), right = awardTargets(b);
-for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
-if ((left[index] || 0) !== (right[index] || 0)) return (left[index] || 0) - (right[index] || 0);
-}
-return Number(a.id) - Number(b.id);
-});
-const pinnedKey = family.find(award => pinned.has(award.key))?.key || '';
-goals.push({
-...family[0],
-pinned:Boolean(pinnedKey),
-pinKey:pinnedKey || family[0].key,
-laterMilestones:family.slice(1).map(award => ({ name:String(award.name), targets:awardTargets(award) }))
-});
-}
-return goals.sort((a, b) => Number(b.pinned) - Number(a.pinned)
-|| String(a?.type?.title || '').localeCompare(String(b?.type?.title || ''))
-|| String(a.name).localeCompare(String(b.name)));
+function meritProgressHtml(progress) {
+  if (!progress) return '<small>No reliable live counter from Torn.</small>';
+  const {percent,lines} = meritEngine.progressDetails(progress);
+  const meter = percent === null ? 'Partial' : `<progress max="100" value="${percent}" style="width:100%">${percent}%</progress>${percent}%`;
+  return `<div class="merit-progress">${meter}<small>${lines.map(line=>escapeHtml(line)).join('<br>')}</small></div>`;
 }
 function renderMerits() {
 if (!shouldRenderPdaModule('merits')) return;
@@ -1475,30 +1433,49 @@ dataState.settings.merits.page = page;
 const visibleGoals = goals.slice((page - 1) * pageSize, page * pageSize);
 root.innerHTML = `<div class="grid"><article class="card full"><div class="card-head"><div><h2>Merit farm</h2><span class="muted">Only the next incomplete award in each milestone family is shown; later tiers stay summarized on its tile.</span></div><span class="badge ready">${(dataState.settings.merits.pinned || []).length} / 3 pinned</span></div>
 <div class="module-toolbar"><span>Updated ${relativeTime(current.data?.at)} · ${number(goals.length)} next milestones · page ${page} / ${totalPages}</span><label>Show <select data-field="merit-filter"><option value="all" ${filter === 'all' ? 'selected' : ''}>All</option><option value="medal" ${filter === 'medal' ? 'selected' : ''}>Medals</option><option value="honor" ${filter === 'honor' ? 'selected' : ''}>Honors</option></select></label><label>Refresh <select data-field="merit-refresh"><option value="15" ${Number(dataState.settings.merits.refreshMinutes) === 15 ? 'selected' : ''}>15m</option><option value="30" ${Number(dataState.settings.merits.refreshMinutes) === 30 ? 'selected' : ''}>30m</option><option value="60" ${Number(dataState.settings.merits.refreshMinutes) === 60 ? 'selected' : ''}>1h</option></select></label></div>${current.error ? moduleMessage(current.error, 'error') : ''}
-<div class="merit-list">${visibleGoals.length ? visibleGoals.map(award => { const later = award.laterMilestones || []; const shown = later.slice(0, 8); return `<article class="merit merit-row"><div class="award-emblem ${escapeHtml(award.kind)}" aria-hidden="true">${award.kind === 'medal' ? '★' : 'H'}</div><div class="merit-copy"><strong>${escapeHtml(award.name)}</strong><small>${escapeHtml(award?.type?.title || (award.kind === 'medal' ? 'Medal' : 'Honor'))}</small><span>${escapeHtml(cleanAwardText(award.description) || `${award.kind} ${award.id}`)}</span>${later.length ? `<span class="merit-later">Later: ${escapeHtml(shown.map(row => row.targets.length ? row.targets.map(value => number(value)).join(' / ') : row.name).join(' · '))}${later.length > shown.length ? ` · +${later.length - shown.length} more` : ''}</span>` : ''}</div><div><button type="button" class="slink-switch-button" role="switch" aria-label="Pin ${escapeHtml(award.name)}" aria-checked="${award.pinned === true}" ${!award.pinned && (dataState.settings.merits.pinned || []).length >= 3 ? 'disabled title="Three merits are pinned. Unpin one to add another."' : ''} data-action="pin-merit" data-merit-key="${escapeHtml(award.pinKey)}">Pinned</button>${!award.pinned && (dataState.settings.merits.pinned || []).length >= 3 ? '<small>Three merits are pinned. Unpin one to add another.</small>' : ''}</div></article>`; }).join('') : moduleMessage('No incomplete awards match this filter.')}</div>
+<div class="merit-list">${visibleGoals.length ? visibleGoals.map(award => { const later = award.laterMilestones || []; const shown = later.slice(0, 8); return `<article class="merit merit-row"><div class="award-emblem ${escapeHtml(award.kind)}" aria-hidden="true">${award.kind === 'medal' ? '★' : 'H'}</div><div class="merit-copy"><strong>${escapeHtml(award.name)}</strong><small>${escapeHtml(award?.type?.title || (award.kind === 'medal' ? 'Medal' : 'Honor'))}</small><span>${escapeHtml(meritEngine.cleanText(award.description) || `${award.kind} ${award.id}`)}</span>${meritProgressHtml(award.progress)}${later.length ? `<span class="merit-later">Later: ${escapeHtml(shown.map(row => row.targets.length ? row.targets.map(value => number(value)).join(' / ') : row.name).join(' · '))}${later.length > shown.length ? ` · +${later.length - shown.length} more` : ''}</span>` : ''}</div><div><button type="button" class="slink-switch-button" role="switch" aria-label="Pin ${escapeHtml(award.name)}" aria-checked="${award.pinned === true}" ${!award.pinned && (dataState.settings.merits.pinned || []).length >= 3 ? 'disabled title="Three merits are pinned. Unpin one to add another."' : ''} data-action="pin-merit" data-merit-key="${escapeHtml(award.pinKey)}">Pinned</button>${!award.pinned && (dataState.settings.merits.pinned || []).length >= 3 ? '<small>Three merits are pinned. Unpin one to add another.</small>' : ''}</div></article>`; }).join('') : moduleMessage('No incomplete awards match this filter.')}</div>
 <nav class="pagination" aria-label="Merit pages"><button type="button" data-action="merit-page" data-merit-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>Previous</button><span>Page ${page} of ${totalPages}</span><button type="button" data-action="merit-page" data-merit-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''}>Next</button></nav>
 </article></div>`;
 }
 async function refreshMerits(force = false) {
-if(dataState.settings.monitoring.merits===false||moduleState.merits.busy)return;
-const current = moduleState.merits;
-const cached = dataState.caches.merits;
-const ttl = Math.max(5, Number(dataState.settings.merits.refreshMinutes) || 15) * 60_000;
-if (!force && cached?.at && Date.now() - cached.at < ttl) { current.data = cached; renderMerits(); return; }
-current.busy = true; current.error = ''; renderMerits();
-try {
-await ensurePermissionSession(false);
-if (!hasScope(MERITS_SCOPE)) throw new Error(`Your SLINK account does not have ${MERITS_SCOPE} permission.`);
-if(dataState.settings.monitoring.merits===false)return;
-const [player, personalStats, catalog] = await Promise.all([
-tornJson('/v2/user?selections=profile,faction,medals,honors,merits', 'SLINK PDA Merit farm'),
-tornJson('/v2/user/personalstats?cat=all', 'SLINK PDA Merit progress'),
-tornJson('/v2/torn?selections=medals,honors', 'SLINK PDA award catalog')
-]);
-current.data = dataState.caches.merits = { at:Date.now(), data:{ player, personalStats, catalog } };
-applyPrayerDefault(current.data.data,current.data.at);
-writeDataState();
-} catch (error) { current.error = errorMessage(error); }
-finally { current.busy = false; renderMerits(); }
+  const current = moduleState.merits;
+  const settings = dataState.settings.merits;
+  if (dataState.settings.monitoring.merits === false || current.busy) return;
+  const cached = dataState.caches.merits;
+  const ttl = meritEngine.normalizeSettings(settings).refreshMinutes * 60_000;
+  if (!force && cached?.at && Date.now() - cached.at < ttl) {
+    current.data = cached;
+    current.error = cached.lastError || '';
+    renderMerits();
+    return;
+  }
+  current.lastAttemptAt = Date.now();
+  current.busy = true;
+  current.error = '';
+  renderMerits();
+  try {
+    await ensurePermissionSession(false);
+    const key = currentApiKey();
+    const active = () => key && key === currentApiKey() && dataState.settings.monitoring.merits !== false && hasScope(MERITS_SCOPE);
+    if (!active()) throw Error('Verify your Merit tracking permission and API key in Access.');
+    const result = await meritEngine.refreshSnapshot({
+      settings, errorMessage,
+      before:{snapshot:meritSnapshot(cached?.data), catalogFetchedAt:cached?.catalogFetchedAt},
+      request:async (path,params,comment)=>{
+        if (!active()) throw Error('Merit access changed.');
+        return tornJson('/v2/'+path+'?'+new URLSearchParams(params),comment,{apiKey:key,active});
+      }
+    });
+    if (!active()) return;
+    const {medals,honors,merits,catalogMedals,catalogHonors,profile,personalStats,statsAt} = result.snapshot;
+    // Preserve the completion and catalog fields used by the prayer reminder.
+    current.data = dataState.caches.merits = {
+      at:result.fetchedAt, catalogFetchedAt:result.catalogFetchedAt, lastError:result.lastError,
+      data:{player:{medals,honors,merits},catalog:{medals:catalogMedals,honors:catalogHonors},profile,counters:personalStats,statsAt}
+    };
+    current.error = result.lastError;
+    applyPrayerDefault(current.data.data,current.data.at);
+    writeDataState();
+  } catch (error) { current.error = errorMessage(error); }
+  finally { current.busy = false; renderMerits(); }
 }
-

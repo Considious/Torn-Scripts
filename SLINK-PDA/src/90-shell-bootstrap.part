@@ -120,6 +120,11 @@ if (clock) clock.textContent = timer24Label();
 if (pdaDomActive()) syncThemeHealthAssets();
 if (canRefreshAlerts && !moduleState.alerts.busy && Date.now() - moduleState.alerts.lastAttemptAt >= 5 * 60_000) void refreshAlerts(false);
 if (canRefreshAlerts && Number(dataState.caches.crimeUniques?.nextLiveAt || 0) <= Date.now()) void refreshCrimeUniqueWindows(false);
+if (dashboardOpen && pdaDomActive() && activeModuleName() === 'merits' && !moduleState.merits.busy
+    && dataState.settings.monitoring.merits !== false && currentApiKey() && hasScope(MERITS_SCOPE) && validSession('permission')) {
+  const last = Math.max(dataState.caches.merits?.at || 0, moduleState.merits.lastAttemptAt || 0);
+  if (Date.now() - last >= meritEngine.normalizeSettings(dataState.settings.merits).refreshMinutes * 60_000) void refreshMerits(false);
+}
 const canRefreshMarket = Boolean(moduleIsActive('market') && currentApiKey() && marketWatchLimit() > 0 && marketSettings().enabled);
 if (canRefreshMarket && !moduleState.market.busy && Date.now() - moduleState.market.lastAttemptAt >= WEAVER_SUMMARY_REFRESH_MS) void refreshMarket(false);
 const canRefreshDollarBazaars = Boolean(dataState.settings.monitoring.dollarBazaars!==false && currentApiKey() && hasScope(DOLLAR_BAZAARS_SCOPE));

@@ -57,7 +57,7 @@ assert.match(source, /refineWithFfScouter/);
 assert.match(source, /data-action="merit-page"/);
 assert.match(source, /data-field="merit-filter"/);
 assert.match(source, /Only the next incomplete award in each milestone family is shown/);
-assert.match(source, /laterMilestones:family\.slice\(1\)/);
+assert.match(source, /current\.laterMilestones = family\.slice\(1\)/);
 assert.match(source, /data-action="hide-city-until-reset"/);
 assert.match(source, /cityDoneDay/);
 assert.match(source, /cityAtReset/);

@@ -406,3 +406,7 @@ Edit SLINK-Browser-Extension/src/core/market.js and regenerate src/00-market-wat
 The shared Market Watch source also owns the separate $1 Bazaars module's seller totals, cache deadlines, merge rules, filters and source controls. Regenerate src/00-market-watch.part from the extension. PDA keeps its compact seller cards, request budget, permission checks and page scheduler.
 
 Weav3r runs hourly. Enabling the optional Torn directory adds calendar and directory calls using the saved Torn key. Black Friday Mode requires a separate choice during a verified event window. It changes the Torn directory interval to ten minutes. Pausing in Access stops checks. The launcher remains at 0.4.316.
+
+### Merits · 2026-12-29
+
+The 0.4.316 launcher loads the shared award and progress engine from src/00-merits.part. Edit SLINK-Browser-Extension/src/core/merits.js and regenerate with tools/shared-runtime.py --write. The open Merits panel respects its refresh interval and pause setting. Cards show available personal stats, remaining counts and partial War Machine data. One batched request can fill missing weapon counts. The cached player and catalog fields remain available to the prayer reminder. No launcher reinstall is required.
