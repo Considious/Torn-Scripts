@@ -6,29 +6,36 @@
   g.SLINK_PROFILE_NOTES=Object.freeze({playerId,clean});
   if(!g.document||location.pathname!=='/profiles.php')return;
   const ext=g.SLINK_EXTENSION,pda=g.SLINK_PDA_PLUGIN_API;
-  if(!ext&&!pda)return;
+  if(!ext&&!pda&&!g.SLINK_PAGE_HOST)return;
+  const bridge=g.SLINK_PAGE_HOST,signal=bridge?.signal;
   const id=()=>playerId(new URLSearchParams(location.search).get('XID'));
   const owner=async()=>{
+    if(bridge)return bridge.owner();
     if(pda)return playerId(pda.accountId?.());
     const s=await ext.core.storage.get('access.session.v1',null);
     return s?.token&&s.expiresAt>Date.now()?playerId(s.userId):null;
   };
   const key=(account,target)=>'profile-note.local.v1:'+account+':'+target;
-  const get=async(account,target)=>pda?clean(pda.settings('profileNotes',{})[account]?.[target]):clean(await ext.core.storage.get(key(account,target),''));
+  const get=async(account,target)=>bridge?clean(await bridge.read(target)):pda?clean(pda.settings('profileNotes',{})[account]?.[target]):clean(await ext.core.storage.get(key(account,target),''));
   async function save(account,target,text){
     if(await owner()!==account||id()!==target)throw Error('The profile or signed-in account changed. Reopen the note before saving.');
+    if(bridge)return bridge.save(target,text);
     if(!pda){await ext.core.storage.set(key(account,target),text);return;}
     const prefs=pda.settings('profileNotes',{}), previous=prefs[account], notes={...previous};
     if(text)notes[target]=text;else delete notes[target];
     prefs[account]=notes;
     try{await pda.save();}catch(e){const current=pda.settings('profileNotes',{});if(current[account]===notes){if(previous===undefined)delete current[account];else current[account]=previous;}throw e;}
   }
-  const { el, observeDom } = g.SLINK_CORE.dom;
-  let panel=null,observation=null,revision=0;
+  const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
+  let panel=null,queued=false,revision=0;
   function sync(){
-    if(document.visibilityState==='hidden')return;
-    const target=id(), host=document.querySelector('#mainContainer')||document.querySelector('.content-wrapper[role="main"]')||document.querySelector('#mainwrap');
-    if(panel?.target===target&&panel.node.parentNode===host)return;
+    queued=false;
+    if(signal?.aborted||document.visibilityState==='hidden')return;
+    const target=id(), anchor=document.querySelector('.profile-wrapper:has(.profile-information-wrapper .box-value)');
+    const parent=anchor?.parentElement;
+    const top=pda||bridge?document.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap'):null;
+    const host=top||((anchor?.getClientRects().length&&parent&&!parent.matches('#mainContainer,#mainwrap')&&['block','flow-root'].includes(getComputedStyle(parent).display))?parent:null);
+    if(panel?.target===target&&(top||panel.node.previousElementSibling===anchor)&&panel.node.parentNode===host)return;
     panel?.node.remove();panel=null;
     const seq=++revision;if(!target||!host)return;
     const node=el('details');globalThis.SLINK_TORN_COMPONENTS?.card(node);
@@ -40,7 +47,7 @@
     const status=el('p','Loading…');status.setAttribute('role','status');
     node.append(title,el('p','Only saved on this device. Clear the text and save to remove your note.'),label,button,status);
     globalThis.SLINK_HELP?.nativeEntry(node,'page-tools.notes');
-    const instance={target,node,account:null};panel=instance;host.prepend(node);
+    const instance={target,node,account:null};panel=instance;if(top)host.prepend(node);else anchor.after(node);
     let account=null,saved='';
     const current=()=>seq===revision&&node.isConnected&&id()===target;
     void (async()=>{
@@ -53,7 +60,8 @@
       }catch{if(current())status.textContent='Could not load the saved note.';}
     })();
     field.addEventListener('input',()=>{status.textContent=clean(field.value)===saved?'':'Unsaved changes';});
-    button.addEventListener('click',async()=>{
+    button.addEventListener('click',async event=>{
+      if(bridge&&(!event.isTrusted||!document.hasFocus()||document.hidden))return;
       if(!current()||button.disabled||!account)return;
       const text=clean(field.value);
       field.disabled=button.disabled=true;status.textContent='Saving…';
@@ -62,22 +70,19 @@
       finally{if(current())field.disabled=button.disabled=false;}
     });
   }
-  function schedule(){observation?.schedule();}
+  function schedule(){if(!queued&&document.visibilityState!=='hidden'){queued=true;requestAnimationFrame(sync);}}
   function reset(){panel?.node.remove();panel=null;revision++;schedule();}
   function start(){
-    observation = observeDom({
-      target: document.body,
-      active: () => document.visibilityState !== 'hidden',
-      filter: records => records.some(record => !panel?.node.contains(record.target)),
-      onRender: sync
-    });
-    g.addEventListener('popstate',schedule);
+    const observer=new MutationObserver(schedule);
+    signal?.addEventListener('abort',()=>{observer.disconnect();revision++;panel?.node.remove();panel=null;},{once:true});
+    observer.observe(document.body,{childList:true,subtree:true});
+    g.addEventListener('popstate',schedule,{signal});
     document.addEventListener('visibilitychange',()=>{
-      if(document.visibilityState==='hidden')return;
+      if(signal?.aborted||document.visibilityState==='hidden')return;
       const current=panel;
       if(!current){schedule();return;}
       void owner().then(account=>{if(panel===current&&account!==current.account)reset();else schedule();}).catch(reset);
-    });
+    },{signal});
     if(ext)g.chrome?.storage?.onChanged?.addListener(changes=>{if(Object.hasOwn(changes,ext.core.storage.fullKey('access.session.v1')))reset();});
     sync();
   }
