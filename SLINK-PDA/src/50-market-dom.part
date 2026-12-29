@@ -1286,54 +1286,106 @@ const attributes = [
 for (const attribute of attributes) document.querySelectorAll(`[${attribute}]`).forEach(node => node.removeAttribute(attribute));
 document.getElementById('tdd-purchase-highlight-styles')?.remove();
 }
+let dollarPanel;
 function renderDollarBazaars() {
-if (!shouldRenderPdaModule('dollarBazaars')) return;
-const root = moduleRoot('dollarBazaars');
-if (!root) return;
-if (!hasScope(DOLLAR_BAZAARS_SCOPE)) { root.innerHTML = lockedModule(DOLLAR_BAZAARS_SCOPE, 'Weaver $1 Bazaars'); return; }
-const current = moduleState.dollarBazaars;
-if(dataState.settings.monitoring.dollarBazaars===false){root.innerHTML=moduleMessage('$1 Bazaar checks are paused. Resume them in Access.');return;}
-if (current.busy && !current.data) { root.innerHTML = moduleMessage('Loading Weaver $1 Bazaar listings through its JSON API…'); return; }
-if (current.error && !current.data) { root.innerHTML = moduleMessage(current.error, 'error'); return; }
-const items = weaverDollarBazaarItems(current.data?.bazaars ? { bazaars:current.data.bazaars } : current.data?.items ? { items:current.data.items } : current.data || {});
-const next = Number(current.data?.nextRefreshAt) ? new Date(current.data.nextRefreshAt).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' }) : '—';
-root.innerHTML = `<div class="grid"><article class="card full"><div class="card-head"><div><h2>Weaver $1 Bazaars</h2><span class="muted">Top ${DOLLAR_BAZAAR_LIMIT} seller bazaars ranked by complete bazaar market value. No page scraping and no Torn API usage.</span></div><button type="button" data-action="refresh-dollar-bazaars" ${current.busy ? 'disabled' : ''}>${current.busy ? 'Refreshing…' : 'Refresh now'}</button></div>
-${current.error ? moduleMessage(`${current.error}${current.data?.fetchedAt ? ` Showing the saved results from ${relativeTime(current.data.fetchedAt)}.` : ''}`, 'error') : ''}
-<div class="stats"><div class="stat"><strong>${number(items.length)}</strong><span>Bazaars</span></div><div class="stat"><strong>${current.data?.fetchedAt ? relativeTime(current.data.fetchedAt) : '—'}</strong><span>Updated</span></div><div class="stat"><strong>${escapeHtml(next)}</strong><span>Next update</span></div><div class="stat"><strong>1 hour</strong><span>Cache time</span></div></div>
-<div class="dollar-bazaar-list">${items.length ? items.map(item => `<article class="dollar-bazaar-row"><div><strong>${escapeHtml(item.sellerName)} [${Number(item.sellerId)}]</strong><small>${number(item.itemCount)} $1 item type${Number(item.itemCount) === 1 ? '' : 's'}</small></div><div class="dollar-bazaar-value"><strong>${marketMoney(item.totalValue)}</strong><small>Complete bazaar value</small></div><a class="action-link" href="${escapeHtml(item.href)}">Open bazaar</a></article>`).join('') : moduleMessage('Weaver returned no active $1 Bazaars.')}</div>
-<div class="module-toolbar"><span>One shared Weaver JSON request per hour. Last successful results remain available after an API error.</span><a class="action-link" href="https://weav3r.dev/dollar-bazaars">Weaver source</a></div>
-</article></div>`;
+  if (!shouldRenderPdaModule('dollarBazaars')) return;
+  const root = moduleRoot('dollarBazaars');
+  if (!root) return;
+  const current = moduleState.dollarBazaars;
+  const paused = dataState.settings.monitoring.dollarBazaars === false;
+  if (!hasScope(DOLLAR_BAZAARS_SCOPE) || paused) {
+    dollarPanel?.stop();
+    dollarPanel = null;
+    root.innerHTML = paused ? moduleMessage('$1 Bazaar checks are paused. Resume them in Access.')
+      : lockedModule(DOLLAR_BAZAARS_SCOPE, '$1 Bazaars');
+    return;
+  }
+  if (!dollarPanel || !root.querySelector('[data-dollar-panel]')) {
+    dollarPanel?.stop();
+    root.innerHTML = `<div class="grid"><article class="card full">
+      <div class="card-head"><div><h2>$1 Bazaars</h2><span class="muted">Weav3r inventory values · hourly refresh</span></div>
+      <button type="button" data-action="refresh-dollar-bazaars">Refresh now</button></div>
+      <div data-dollar-message></div><div data-dollar-panel></div>
+      <div class="module-toolbar"><span>Torn directory checks use your API key when enabled.</span>
+      <a class="action-link" href="https://weav3r.dev/dollar-bazaars">Weav3r source</a></div></article></div>`;
+    dollarPanel = marketEngine.mountDollarPanel(root.querySelector('[data-dollar-panel]'),{
+      escapeHtml, relativeTime, errorMessage,
+      setMessage:(message,tone)=>{
+        const node = root.querySelector('[data-dollar-message]');
+        if (node) { node.textContent = current.error || message; node.className = current.error || tone === 'error' ? 'error' : 'muted'; }
+      },
+      save:async input=>{
+        if (current.busy) throw Error('Wait for the current refresh to finish.');
+        await refreshDollarBazaars(false,input);
+        if (current.error) throw Error(current.error);
+        return marketEngine.buildDollarStatus(current.data || {});
+      },
+      renderList:(list,rows,status)=>{
+        list.classList.add('dollar-bazaar-list');
+        list.innerHTML = rows.length ? rows.map(row=>`<article class="dollar-bazaar-row">
+          <div><strong>${escapeHtml(row.sellerName)} [${row.sellerId}]</strong>
+          <small>${row.itemCount === null ? 'Items unknown' : number(row.itemCount)+' listed items'}
+          ${row.isOpen === null ? '' : row.isOpen ? ' · Open' : ' · Closed'}
+          ${row.dollarSales === null ? '' : ' · '+number(row.dollarSales)+' dollar sales'}</small>
+          <small>${row.sources.map(source=>(source==='torn'?'Torn':'Weav3r')+' '+relativeTime(row.sourceTimes[source])+
+            ((source==='torn'?status.tornError:status.lastError)?' (stale)':'')).join(' · ')}</small></div>
+          <div class="dollar-bazaar-value"><strong>${row.totalValue === null ? 'Unknown' : marketMoney(row.totalValue)}</strong><small>Inventory value</small></div>
+          <a class="action-link" href="${escapeHtml(row.href)}">Open bazaar</a></article>`).join('') :
+          moduleMessage(current.busy ? 'Loading $1 Bazaars…' : 'No bazaars match these filters.');
+      }
+    });
+  }
+  const button = root.querySelector('[data-action="refresh-dollar-bazaars"]');
+  button.disabled = current.busy;
+  button.textContent = current.busy ? 'Refreshing…' : 'Refresh now';
+  const status = marketEngine.buildDollarStatus(current.data || {});
+  dollarPanel.eventState = status.blackFriday;
+  dollarPanel.render(status);
+  if (current.busy) for (const node of root.querySelectorAll('[data-dollar-panel] [role="switch"]')) node.disabled = true;
 }
-async function refreshDollarBazaars(force = false) {
-if(dataState.settings.monitoring.dollarBazaars===false)return false;
-const current = moduleState.dollarBazaars;
-if (current.busy) return false;
-const cached = dataState.caches.dollarBazaars;
-if (!force && Number(cached?.nextRefreshAt) > Date.now()) { current.data = cached; renderDollarBazaars(); return false; }
-current.lastAttemptAt = Date.now();
-current.busy = true;
-current.error = '';
-renderDollarBazaars();
-try {
-await ensurePermissionSession(false);
-if (!hasScope(DOLLAR_BAZAARS_SCOPE)) throw new Error(`Your SLINK account does not have ${DOLLAR_BAZAARS_SCOPE} permission.`);
-if(dataState.settings.monitoring.dollarBazaars===false)return false;
-const body = await requestJson(`${URLS.weaver}/api/dollar-bazaars/bazaars?page=1&limit=${DOLLAR_BAZAAR_LIMIT}`);
-const fetchedAt = Date.now();
-current.data = dataState.caches.dollarBazaars = {
-fetchedAt,
-nextRefreshAt:fetchedAt + DOLLAR_BAZAAR_REFRESH_MS,
-sourceUrl:'https://weav3r.dev/dollar-bazaars',
-bazaars:weaverDollarBazaarItems(body)
-};
-writeDataState();
-} catch (error) {
-current.error = errorMessage(error);
-} finally {
-current.busy = false;
-renderDollarBazaars();
-}
-return true;
+async function refreshDollarBazaars(force = false, input = null) {
+  const current = moduleState.dollarBazaars;
+  const enabled = () => dataState.settings.monitoring.dollarBazaars !== false;
+  if (!enabled() || current.busy) return false;
+  const cached = dataState.caches.dollarBazaars || {};
+  if (!force && !input && !marketEngine.dollarDue(cached)) {
+    current.data = cached;
+    renderDollarBazaars();
+    return false;
+  }
+  current.lastAttemptAt = Date.now();
+  current.busy = true;
+  current.error = '';
+  renderDollarBazaars();
+  const owner = dataState.caches;
+  const key = currentApiKey();
+  const active = () => owner === dataState.caches && enabled() && key === currentApiKey() && hasScope(DOLLAR_BAZAARS_SCOPE);
+  try {
+    await ensurePermissionSession(false);
+    if (!active()) throw Error('Verify your SLINK $1 Bazaars access.');
+    const record = {...cached};
+    if (input) marketEngine.configureDollar(record,input);
+    const next = await marketEngine.refreshDollar(record,force,{
+      errorMessage,
+      torn:(path,canRequest=()=>true)=>active() && canRequest() ? tornJson(path,'SLINK $1 Bazaars',{
+        priority:'market',wait:false,apiKey:key,limit:marketEngine.TORN_PRIORITY_LIMITS.normal,
+        active:()=>active() && canRequest()
+      }) : null,
+      weaver:url=>{
+        if (!active()) throw Error('Verify your SLINK $1 Bazaars access.');
+        return requestJson(url);
+      }
+    });
+    if (!active()) return false;
+    current.data = dataState.caches.dollarBazaars = next;
+    writeDataState();
+  } catch (error) {
+    current.error = errorMessage(error);
+  } finally {
+    current.busy = false;
+    renderDollarBazaars();
+  }
+  return true;
 }
 function cleanAwardText(value) {
 return String(value || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/\s+/g, ' ').trim();

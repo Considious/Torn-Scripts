@@ -111,14 +111,14 @@ assert.match(source, /\/api\/marketplace\/\$\{encodeURIComponent\(target\.itemId
 assert.match(source, /\/api\/marketplace'/);
 assert.match(source, /\/api\/pricelist\/\$\{encodeURIComponent\(userId\)\}/);
 assert.match(source, /marketEngine\.refreshPrices/);
-assert.match(source, /function weaverDollarBazaarItems/);
+assert.match(source, /marketEngine\.buildDollarStatus/);
 assert.match(source, /function refreshDollarBazaars/);
-assert.match(source, /\/api\/dollar-bazaars\/bazaars\?page=1&limit=\$\{DOLLAR_BAZAAR_LIMIT\}/);
+assert.match(source, /\/api\/dollar-bazaars\/bazaars\?page=1&limit=100/);
 assert.match(source, /totalMarketValue/);
 assert.match(source, /function sellerBazaarUrl/);
-assert.match(source, /DOLLAR_BAZAAR_REFRESH_MS = 60 \* 60_000/);
+assert.match(source, /DOLLAR_REFRESH_MS = 60 \* 60_000/);
 assert.match(source, /data-action="refresh-dollar-bazaars"/);
-assert.match(source, /No page scraping and no Torn API usage/);
+assert.match(source, /Torn directory checks use your API key when enabled/);
 assert.match(source, /data-field="market-weaver-pricelist"/);
 assert.match(source, /data-field="market-weaver-source-order"/);
 assert.match(source, /data-action="sync-market-weaver-pricelist"/);

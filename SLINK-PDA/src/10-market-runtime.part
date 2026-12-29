@@ -1,6 +1,6 @@
 const marketEngine = globalThis.SLINK_MARKET;
 const {normalizePriority:normalizeMarketPriority, normalizeWatch:normalizeMarketWatch,
-  catalogItems, weaverListings, sellerBazaarUrl, weaverPricelistItems, formatMoney:marketMoney} = marketEngine;
+  catalogItems, weaverListings, weaverPricelistItems, formatMoney:marketMoney} = marketEngine;
 function marketSettings() {
   const input = dataState.settings.market || {};
   const settings = marketEngine.normalizeSettings(input);
@@ -25,45 +25,6 @@ weaver:stored.weaver && typeof stored.weaver === 'object' ? stored.weaver : { ev
 fetchedAt:Number(stored.fetchedAt) || 0,
 lastError:String(stored.lastError || '')
 };
-}
-function weaverDollarBazaarItems(body = {}) {
-const bazaarRows = Array.isArray(body?.bazaars) ? body.bazaars : Array.isArray(body?.data?.bazaars) ? body.data.bazaars : [];
-if (bazaarRows.length) return bazaarRows.map(row => {
-const sellerId = Math.max(0, Math.trunc(Number(row?.playerId ?? row?.player_id ?? row?.sellerId ?? row?.seller_id) || 0));
-return {
-sellerId,
-sellerName:String(row?.name ?? row?.sellerName ?? row?.seller_name ?? row?.playerName ?? row?.player_name ?? `Player ${sellerId}`).trim().slice(0, 160),
-itemCount:Math.max(0, Math.trunc(Number(row?.itemCount ?? row?.item_count) || 0)),
-totalValue:Math.max(0, Math.trunc(Number(row?.totalMarketValue ?? row?.total_market_value ?? row?.totalValue ?? row?.total_value) || 0)),
-href:sellerBazaarUrl(sellerId)
-};
-}).filter(row => row.sellerId > 0 && row.itemCount > 0 && row.totalValue > 0)
-.sort((left, right) => right.totalValue - left.totalValue || right.itemCount - left.itemCount || left.sellerName.localeCompare(right.sellerName))
-.slice(0, DOLLAR_BAZAAR_LIMIT);
-// Group the item-oriented cache used by 0.4.3-0.4.4 so saved results
-// immediately follow the new one-row-per-bazaar presentation.
-const itemRows = Array.isArray(body?.items) ? body.items : Array.isArray(body?.data?.items) ? body.data.items : [];
-const grouped = new Map();
-for (const row of itemRows) {
-const sellerId = Math.max(0, Math.trunc(Number(row?.playerId ?? row?.player_id ?? row?.sellerId ?? row?.seller_id) || 0));
-if (!sellerId) continue;
-const marketPrice = Math.max(0, Math.trunc(Number(row?.marketPrice ?? row?.market_price) || 0));
-const quantity = Math.max(0, Math.trunc(Number(row?.quantity ?? row?.amount) || 0));
-const current = grouped.get(sellerId) || {
-sellerId,
-sellerName:String(row?.sellerName ?? row?.seller_name ?? row?.playerName ?? row?.player_name ?? `Player ${sellerId}`).trim().slice(0, 160),
-itemCount:0,
-totalValue:0,
-href:sellerBazaarUrl(sellerId)
-};
-current.itemCount += Math.max(1, Math.trunc(Number(row?.itemCount ?? row?.item_count) || 1));
-current.totalValue += Math.max(0, Math.trunc(Number(row?.totalValue ?? row?.total_value) || marketPrice * quantity));
-grouped.set(sellerId, current);
-}
-return [...grouped.values()]
-.filter(row => row.totalValue > 0)
-.sort((left, right) => right.totalValue - left.totalValue || right.itemCount - left.itemCount || left.sellerName.localeCompare(right.sellerName))
-.slice(0, DOLLAR_BAZAAR_LIMIT);
 }
 function marketOpportunities(runtime = marketRuntime()) {
   const limit = marketWatchLimit();

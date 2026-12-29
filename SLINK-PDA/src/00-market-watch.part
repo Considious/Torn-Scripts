@@ -349,10 +349,206 @@
 
   function blackFridayState(stored, now) {
     const event = stored.calendar?.event;
-    if (!stored.useTorn || !event || stored.calendar.error || now >= stored.calendar.next) return 'unavailable';
+    if (stored.useTorn !== true || !event || stored.calendar.error || now >= stored.calendar.next) return 'unavailable';
     if (now >= event.expire) return 'expired';
     if (now < event.unlock) return 'unavailable';
     return stored.activeEvent === event.start ? 'enabled' : 'available';
+  }
+
+  const DOLLAR_REFRESH_MS = 60 * 60_000;
+  const DOLLAR_EVENT_MS = 10 * 60_000;
+
+  function dollarSchedule(record, now) {
+    const state = blackFridayState(record,now);
+    const event = record.calendar?.event;
+    const times = [Math.max(record.weaverRetry || 0,record.nextRefreshAt || now)];
+    if (record.useTorn === true) {
+      const interval = state === 'enabled' ? DOLLAR_EVENT_MS : DOLLAR_REFRESH_MS;
+      times.push(Math.max(record.torn?.retry || 0,(record.torn?.at || 0)+interval),record.calendar?.next || now);
+      if (event?.unlock > now) times.push(event.unlock);
+      if (event?.expire > now) times.push(event.expire);
+    }
+    return Math.min(...times);
+  }
+
+  function buildDollarStatus(stored = {}) {
+    const now = Date.now();
+    const weaver = weaverDollarBazaars({bazaars:stored.bazaars,items:stored.items});
+    const bazaars = mergeDollarBazaars(weaver,stored.useTorn === true ? stored.torn?.rows : [],{
+      weaver:stored.fetchedAt,torn:stored.torn?.at
+    });
+    return {bazaars,items:bazaars,bazaarCount:bazaars.length,
+      itemCount:bazaars.reduce((count,row)=>count+(row.itemCount || 0),0),
+      fetchedAt:Number(stored.fetchedAt)||0,nextRefreshAt:dollarSchedule(stored,now),lastError:stored.lastError || '',
+      sourceUrl:'https://weav3r.dev/dollar-bazaars',useTorn:stored.useTorn === true,
+      tornAt:stored.torn?.at || 0,tornError:stored.torn?.error || '',calendarError:stored.calendar?.error || '',
+      event:stored.calendar?.event || null,blackFriday:blackFridayState(stored,now)};
+  }
+
+  function dollarDue(record, now = Date.now()) {
+    return dollarSchedule(record, now) <= now || Boolean(record.activeEvent && blackFridayState(record,now) !== 'enabled');
+  }
+
+  function configureDollar(record, input) {
+    if (typeof input.useTorn === 'boolean') {
+      record.useTorn = input.useTorn;
+      if (!input.useTorn) delete record.activeEvent;
+    }
+    if (typeof input.accelerate === 'boolean') {
+      if (input.accelerate && blackFridayState(record,Date.now()) !== 'available' &&
+          blackFridayState(record,Date.now()) !== 'enabled') throw Error('Black Friday Mode is outside its verified event window.');
+      if (input.accelerate) record.activeEvent = record.calendar.event.start;
+      else delete record.activeEvent;
+    }
+  }
+
+  async function refreshDollar(record, force, {torn, weaver, errorMessage}) {
+    const next = {...record, useTorn:record.useTorn === true};
+    let now = Date.now();
+    if (next.useTorn && (!next.calendar?.next || now >= next.calendar.next)) {
+      try {
+        const event = blackFridayWindow(await torn('/v2/torn/calendar'),now);
+        const near = event && now >= event.unlock-6*DOLLAR_REFRESH_MS && now < event.expire;
+        next.calendar = {event,next:now+(near ? DOLLAR_REFRESH_MS : 6*DOLLAR_REFRESH_MS),error:''};
+      } catch (error) {
+        next.calendar = {event:next.calendar?.event,next:now+Math.max(DOLLAR_REFRESH_MS,Number(error.retryAfterMs)||0),
+          error:errorMessage(error)};
+      }
+    }
+    now = Date.now();
+    if (blackFridayState(next,now) !== 'enabled') delete next.activeEvent;
+    if (next.useTorn) {
+      const interval = blackFridayState(next,now) === 'enabled' ? DOLLAR_EVENT_MS : DOLLAR_REFRESH_MS;
+      if (now >= Math.max(next.torn?.retry || 0,(next.torn?.at || 0)+interval)) {
+        try {
+          const body = await torn('/v2/market/bazaar',()=>interval === DOLLAR_REFRESH_MS ||
+            blackFridayState(next,Date.now()) === 'enabled');
+          if (body !== null) next.torn = {rows:tornDollarBazaars(body),at:Date.now(),retry:0,error:''};
+        } catch (error) {
+          next.torn = {...next.torn,retry:Date.now()+Math.max(DOLLAR_REFRESH_MS,Number(error.retryAfterMs)||0),
+            error:errorMessage(error)};
+        }
+      }
+    }
+    now = Date.now();
+    if (now >= (next.weaverRetry || 0) && ((force && now - (next.fetchedAt || 0) >= 60_000) || now >= (next.nextRefreshAt || 0))) {
+      try {
+        const body = await weaver('https://weav3r.dev/api/dollar-bazaars/bazaars?page=1&limit=100');
+        if (!Array.isArray(body?.bazaars) && !Array.isArray(body?.data?.bazaars) &&
+            !Array.isArray(body?.items) && !Array.isArray(body?.data?.items)) throw Error('Weav3r returned an invalid bazaar response.');
+        const rows = weaverDollarBazaars(body);
+        const raw = body.bazaars ?? body.data?.bazaars ?? body.items ?? body.data?.items;
+        if (raw.length && !rows.length) throw Error('Weav3r returned no valid sellers.');
+        next.fetchedAt = Date.now();
+        next.nextRefreshAt = next.fetchedAt + DOLLAR_REFRESH_MS;
+        next.bazaars = rows;
+        delete next.items;
+        next.lastError = '';
+        next.weaverRetry = 0;
+      } catch (error) {
+        next.weaverRetry = Date.now()+Math.max(DOLLAR_REFRESH_MS,Number(error.retryAfterMs)||0);
+        next.nextRefreshAt = next.weaverRetry;
+        next.lastError = errorMessage(error);
+      }
+    }
+    if (blackFridayState(next,Date.now()) !== 'enabled') delete next.activeEvent;
+    return next;
+  }
+
+  function mountDollarPanel(content, {escapeHtml, relativeTime, setMessage, errorMessage, save, renderList}) {
+    const money = formatMoney;
+    let current = null;
+    let stopped = false;
+    let saving = false;
+    content.innerHTML = `<div class="slink-dollar-filters">
+      <label>Seller <input name="search" type="search" placeholder="Name or player ID"></label>
+      <label>Sources <select name="source"><option value="">All sources</option><option value="weaver">Weav3r</option><option value="torn">Torn</option></select></label>
+      <label>Sort <select name="sort"><option value="value">Estimated value</option><option value="items">Listed items</option><option value="sales">Dollar sales</option><option value="updated">Recently checked</option><option value="name">Seller name</option></select></label>
+      <label>Minimum value <input name="min" type="number" min="0"></label>
+      <label>Maximum item price <input name="max" type="number" min="0"></label>
+      <label><input name="open" type="checkbox"> Open bazaars only</label>
+      <label><input name="includeUnknown" type="checkbox"> Include unknowns in active filters</label>
+      </div><div class="slink-dollar-filters">
+      <label><input name="useTorn" type="checkbox" role="switch"> Torn directory (experimental)</label>
+      <label><input name="accelerate" type="checkbox" role="switch"> Black Friday Mode</label>
+      <small data-event></small></div>
+      <div class="slink-dollar-list"></div>`;
+    const controls = Object.fromEntries([...content.querySelectorAll('[name]')].map(node=>[node.name,node]));
+    const list = content.querySelector('.slink-dollar-list');
+    const eventStatus = content.querySelector('[data-event]');
+    const labels = {weaver:'Weav3r',torn:'Torn'};
+    const tct = at => new Date(at).toISOString().replace('T',' ').slice(0,16)+' TCT';
+    function setStatus() {
+      if (!current) return;
+      const errors = [current.lastError && 'Weav3r: '+current.lastError,current.tornError && current.useTorn && 'Torn: '+current.tornError,
+        current.calendarError && current.useTorn && 'Calendar: '+current.calendarError].filter(Boolean);
+      setMessage(errors.join(' · ') || `Weav3r: ${relativeTime(current.fetchedAt)} · Torn: ${current.useTorn ? relativeTime(current.tornAt) : 'off'}`,
+        errors.length ? 'error' : 'ready');
+      const state = current.blackFriday;
+      const event = current.event;
+      const countdown = Math.max(0, Math.ceil((current.nextRefreshAt-Date.now())/1000));
+      const info = state === 'enabled' ? `Enabled through ${tct(event.expire)}. Torn: 10 min; Weav3r: 1 hour.` :
+        state === 'available' ? 'Available. Turn it on to check Torn every 10 minutes.' :
+        state === 'expired' ? 'Expired. Normal checks restored.' :
+        event && !current.calendarError && event.unlock>Date.now() && current.useTorn ? `Available from ${tct(event.unlock)}.` :
+        'Unavailable without a verified Torn calendar window.';
+      eventStatus.textContent = info + (current.nextRefreshAt ? ` Next scheduled check in ${Math.floor(countdown/60)}m ${countdown%60}s.` : '');
+    }
+    function renderRows() {
+      const options = Object.fromEntries(['search','source','sort','min','max','open','includeUnknown'].map(key=>
+        [key,controls[key].type === 'checkbox' ? controls[key].checked : controls[key].value]));
+      const rows = filterDollarBazaars(current?.bazaars || [],options);
+      if (renderList) return renderList(list, rows, current);
+      list.innerHTML = rows.length ? rows.map(row => `<article class="slink-dollar-row"><header><div>
+        <strong>${escapeHtml(row.sellerName)} [${row.sellerId}]</strong>
+        <small>${row.itemCount === null ? 'Listed items unknown' : row.itemCount+' listed items'}
+        · ${row.isOpen === null ? 'Status unknown' : row.isOpen ? 'Open per Torn' : 'Closed per Torn'}</small></div>
+        <div class="slink-dollar-total"><strong>${row.totalValue === null ? 'Unknown' : money(row.totalValue)}</strong><small>inventory value</small></div></header>
+        <footer><small>${row.sources.length === 2 ? 'Both' : labels[row.sources[0]]}
+        ${row.dollarSales === null ? '' : ' · '+row.dollarSales+' dollar sales'}
+        <br>${row.sources.map(source=>`${labels[source]} ${source === 'torn' ? 'directory' : 'inventory snapshot'}: ${relativeTime(row.sourceTimes[source])}${(source === 'torn' ? current.tornError : current.lastError) ? ' (stale)' : ''}`).join('<br>')}</small>
+        <a href="${escapeHtml(row.href)}" target="_blank" rel="noopener noreferrer">Open bazaar</a></footer></article>`).join('') :
+        '<div class="slink-dollar-empty">No bazaars match these filters.</div>';
+    }
+    function render(status) {
+      if (stopped) return;
+      current = status;
+      controls.useTorn.disabled = saving;
+      controls.useTorn.checked = current.useTorn;
+      controls.accelerate.checked = current.blackFriday === 'enabled';
+      controls.accelerate.disabled = saving || !['available','enabled'].includes(current.blackFriday);
+      setStatus();
+      renderRows();
+    }
+    content.addEventListener('input',onFilter);
+    function onFilter(event) {
+      if (controls[event.target.name] === event.target && !['useTorn','accelerate'].includes(event.target.name)) renderRows();
+    }
+    async function saveSettings(event) {
+      if (saving || stopped) return;
+      saving = true;
+      const field = event.target;
+      controls.useTorn.disabled = controls.accelerate.disabled = true;
+      try {
+        render(await save({[field.name]:field.checked}));
+      } catch (error) {
+        if (stopped) return;
+        if (current) render(current);
+        setMessage(errorMessage(error),'error');
+      } finally {
+        saving = false;
+        controls.useTorn.disabled = false;
+        controls.accelerate.disabled = !['available','enabled'].includes(current?.blackFriday);
+      }
+    }
+    controls.useTorn.addEventListener('change',saveSettings);
+    controls.accelerate.addEventListener('change',saveSettings);
+    return {render, setStatus, stop() {
+      stopped = true;
+      content.removeEventListener('input',onFilter);
+      controls.useTorn.removeEventListener('change',saveSettings);
+      controls.accelerate.removeEventListener('change',saveSettings);
+    }};
   }
 
   const weaverDollarBazaarItems = weaverDollarBazaars;
@@ -702,6 +898,7 @@
     WEAVER_PRICELIST_REFRESH_MS, WEAVER_RATE_WINDOW_MS, WEAVER_REFRESH_MS, WEAVER_SUMMARY_REFRESH_MS, activeSlotCount, activeSlotKeys, bazaarUrl, catalogItems, defaultSettings, effectivePriority,
     itemMarketCache, itemMarketListings, itemMarketNextCheckAt, itemMarketUrl, listingHighlightState, normalizePriority, normalizeSettings,
     normalizeWatch, opportunityRows, pointsMarketListings, pointsMarketUrl, shopSellDetails, staleRetryMs, weaverListings,
+    mountDollarPanel, dollarSchedule, dollarDue, buildDollarStatus, configureDollar, refreshDollar,
     tornDollarBazaars, mergeDollarBazaars, filterDollarBazaars, blackFridayWindow, blackFridayState,
     sellerBazaarUrl, weaverDollarBazaars, weaverDollarBazaarItems, weaverMarketplaceItems, weaverPricelistItems, weaverPricelistTarget
   });
