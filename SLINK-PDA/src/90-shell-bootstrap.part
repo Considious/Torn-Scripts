@@ -1643,9 +1643,9 @@ if (action === 'dismiss-war-retal') {
 const attackId = String(event.target.closest('[data-war-retal]')?.dataset.warRetal || '');
 const retal = (moduleState.war.data?.snapshot?.retals || []).find(row => String(row?.attackId || row?.attackerId) === attackId);
 if (retal) {
-const key = `user:${Number(retal.attackerId) || attackId}`;
+const key = global.SLINK_RANKED_WAR.retalDismissKey(retal);
 if (!dataState.settings.war.dismissedRetals || typeof dataState.settings.war.dismissedRetals !== 'object') dataState.settings.war.dismissedRetals = {};
-dataState.settings.war.dismissedRetals[key] = Number(retal.expiresAt) || Math.floor(Date.now() / 1000) + 300;
+dataState.settings.war.dismissedRetals[key] = Number(retal.expiresAt ?? retal.expires_at) || Math.floor(Date.now() / 1000) + 300;
 await savePdaChanges();
 renderWar();
 }

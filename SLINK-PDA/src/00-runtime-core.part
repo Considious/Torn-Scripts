@@ -2602,20 +2602,18 @@ else delete entries[String(id)];
 await writeDataState();
 return existed;
 }
-function scopeMatches(granted, required) {
-const left = String(granted || '');
-const right = String(required || '');
-return left === '*' || left === right || (left.endsWith('.*') && right.startsWith(left.slice(0, -1)));
+function scopeMatches(granted,required) {
+return global.SLINK_ACCESS_POLICY.scopeMatches(granted,required);
 }
 function hasGrantedScope(required) {
-return (dataState.sessions.permission?.scopes || []).some(scope => scopeMatches(scope, required));
+return global.SLINK_ACCESS_POLICY.granted(dataState.sessions.permission?.scopes,required);
 }
 function hasScope(required) {
 return Boolean(validSession('permission',0) && (hasAdminScope() || hasGrantedScope(required)));
 }
 function hasAdminScope() {
 const session = validSession('permission',0);
-return Boolean(session && (session.scopes || []).some(scope => String(scope) === 'admin.*' || String(scope) === '*'));
+return global.SLINK_ACCESS_POLICY.hasAdmin(session?.scopes);
 }
 function hasThemeScope(required) {
 return hasAdminScope() || hasScope(required);

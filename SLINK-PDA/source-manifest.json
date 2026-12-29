@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-6a12230d195397ab38c4717e2fd64ffeab9bc2831b59576666810c35874a32b9",
+  "revision": "sha256-6e046311cea510760ffc1ce2013dd4fdb4366cd232c643733a7a91887531f53a",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -16,6 +16,7 @@
     "src/00-efficiency.part",
     "src/00-market-watch.part",
     "src/00-player-daily.part",
+    "src/00-access-policy.part",
     "src/00-ranked-war.part",
     "src/00-target-list.part",
     "src/00-bounties.part",

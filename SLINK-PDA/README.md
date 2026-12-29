@@ -422,3 +422,9 @@ Player Stats reads previous mobile caches and uses the common daily reset and fa
 Launcher 0.4.316 continues to use the stable bundle. Target List polling and stakeouts, bounty scanning and filters, Mugging assignments and reports, and War attack tracking come from extension src/core via tools/shared-runtime.py. Regenerate the 00-*.part sources before publishing.
 
 During an active war SLINK can read the player's own attacks once per minute even when someone else is collecting faction attacks. The personal feed stays local. Faction uploads require the assigned heartbeat and faction scope. Limited keys can still display the war snapshot. The mobile adapter keeps its request budget, controls and storage. Run test-shared-stats-war-level.mjs to check permission changes, overlapping feeds and delayed payouts.
+
+### War controls, Access and Quality of Life · 2026-12-29
+
+Stable launcher 0.4.316 loads the generated 00-access-policy and 00-ranked-war fragments and the updated qol-core add-on. Explicit product grants stay separate from administrative access. PDA still checks session validity. War claims use the shared request builder. Retals respect the current server mode, full opponent roster, expiry, dismissals and PDA snoozes.
+
+Inventory, armory and trade item information now comes from the shared item view. The PDA host still manages page activity, inventory remounts, storage, focus and user gestures. Run test-shared-controls.mjs, test-alert-controls.mjs and test-qol-adapter.mjs alongside the full suite.

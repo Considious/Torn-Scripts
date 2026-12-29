@@ -1312,16 +1312,8 @@ return `<article class="war-card"><div class="war-card-head"><a href="https://ww
 }
 function warVisibleRetals(snapshot, active) {
 const settings = dataState.settings.war;
-if (settings.retalAlerts === false || Number(settings.retalSnoozedUntil || 0) > Date.now()) return [];
-const now = Math.floor(Date.now() / 1000);
-const dismissed = settings.dismissedRetals && typeof settings.dismissedRetals === 'object' ? settings.dismissedRetals : {};
-const opponentIds = new Set((snapshot?.members || []).map(warMemberId));
-return (Array.isArray(snapshot?.retals) ? snapshot.retals : []).filter(retal => {
-const expiresAt = Number(retal?.expiresAt ?? retal?.expires_at) || now + 300;
-const key = `user:${Number(retal?.attackerId) || String(retal?.attackId || '')}`;
-const opponentRetal = settings.mode === 'termed' && (Number(retal?.attackerFactionId) === Number(active?.opponentId) || opponentIds.has(Number(retal?.attackerId)));
-return expiresAt > now && Number(dataState.settings.alerts.snoozedUntil?.[`war-retal:${String(retal.attackId || retal.attackerId)}`] || 0) <= Date.now() && !opponentRetal && Number(dismissed[key] || dismissed[String(retal?.attackId)] || 0) <= now;
-});
+return global.SLINK_RANKED_WAR.visibleRetals({snapshot,active,settings,mode:settings.mode,
+  dismissed:settings.dismissedRetals,snoozes:dataState.settings.alerts.snoozedUntil});
 }
 function warRetalControls() {
 const settings = dataState.settings.war;

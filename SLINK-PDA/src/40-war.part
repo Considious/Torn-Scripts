@@ -245,8 +245,11 @@ if (!targetId) { current.error = 'Select a med-out target first.'; renderWar(); 
 const member = (current.data?.snapshot?.members || []).find(row => warMemberId(row) === targetId);
 const assigneeId = warOfficer() ? Number(root?.querySelector('[data-field="war-claim-assignee"]')?.value) || 0 : 0;
 try {
-const response = await productRequest('war', `/api/wars/${encodeURIComponent(active.warId)}/claims`, { method:'POST', body:{ opponent_faction_id:active.opponentId, operation, targetId, targetName:String(member?.name || `Player ${targetId}`), assigneeId, minutes:30 } });
-current.data.snapshot.claims = Array.isArray(response?.claims) ? response.claims : current.data.snapshot.claims;
+const claims = await global.SLINK_RANKED_WAR.updateClaim(active,{
+  operation,targetId,targetName:member?.name || `Player ${targetId}`,assigneeId
+},(path,options)=>productRequest('war',path,options));
+if (current.data?.activeWar?.warId !== active.warId) return;
+if (claims && current.data.snapshot) current.data.snapshot.claims = claims;
 current.error = ''; writeDataState(); renderWar();
 } catch (error) { current.error = errorMessage(error); renderWar(); }
 }

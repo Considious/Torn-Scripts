@@ -3,9 +3,7 @@
 (function(global){
   'use strict';
   const Q=global.SLINK_QOL;
-  const inventoryHeader='.title.left:has(> .name-wrap)';
-  const inventoryQuantity='.title.left > .name-wrap > .qty';
-  const decorations='.slink-qol-add,.slink-qol-effect,.slink-qol-info,.slink-qol-value';
+  const {inventoryQuantity,decorations}=Q;
   function create(host){
     const doc=host.document||global.document;
     let config=Q.normalize(),loaded=false,allowed=false,stopped=false,observer=null,inventoryRootObserver=null,scope=null,timer=null,busy=false,preparing=false,queue=Promise.resolve(),context=null,seenAt=0;
@@ -103,90 +101,13 @@
       if(!allowed)return;notice('Loading item information…');
       try{const result=await host.info(force);metadata=new Map(Q.catalog(result.catalog).map(x=>[x.id,x]));bonus=Q.bonuses(result.perks);catalogAt=Number(result.catalogAt)||Date.now();profileAt=Number(result.profileAt)||Date.now();bonusAt=Number(result.perksAt)||Date.now();context=result.context||null;notice('Item information loaded.');schedule();}catch(e){notice(e.message||String(e));throw e;}
     }
-    function quantity(row,inventory=false){
-      const raw=inventory
-        ?row.querySelector(inventoryQuantity)||row.querySelector('.qty,[data-qty],.quantity')
-        :row.querySelector('.qty,[data-qty],[class*="quantity"]');
-      const text=raw?.dataset.qty||raw?.textContent||row.dataset.qty||row.dataset.quantity;
-      const match=String(text||'').replace(/,/g,'').match(/\d+/);
-      return match?Number(match[0]):null;
-    }
-    function readRows(source){
-      const out=[];const selectors=source==='inventory'?'li[data-item][data-category],li[data-id][data-category]':'.armoury-tabs .item-list>li,#faction-armoury-tabs ~ .armoury-tabs .item-list>li';
-      for(const row of scope?.querySelectorAll(selectors)||[]){
-        if(row.closest('.slink-qol')||!row.getClientRects().length)continue;
-        const id=String(source==='inventory'?row.dataset.item||row.dataset.id:row.querySelector('[data-itemid]')?.dataset.itemid||row.dataset.itemid||'');if(!/^[1-9]\d*$/.test(id))continue;
-        const meta=metadata.get(id),name=meta?.name||Array.from(row.querySelector('.name .bold,.name-wrap .name,.name,[data-name]')?.childNodes||[]).filter(n=>!n.matches?.(decorations)).map(n=>n.textContent).join('').trim()||'Item '+id;
-        const category=String(row.dataset.category||meta?.type||'');
-        const usable=/medical|drug|candy|alcohol|energy.?drink|booster|supply.?pack/i.test(category)||/Blood Bag|First Aid Kit|Morphine/.test(name);
-        const q=quantity(row,source==='inventory'),item={...meta,id,name,quantity:q,source,usable,row};item.effect=Q.effect({...meta,name,type:meta?.type||category},bonus);out.push(item);
-      }
-      return out;
-    }
+    const {quantity,readRows,decorate,renderTrade,readLife,currentHospital,medicalSignature} =
+      Q.createItemView({doc,node,button,mutate,state:()=>({scope,metadata,bonus,config})});
     function makeUse(source,id,name){const b=button(name,event=>use(source,id,event),{'data-qol-use':id});b.disabled=busy;return b;}
-    function setPreview(element,text,title){
-      if(element.textContent!==text)element.textContent=text;
-      if(element.title!==title)element.title=title;
-    }
-    function decorate(source,rows){
-      const inventory=source==='inventory';
-      for(const item of rows){
-        const row=item.row, header=inventory?row.querySelector(inventoryHeader):null;
-        const nameWrap=header?.querySelector(':scope > .name-wrap');
-        const nameNode=header||row.querySelector('.name,.name-wrap,[data-name]');
-        const favorite=config.favorites.some(f=>f.source===source&&f.id===item.id);
-        let action=row.querySelector('.slink-qol-add');
-        if(!config.quickItems||!item.usable||!nameNode)action?.remove();
-        else {
-          if(!action){action=button('',()=>mutate(s=>s.favorites.some(f=>f.source===source&&f.id===item.id)
-            ? {...s,favorites:s.favorites.filter(f=>f.source!==source||f.id!==item.id)} : Q.addFavorite(s,{source,id:item.id,name:item.name})),
-            {class:'slink-qol-add slink-page-action'});}
-          if(action.parentNode!==nameNode){
-            if(nameWrap)nameWrap.after(action);
-            else nameNode.insertBefore(action,nameNode.querySelector(':scope > .slink-qol-effect,:scope > .slink-qol-value'));
-          }
-          const label=(favorite?'Remove ':'Add ')+item.name+(favorite?' from':' to')+' SLINK Quick Use';
-          if(action.textContent!==(favorite?'★':'☆'))action.textContent=favorite?'★':'☆';
-          if(action.getAttribute('aria-label')!==label){action.setAttribute('aria-label',label);action.title=label;action.setAttribute('aria-pressed',String(favorite));}
-        }
-        let effect=row.querySelector('.slink-qol-effect');
-        const value=config.effects&&item.effect?.kind!=='description'?item.effect?.label:'';
-        if(value&&nameNode){
-          effect||=node('small',undefined,{class:'slink-qol-effect slink-page-note'});
-          if(effect.parentNode!==nameNode){
-            if(nameWrap)(action?.parentNode===header?action:nameWrap).after(effect);
-            else nameNode.insertBefore(effect,nameNode.querySelector(':scope > .slink-qol-value'));
-          }
-          const compact=inventory?value.replace('m hospital','m hosp').replace('m cooldown','m CD').replace(' (incl. bonus)',''):value;
-          let title=value.replace('m hospital',' minutes of hospital time').replace('m cooldown',' minutes of cooldown').replace('incl. bonus','includes bonus');
-          if(item.effect.kind==='medical'&&item.effect.verified&&bonus.medical>0)title+=' (includes medical effectiveness bonuses)';
-          setPreview(effect,compact,inventory?title:'');
-        }
-        else effect?.remove();
-        const priceClass=inventory?'slink-qol-value':'slink-qol-info';
-        let info=row.querySelector(inventory?'.slink-qol-value':':scope > .slink-qol-info');
-        const priceParent=inventory&&nameNode?nameNode:row;
-        if(!config.values||Q.finite(item.price)===null||item.quantity===null){info?.remove();continue;}
-        const each='$'+Math.round(item.price).toLocaleString();
-        const total='$'+Math.round(item.price*item.quantity).toLocaleString();
-        const title=`Market estimate ${each} each · ${total} total`;
-        info||=node(inventory?'span':'small',undefined,{class:priceClass+(inventory?' slink-page-positive':' slink-page-note')});
-        if(info.parentNode!==priceParent)priceParent.append(info);
-        const text=inventory?(item.quantity===1?each:each+' | '+total):title;
-        setPreview(info,text,inventory?title:'');
-      }
-    }
     function tradeValues(){
       if(global.location.pathname!=='/trade.php')return;
       scope=doc.querySelector('.content-wrapper[role="main"],#mainContainer,#mainwrap');if(!scope)return;
-      for(const row of scope.querySelectorAll('.cont .color1 .desc > li,.trade-items li[data-item],.trade-items li[data-itemid]')){
-        let info=row.querySelector(':scope>.slink-qol-info');if(!config.values){info?.remove();continue;}
-        const name=row.querySelector('.name')?.textContent.trim(),id=String(row.dataset.item||row.dataset.itemid||row.querySelector('[data-itemid]')?.dataset.itemid||'');
-        const matches=id?[metadata.get(id)].filter(Boolean):[...metadata.values()].filter(x=>x.name===name);
-        const item=matches.length===1?matches[0]:null,q=quantity(row);
-        if(!item||q===null||Q.finite(item.price)===null){info?.remove();continue;}
-        if(!info){info=node('small',undefined,{class:'slink-qol-info slink-page-note'});row.append(info);}const text=`Market estimate: $${Math.round(item.price*q).toLocaleString()} · ${q.toLocaleString()} × $${Math.round(item.price).toLocaleString()}`;if(info.textContent!==text)info.textContent=text;
-      }
+      renderTrade(scope);
       observer ||= new MutationObserver(()=>schedule());observer.observe(scope,{childList:true,subtree:true,characterData:true});
     }
     const inventoryScopeSelector='#mainContainer,.content-wrapper[role="main"],#mainwrap';
@@ -253,9 +174,6 @@
     function schedule(){syncBazaarDescription();if(!timer&&!stopped)timer=global.setTimeout(scan,120);}
     function clearDecorations(selector=decorations){scope?.querySelectorAll(selector).forEach(n=>n.remove());}
     function cleanNative(){syncBazaarDescription();observer?.disconnect();inventoryRootObserver?.disconnect();tray?.remove();tray=null;links?.remove();links=null;clearDecorations();}
-    function readLife(){const el=doc.querySelector('#barLife,[id^="barLife"],[aria-label^="Life:"]');const text=[el?.textContent,el?.getAttribute('title'),el?.getAttribute('aria-label')].join(' ');const m=text.replace(/,/g,'').match(/(\d+)\s*\/\s*(\d+)/);return m&&+m[2]>0?100*(1-+m[1]/+m[2]):null;}
-    function currentHospital(){const el=doc.querySelector('#sidebar [title*="Hospital" i] [data-time],#sidebar [data-time][title*="Hospital" i],#sidebar [data-state="hospital"]');const until=Number(el?.dataset.time||el?.dataset.until);if(until>Date.now()/1000)return (until*1000-Date.now())/60000;return null;}
-    function medicalSignature(value){return JSON.stringify([value?.life?.current,value?.life?.maximum,value?.status?.state,value?.status?.until]);}
     async function use(source,id,event){if(preparing)return;preparing=true;tray?.querySelectorAll('[data-qol-use]').forEach(b=>b.disabled=true);try{return await performUse(source,id,event);}finally{preparing=false;schedule();}}
     async function performUse(source,id,event){
       if(!event.isTrusted)throw Error('Quick use requires your own click or tap.');

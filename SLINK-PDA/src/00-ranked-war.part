@@ -222,5 +222,49 @@
     return (await readAttacks(war, request, 'user')).attacks;
   }
 
-  global.SLINK_RANKED_WAR = Object.freeze({emptyPersonalStats, mugFingerprint, addPersonalAttacks, canCollect, collectFaction, personalAttacks, discover, discoveryDue, phaseForStart, currentRankedWar, recentRankedResult, membersOf});
+  function retalDismissKey(retal) {
+    return `user:${Number(retal?.attackerId) || String(retal?.attackId || '')}`;
+  }
+
+  function visibleRetals({snapshot, settings, active, mode, dismissed, snoozes}, now = Date.now()) {
+    if (settings?.retalAlerts === false || Number(settings?.retalSnoozedUntil) > now) return [];
+    const seconds = Math.floor(now / 1000);
+    mode = snapshot?.config?.mode ?? snapshot?.mode ?? mode;
+    const opponent = Number(active?.opponentFactionId ?? active?.opponentId);
+    const members = new Set();
+    if (mode === 'termed') {
+      for (const id of Array.isArray(snapshot?.opponentMemberIds) ? snapshot.opponentMemberIds : []) members.add(Number(id));
+      for (const row of Array.isArray(snapshot?.members) ? snapshot.members : []) members.add(Number(row?.id ?? row?.user_id ?? row?.player_id ?? row?.attackerId));
+    }
+    return (Array.isArray(snapshot?.retals) ? snapshot.retals : []).filter(row => {
+      const expiry = Number(row?.expiresAt ?? row?.expires_at);
+      if (!Number.isFinite(expiry) || expiry <= seconds) return false;
+      const attacker = Number(row.attackerId);
+      if (mode === 'termed' && (row.againstWarOpponent === true || (opponent > 0 && Number(row.attackerFactionId) === opponent) ||
+          (attacker > 0 && members.has(attacker)))) return false;
+      return !(Number(dismissed?.[retalDismissKey(row)]) > seconds ||
+        Number(dismissed?.[row.attackId]) > seconds ||
+        Number(snoozes?.['war-retal:' + (row.attackId || row.attackerId)]) > now);
+    });
+  }
+
+  async function updateClaim(active, input, request) {
+    const id = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : 0;
+    if (!active?.warId) throw new Error('An assigned or active ranked war is required to manage med-out claims.');
+    if (!id(input.targetId)) throw new Error('Select a med-out target first.');
+    const operation = input.operation ?? 'claim';
+    if (!['claim','release'].includes(operation)) throw new Error('Unknown claim operation.');
+    const response = await request(`/api/wars/${encodeURIComponent(active.warId)}/claims`, {
+      method:'POST',
+      body:{
+        opponent_faction_id:active.opponentFactionId ?? active.opponentId,
+        operation, targetId:id(input.targetId), targetName:String(input.targetName || ''),
+        assigneeId:id(input.assigneeId), assigneeName:String(input.assigneeName || ''),
+        minutes:Math.max(5,Math.min(180,Number(input.minutes) || 30))
+      }
+    });
+    return Array.isArray(response?.claims) ? response.claims : null;
+  }
+
+  global.SLINK_RANKED_WAR = Object.freeze({visibleRetals, retalDismissKey, updateClaim, emptyPersonalStats, mugFingerprint, addPersonalAttacks, canCollect, collectFaction, personalAttacks, discover, discoveryDue, phaseForStart, currentRankedWar, recentRankedResult, membersOf});
 })(globalThis);

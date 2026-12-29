@@ -142,5 +142,104 @@
   }
   function catalog(body){const raw=body?.items;const rows=Array.isArray(raw)?raw:Object.entries(raw||{}).map(([id,row])=>({...row,id:row.id||id}));return rows.filter(x=>x&&Number(x.id)>0).map(x=>({id:String(x.id),name:String(x.name||''),type:String(x.type||''),effect:(Array.isArray(x.effect)?perkText(x.effect).join(' '):String(x.effect||x.description||'')).slice(0,1400),price:finite(x.value?.market_price??x.market_value??x.marketPrice??x.price),shopSellPrice:finite(x.shopSellPrice)}));}
   function versionCompare(a,b){const parse=v=>/^\d+(?:\.\d+){1,3}$/.test(String(v||''))?String(v).split('.').map(Number):null;const x=parse(a),y=parse(b);if(!x||!y)return null;for(let i=0;i<4;i++){const n=(x[i]||0)-(y[i]||0);if(n)return Math.sign(n);}return 0;}
-  global.SLINK_QOL=Object.freeze({BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
+  const inventoryHeader='.title.left:has(> .name-wrap)';
+  const inventoryQuantity='.title.left > .name-wrap > .qty';
+  const decorations='.slink-qol-add,.slink-qol-effect,.slink-qol-info,.slink-qol-value';
+
+  // Read the current page and render item information. Hosts own observers,
+  // focus, persistence and the trusted user gesture required for item use.
+  function createItemView({doc,node,button,mutate,state}) {
+    const Q=global.SLINK_QOL;
+    function quantity(row,inventory=false){
+      const raw=inventory
+        ?row.querySelector(inventoryQuantity)||row.querySelector('.qty,[data-qty],.quantity')
+        :row.querySelector('.qty,[data-qty],[class*="quantity"]');
+      const text=raw?.dataset.qty||raw?.textContent||row.dataset.qty||row.dataset.quantity;
+      const match=String(text||'').replace(/,/g,'').match(/\d+/);
+      return match?Number(match[0]):null;
+    }
+    function readRows(source){
+      const {scope,metadata,bonus}=state();
+      const out=[];const selectors=source==='inventory'?'li[data-item][data-category],li[data-id][data-category]':'.armoury-tabs .item-list>li,#faction-armoury-tabs ~ .armoury-tabs .item-list>li';
+      for(const row of scope?.querySelectorAll(selectors)||[]){
+        if(row.closest('.slink-qol')||!row.getClientRects().length)continue;
+        const id=String(source==='inventory'?row.dataset.item||row.dataset.id:row.querySelector('[data-itemid]')?.dataset.itemid||row.dataset.itemid||'');if(!/^[1-9]\d*$/.test(id))continue;
+        const meta=metadata.get(id),name=meta?.name||Array.from(row.querySelector('.name .bold,.name-wrap .name,.name,[data-name]')?.childNodes||[]).filter(n=>!n.matches?.(decorations)).map(n=>n.textContent).join('').trim()||'Item '+id;
+        const category=String(row.dataset.category||meta?.type||'');
+        const usable=/medical|drug|candy|alcohol|energy.?drink|booster|supply.?pack/i.test(category)||/Blood Bag|First Aid Kit|Morphine/.test(name);
+        const q=quantity(row,source==='inventory'),item={...meta,id,name,quantity:q,source,usable,row};item.effect=Q.effect({...meta,name,type:meta?.type||category},bonus);out.push(item);
+      }
+      return out;
+    }
+    function setPreview(element,text,title){
+      if(element.textContent!==text)element.textContent=text;
+      if(element.title!==title)element.title=title;
+    }
+    function decorate(source,rows){
+      const {config,bonus}=state();
+      const inventory=source==='inventory';
+      for(const item of rows){
+        const row=item.row, header=inventory?row.querySelector(inventoryHeader):null;
+        const nameWrap=header?.querySelector(':scope > .name-wrap');
+        const nameNode=header||row.querySelector('.name,.name-wrap,[data-name]');
+        const favorite=config.favorites.some(f=>f.source===source&&f.id===item.id);
+        let action=row.querySelector('.slink-qol-add');
+        if(!config.quickItems||!item.usable||!nameNode)action?.remove();
+        else {
+          if(!action){action=button('',()=>mutate(s=>s.favorites.some(f=>f.source===source&&f.id===item.id)
+            ? {...s,favorites:s.favorites.filter(f=>f.source!==source||f.id!==item.id)} : Q.addFavorite(s,{source,id:item.id,name:item.name})),
+            {class:'slink-qol-add slink-page-action'});}
+          if(action.parentNode!==nameNode){
+            if(nameWrap)nameWrap.after(action);
+            else nameNode.insertBefore(action,nameNode.querySelector(':scope > .slink-qol-effect,:scope > .slink-qol-value'));
+          }
+          const label=(favorite?'Remove ':'Add ')+item.name+(favorite?' from':' to')+' SLINK Quick Use';
+          if(action.textContent!==(favorite?'★':'☆'))action.textContent=favorite?'★':'☆';
+          if(action.getAttribute('aria-label')!==label){action.setAttribute('aria-label',label);action.title=label;action.setAttribute('aria-pressed',String(favorite));}
+        }
+        let effect=row.querySelector('.slink-qol-effect');
+        const value=config.effects&&item.effect?.kind!=='description'?item.effect?.label:'';
+        if(value&&nameNode){
+          effect||=node('small',undefined,{class:'slink-qol-effect slink-page-note'});
+          if(effect.parentNode!==nameNode){
+            if(nameWrap)(action?.parentNode===header?action:nameWrap).after(effect);
+            else nameNode.insertBefore(effect,nameNode.querySelector(':scope > .slink-qol-value'));
+          }
+          const compact=inventory?value.replace('m hospital','m hosp').replace('m cooldown','m CD').replace(' (incl. bonus)',''):value;
+          let title=value.replace('m hospital',' minutes of hospital time').replace('m cooldown',' minutes of cooldown').replace('incl. bonus','includes bonus');
+          if(item.effect.kind==='medical'&&item.effect.verified&&bonus.medical>0)title+=' (includes medical effectiveness bonuses)';
+          setPreview(effect,compact,inventory?title:'');
+        }
+        else effect?.remove();
+        const priceClass=inventory?'slink-qol-value':'slink-qol-info';
+        let info=row.querySelector(inventory?'.slink-qol-value':':scope > .slink-qol-info');
+        const priceParent=inventory&&nameNode?nameNode:row;
+        if(!config.values||Q.finite(item.price)===null||item.quantity===null){info?.remove();continue;}
+        const each='$'+Math.round(item.price).toLocaleString();
+        const total='$'+Math.round(item.price*item.quantity).toLocaleString();
+        const title=`Market estimate ${each} each · ${total} total`;
+        info||=node(inventory?'span':'small',undefined,{class:priceClass+(inventory?' slink-page-positive':' slink-page-note')});
+        if(info.parentNode!==priceParent)priceParent.append(info);
+        const text=inventory?(item.quantity===1?each:each+' | '+total):title;
+        setPreview(info,text,inventory?title:'');
+      }
+    }
+    function renderTrade(scope){
+      const {metadata,config}=state();
+      for(const row of scope.querySelectorAll('.cont .color1 .desc > li,.trade-items li[data-item],.trade-items li[data-itemid]')){
+        let info=row.querySelector(':scope>.slink-qol-info');if(!config.values){info?.remove();continue;}
+        const name=row.querySelector('.name')?.textContent.trim(),id=String(row.dataset.item||row.dataset.itemid||row.querySelector('[data-itemid]')?.dataset.itemid||'');
+        const matches=id?[metadata.get(id)].filter(Boolean):[...metadata.values()].filter(x=>x.name===name);
+        const item=matches.length===1?matches[0]:null,q=quantity(row);
+        if(!item||q===null||Q.finite(item.price)===null){info?.remove();continue;}
+        if(!info){info=node('small',undefined,{class:'slink-qol-info slink-page-note'});row.append(info);}const text=`Market estimate: $${Math.round(item.price*q).toLocaleString()} · ${q.toLocaleString()} × $${Math.round(item.price).toLocaleString()}`;if(info.textContent!==text)info.textContent=text;
+      }
+    }
+    function readLife(){const el=doc.querySelector('#barLife,[id^="barLife"],[aria-label^="Life:"]');const text=[el?.textContent,el?.getAttribute('title'),el?.getAttribute('aria-label')].join(' ');const m=text.replace(/,/g,'').match(/(\d+)\s*\/\s*(\d+)/);return m&&+m[2]>0?100*(1-+m[1]/+m[2]):null;}
+    function currentHospital(){const el=doc.querySelector('#sidebar [title*="Hospital" i] [data-time],#sidebar [data-time][title*="Hospital" i],#sidebar [data-state="hospital"]');const until=Number(el?.dataset.time||el?.dataset.until);if(until>Date.now()/1000)return (until*1000-Date.now())/60000;return null;}
+    function medicalSignature(value){return JSON.stringify([value?.life?.current,value?.life?.maximum,value?.status?.state,value?.status?.until]);}
+    return {quantity,readRows,decorate,renderTrade,readLife,currentHospital,medicalSignature};
+  }
+
+  global.SLINK_QOL=Object.freeze({createItemView,inventoryQuantity,decorations,BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
 })(globalThis);

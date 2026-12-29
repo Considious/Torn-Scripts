@@ -1,0 +1,20 @@
+(function(global) {
+  'use strict';
+
+  function scopeMatches(granted, required) {
+    if (typeof granted !== 'string' || typeof required !== 'string' || !required) return false;
+    return granted === '*' || granted === required ||
+      (granted.endsWith('.*') && required.startsWith(granted.slice(0,-1)));
+  }
+
+  function hasAdmin(scopes) {
+    return Array.isArray(scopes) && scopes.some(scope => scope === '*' || scope === 'admin.*');
+  }
+
+  // Explicit grants are also checked independently when opening product sessions.
+  function granted(scopes, required) {
+    return Array.isArray(scopes) && scopes.some(scope => scopeMatches(scope, required));
+  }
+
+  global.SLINK_ACCESS_POLICY = Object.freeze({scopeMatches,hasAdmin,granted});
+})(globalThis);
