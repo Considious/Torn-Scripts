@@ -1,14 +1,16 @@
 (function(g){
   'use strict';
+  const host=g.SLINK_EQUIPMENT,signal=host?.signal;
   if(location.pathname!=='/factions.php'||new URLSearchParams(location.search).get('step')!=='your')return;
   const ext=g.SLINK_EXTENSION,pda=g.SLINK_PDA_PLUGIN_API;
-  if(!ext&&!pda?.armoryFilter)return;
+  if(host?!host.armory:!ext&&!pda?.armoryFilter)return;
   const scope='slink.officer.armory', keys={mode:'war.armory.mode.v1',protected:'war.armory.whitelist.v1',roster:'war.armory.memberCache.v1'};
   const modes=[['ranked-all','All ranked items'],['ranked-no-prof','Ranked except Proficience'],['proficience-15-plus','Proficience from level 15+']];
-  const focused=()=>!document.hidden&&document.hasFocus();
+  const focused=()=>!signal?.aborted&&!document.hidden&&document.hasFocus();
   const tab=()=>location.hash.includes('tab=armoury')?Array.from(document.querySelectorAll('[id="tab=armoury&sub=weapons"],[id="tab=armoury&sub=armour"]')).find(n=>n.getAttribute('aria-hidden')!=='true'&&n.getClientRects().length):null;
   const storage=ext?.core.storage;
   const read=async()=>{
+    if(host)return host.read();
     if(pda)return pda.armoryFilter.read();
     const session=await storage.get('access.session.v1',null);
     if(!session?.token||!session.userId||!session.factionId||!(session.expiresAt>Date.now())||!ext.core.permissions.hasScope(session,scope))return null;
@@ -17,8 +19,9 @@
     // Old, unbound roster entries must not drive a recall after an account/faction change.
     return {owner,mode,protectedIds,members:roster.owner===owner?roster.members:[]};
   };
-  const save=(key,value)=>pda?pda.armoryFilter.save(key,value):storage.set(keys[key],value);
+  const save=(key,value)=>host?host.save(key,value):pda?pda.armoryFilter.save(key,value):storage.set(keys[key],value);
   const load=async owner=>{
+    if(host)return host.load();
     if(pda)return pda.armoryFilter.load();
     const response=await ext.core.messaging.send('faction.officer.armory.roster');
     if((await read())?.owner!==owner)throw Error('Armory access changed. Reopen the filter.');
@@ -27,7 +30,7 @@
     return members;
   };
   const make=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
-  const btn=(text,fn)=>{const n=make('button',text);n.type='button';n.onclick=fn;return n;};
+  const btn=(text,fn)=>{const n=make('button',text);n.type='button';n.onclick=e=>{if(e.isTrusted)return fn(e);};return n;};
   const input=(label,type='search')=>{const n=make('input');n.type=type;n.setAttribute('aria-label',label);if(type==='search')n.placeholder=label;return n;};
   const retrieveSelector='.item-action [data-role="retrieve"].active';
   const marker='data-slink-armory-filtered',pick='data-slink-armory-recall-choice';
@@ -55,7 +58,7 @@
       summary.textContent='Never retrieve from ('+protectedIds.size+')';
       memberList.replaceChildren(...filtered().map(m=>{
         const label=make('label'),check=input('Protect '+m.name,'checkbox');label.style.display='block';check.checked=protectedIds.has(String(m.id));
-        check.onchange=()=>void protect([m],check.checked);
+        check.onchange=e=>{if(e.isTrusted)void protect([m],check.checked);};
         label.append(check,document.createTextNode(' '+m.name+' · '+(m.rank||'Member')+' · level '+(m.level||'?')+' · '+m.id));return label;
       }));
       if(!members.length)memberList.textContent='Load faction members to manage the protected list.';
@@ -151,7 +154,8 @@
     }
     function schedule(){if(box.open&&!frame&&focused())frame=requestAnimationFrame(update);}
     const observer=new MutationObserver(schedule);
-    mode.onchange=async()=>{
+    mode.onchange=async e=>{
+      if(!e.isTrusted)return;
       try{await persist('mode',mode.value);update();}
       catch(error){status.textContent=error.message;}
     };
@@ -166,6 +170,7 @@
     return {root,box,owner:prefs.owner,dispose(){clear();box.remove();},schedule};
   }
   async function sync(){
+    if(signal?.aborted)return;
     queued=false;const seq=++syncId,root=tab();lastRoot=root;
     let prefs=null;
     if(root)try{prefs=await read();}catch{}
@@ -177,9 +182,10 @@
   function schedule(){if(!queued){queued=true;requestAnimationFrame(()=>void sync());}}
   const start=()=>{
     new MutationObserver(()=>{if(lastRoot!==tab()||mounted&&!mounted.box.isConnected)schedule();}).observe(document.querySelector('#mainContainer')||document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-hidden']});
-    window.addEventListener('hashchange',schedule);window.addEventListener('focus',schedule);document.addEventListener('visibilitychange',schedule);
+    window.addEventListener('hashchange',schedule,{signal});window.addEventListener('focus',schedule,{signal});document.addEventListener('visibilitychange',schedule,{signal});
     if(ext)g.chrome?.storage?.onChanged?.addListener(changes=>{if(['access.session.v1','permissions.snapshot'].some(k=>Object.hasOwn(changes,storage.fullKey(k))))schedule();});
     schedule();
   };
-  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
+  signal?.addEventListener('abort',()=>{syncId++;mounted?.dispose();mounted=null;style.remove();},{once:true});
+  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true,signal});
 })(globalThis);

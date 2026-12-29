@@ -1,10 +1,11 @@
 (function(g){
   'use strict';
+  const host=g.SLINK_EQUIPMENT,signal=host?.signal;
   const market=['/amarket.php','/bazaar.php'].includes(location.pathname)||location.pathname==='/page.php'&&['itemmarket','bazaar'].includes(new URLSearchParams(location.search).get('sid')?.toLowerCase());
   const allowed=()=>market||location.pathname==='/item.php'||location.pathname==='/factions.php'&&location.hash.includes('tab=armoury');
   if(!market&&!['/item.php','/factions.php'].includes(location.pathname))return;
   const model=g.SLINK_WEAPON_MERITS,ext=g.SLINK_EXTENSION,pda=g.SLINK_PDA_PLUGIN_API;
-  if(!model||!ext&&!pda)return;
+  if(!model||(host?!host.mastery:!ext&&!pda))return;
   const selectors={damage:'.bonus-attachment-item-damage-bonus',accuracy:'.bonus-attachment-item-accuracy-bonus'};
   const both=Object.values(selectors).join(',');
   const ui=g.SLINK_TORN_COMPONENTS;
@@ -13,6 +14,7 @@
   const added=new Set();
   const storageKey='access.session.v1';
   const own=async()=>{
+    if(host)return host.owner();
     if(pda)return String(pda.accountId?.()||'');
     const s=await ext.core.storage.get(storageKey,null);return s?.token&&s.expiresAt>Date.now()?String(s.userId||''):'';
   };
@@ -70,34 +72,50 @@
         const classes=fresh||model.catalogue(catalogue);if(!Object.keys(classes).length)throw Error('Torn did not return weapon classes.');if(!fresh){cache.classes=classes;cache.at=Date.now();}
         value={levels:model.upgrades(user,defs),classes};cache.merits={schema:2,owner,at:Date.now(),levels:value.levels};pda.persist?.();
         }
-      }else value=await ext.core.messaging.send('qol.weaponMerits');
+      }else value=host?await host.merits():await ext.core.messaging.send('qol.weaponMerits');
       if(revision!==generation||owner!==await own()||revision!==generation||!allowed())return;
       snapshot={...value,owner,at:Date.now()};button.textContent='Retry weapon mastery';
-      notice.textContent=Object.keys(value.levels).length?Object.keys(value.levels).map(kind=>kind==='smg'?'SMG':kind[0].toUpperCase()+kind.slice(1)).join(', ')+' mastery detected.':'No weapon mastery bonuses found.';schedule();
+      const levels=Object.entries(value.levels);
+      notice.textContent=levels.length?'':'No weapon mastery bonuses found.';
+      for(const [kind,level] of levels){
+        const row=document.createElement('label'),bar=document.createElement('progress');
+        row.style.cssText='display:flex;gap:.5em;align-items:center';
+        bar.max=10;bar.value=level;bar.style.cssText='flex:1;min-width:3em';
+        row.append(kind==='smg'?'SMG':kind[0].toUpperCase()+kind.slice(1),bar,level+'/10');
+        notice.append(row);
+      }
+      schedule();
     }catch(e){if(revision===generation){snapshot=null;clear();button.hidden=false;button.textContent='Retry weapon mastery';notice.textContent=e.message||'Could not load weapon merits.';}}
     finally{if(revision===generation&&button)button.disabled=false;}
   }
   function reset(){generation++;snapshot=null;clear();if(button){button.disabled=false;button.hidden=true;button.textContent='Retry weapon mastery';notice.textContent='';}}
   function sync(){
+    if(signal?.aborted)return;
     const anchor=allowed()&&!market?document.querySelector(location.pathname==='/factions.php'?'#faction-armoury > hr':'.equipped-items-wrap'):null;
     const parent=anchor?.parentElement;
     const safe=anchor?.getClientRects().length&&parent&&!parent.matches('#mainContainer,#mainwrap')&&['block','flow-root'].includes(getComputedStyle(parent).display);
     const target=market?(document.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap')||document.body):safe?parent:null;
-    if(root===target&&button){if((!snapshot&&!notice?.textContent)||(snapshot&&Date.now()-snapshot.at>=21600000))void load();return;}
+    if(root===target&&button&&(market||button.isConnected)){if((!snapshot&&!notice?.textContent)||(snapshot&&Date.now()-snapshot.at>=21600000))void load();return;}
     observer?.disconnect();const old=button?.parentNode;reset();old?.remove();root=target;button=null;
     if(!root)return;
     button=document.createElement('button');button.type='button';button.hidden=true;button.textContent='Retry weapon mastery';button.onclick=e=>{if(e.isTrusted)void load();};
-    notice=document.createElement('span');notice.setAttribute('role','status');notice.style.marginInlineStart='.5em';
+    notice=document.createElement('div');notice.setAttribute('role','status');notice.style.marginInlineStart='.5em';
+    if(!market){
+      const box=document.createElement('details'),title=document.createElement('summary');
+      title.textContent='Weapon mastery';ui.mark(box,'slink-page-ui','slink-page-toolbar');
+      box.append(title,notice,button);anchor.before(box);
+    }
     const itemsRoot=location.pathname==='/item.php'?(root.closest('#mainContainer,.content-wrapper[role="main"],#mainwrap')||root):root;
     observer=new MutationObserver(()=>{if(market&&!snapshot&&!notice.textContent)void load();schedule();});observer.observe(itemsRoot,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','srcset','aria-label','data-item','data-itemid']});
     void load();
   }
   function start(){
-    new MutationObserver(()=>{if((!root?.isConnected)&&allowed())sync();}).observe(document.body,{childList:true,subtree:true});
-    window.addEventListener('hashchange',sync);document.addEventListener('visibilitychange',sync);window.addEventListener('focus',sync);
-    window.addEventListener('focus',()=>{if(snapshot)void own().then(owner=>{if(snapshot&&owner!==snapshot.owner){reset();sync();}}).catch(reset);});
+    new MutationObserver(()=>{if((!root?.isConnected||!market&&!button?.isConnected)&&allowed())sync();}).observe(document.body,{childList:true,subtree:true});
+    window.addEventListener('hashchange',sync,{signal});document.addEventListener('visibilitychange',sync,{signal});window.addEventListener('focus',sync,{signal});
+    window.addEventListener('focus',()=>{if(snapshot)void own().then(owner=>{if(snapshot&&owner!==snapshot.owner){reset();sync();}}).catch(reset);},{signal});
     if(ext)g.chrome?.storage?.onChanged?.addListener(changes=>{if(Object.hasOwn(changes,ext.core.storage.fullKey(storageKey))){reset();sync();}});
     sync();
   }
-  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
+  signal?.addEventListener('abort',()=>{observer?.disconnect();reset();button?.parentNode?.remove();button=root=null;},{once:true});
+  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true,signal});
 })(globalThis);

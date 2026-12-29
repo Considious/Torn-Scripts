@@ -1,5 +1,6 @@
 (function(g){
   'use strict';
+  const host=g.SLINK_EQUIPMENT,signal=host?.signal;
   function experience(body){
     if(!Array.isArray(body?.weaponexp))throw Error('Torn did not return weapon experience.');
     return Object.fromEntries(body.weaponexp.filter(r=>Number.isSafeInteger(r?.id)&&r.id>0&&Number.isInteger(r.exp)&&r.exp>=0&&r.exp<=100).map(r=>[r.id,r.exp]));
@@ -15,9 +16,10 @@
   const market=['/amarket.php','/bazaar.php'].includes(path)||path==='/page.php'&&['itemmarket','bazaar'].includes(sid);
   if(!attack&&!market&&!['/item.php','/factions.php'].includes(path))return;
   const pda=g.SLINK_PDA_PLUGIN_API,ext=g.SLINK_EXTENSION,key='access.session.v1';
-  if(!pda&&!ext)return;
+  if(host?!host.xp:!pda&&!ext)return;
   const inlineOnly=market||attack;
   const owner=async()=>{
+    if(host)return host.owner();
     if(pda)return String(pda.accountId?.()||'');
     const s=await ext.core.storage.get(key,null);return s?.token&&s.expiresAt>Date.now()?String(s.userId||''):'';
   };
@@ -50,7 +52,8 @@
     load.type='button';toggle.type='checkbox';toggle.checked=true;status.setAttribute('role','status');status.style.marginInlineStart='.4em';
     ui?.mark(box,'slink-page-ui','slink-page-toolbar');box.dataset.slinkWeaponPerksToolbar='';
     if(!inlineOnly){
-      const label=make('label');label.append(make('span','Show ranked perks'),toggle);ui?.switchRow(label,toggle);box.append(label);
+      const label=make('label');label.append(make('span','Show ranked perks'),toggle);ui?.switchRow(label,toggle);const info=make('details');info.append(make('summary','Weapon XP'),status,load);
+      box.append(label,info);
       if(anchor)anchor.before(box);else root.prepend(box);
     }
     const itemsRoot=path==='/item.php'?(root.closest('#mainContainer,.content-wrapper[role="main"],#mainwrap')||root):root;
@@ -77,7 +80,7 @@
             const label=market?ui.marketWeaponStat(row,icon,'xp',value,title):ui?.weaponStat(icon,'xp',value,title);
             if(label){nextXP.add(label);found=true;}
           }
-          if(found&&path==='/item.php'){
+          if(found&&!inlineOnly){
             const name=(row.querySelector('.name-wrap .name,.title-wrap .name,[data-testid="name"]')?.textContent||row.querySelector('img[alt]')?.alt||'Item '+id).trim();
             const equipped=row.dataset.equipped==='true';
             if(!displayed.has(id)||equipped)displayed.set(id,{name,xp,equipped});
@@ -109,7 +112,7 @@
       addedXP=nextXP;
       for(const [row,note] of seen)if(!current.has(row)){note.remove();seen.delete(row);}
       const list=[...displayed.values()].sort((a,b)=>Number(b.equipped)-Number(a.equipped));
-      const message=path==='/item.php'?(list.length?list.slice(0,5).map(v=>v.name+' '+v.xp+'%').join(' · ')+(list.length>5?' · +'+(list.length-5)+' more':''):'No weapons with earned experience in this view.'):'';
+      const message=!inlineOnly?(list.length?list.map(v=>v.name+' '+v.xp+'%').join(' · '):'No weapons with earned experience in this view.'):'';
 
       if(cache&&Object.keys(cache.values).length&&status.textContent!==message)status.textContent=message;
     }
@@ -123,7 +126,7 @@
         const pdaCache=pda?.cache('weaponXpSnapshot',{});
         const result=pda ? (pdaCache.owner===id&&pdaCache.at>Date.now()-21600000&&pdaCache.values
           ? pdaCache.values : experience(await pda.tornJson('/v2/user/weaponexp','SLINK weapon XP')))
-          : await ext.core.messaging.send('qol.weaponExperience');
+          : host?await host.experience():await ext.core.messaging.send('qol.weaponExperience');
         const still=await owner();if(run!==seq||!root.isConnected||!inlineOnly&&!box.isConnected)return;
         if(id!==still){reset();return;}
         if(pdaCache&&pdaCache.values!==result){Object.assign(pdaCache,{owner:id,at:Date.now(),values:result});pda.persist?.();}
@@ -145,6 +148,7 @@
     return {root,box,update,reset,auto,check(){if(cache)void owner().then(id=>{if(cache&&cache.owner!==id){reset();void loadExperience();}}).catch(reset);},dispose(){seq++;obs.disconnect();clear();box.remove();}};
   }
   function sync(){
+    if(signal?.aborted)return;
     queued=false;if(document.hidden)return;
     const anchor=attack?null:path==='/factions.php'?(location.hash.includes('tab=armoury')?document.querySelector('#faction-armoury > hr'):null):path==='/item.php'?document.querySelector('.equipped-items-wrap'):null;
     const candidate=market?(document.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap')||document.body):attack?document.querySelector('#attack-root:has('+attackSlot+')'):anchor?.parentElement;
@@ -155,10 +159,11 @@
   function schedule(){if(!queued&&!document.hidden){queued=true;requestAnimationFrame(sync);}}
   function start(){
     new MutationObserver(()=>{if((!mounted?.root.isConnected||!inlineOnly&&!mounted.box.isConnected)&&(path!=='/factions.php'||location.hash.includes('tab=armoury')))schedule();}).observe(document.body,{subtree:true,childList:true});
-    window.addEventListener('hashchange',schedule);window.addEventListener('focus',()=>{mounted?.check();schedule();});
-    document.addEventListener('visibilitychange',schedule);
+    window.addEventListener('hashchange',schedule,{signal});window.addEventListener('focus',()=>{mounted?.check();schedule();},{signal});
+    document.addEventListener('visibilitychange',schedule,{signal});
     if(ext)g.chrome?.storage?.onChanged?.addListener(changes=>{if(Object.hasOwn(changes,ext.core.storage.fullKey(key))){mounted?.reset();mounted?.auto();}});
     sync();
   }
-  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
+  signal?.addEventListener('abort',()=>{mounted?.dispose();mounted=null;},{once:true});
+  if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true,signal});
 })(globalThis);
