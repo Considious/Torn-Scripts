@@ -21,6 +21,7 @@ ctx.dataState.settings.war.retalSnoozedUntil=now+43200000;assert.equal(ctx.warRe
 ctx.dataState.settings.war.retalSnoozedUntil=now-1;assert.equal(ctx.warRetalAlertRows().length,1);
 ctx.dataState.settings.war.retalAlerts=false;assert.equal(ctx.warRetalAlertRows().length,0);
 ctx.dataState.settings.war.retalAlerts=true;ctx.syncPdaRetalSound();assert.equal(ctx.warRetalAlertRows().length,1,'Muted retals stay visible');
-for(const file of ['src/40-war.part','src/30-dashboard-combat.part'])assert.match(read(file),/Snooze 12h/);
+assert.match(read('src/40-war.part'),/SLINK_EFFICIENCY.SNOOZES/);
+for(const file of ['src/00-efficiency.part','src/30-dashboard-combat.part'])assert.match(read(file),/Snooze 12h/);
 assert.match(read('src/90-shell-bootstrap.part'),/action === 'pause-war-retals'/);
 console.log('PDA alert controls: company snooze persistence, retal disable/mute/snooze expiry and 12h surfaces passed.');

@@ -14,7 +14,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 assertVersionConsistency();
 assert(source.includes('class="alert-settings"'), 'Alert settings UI is missing.');
 assert(source.includes('data-alert-type='), 'Alert-type controls are missing.');
-assert(source.includes("dataState.settings.alerts.enabledTypes?.[id] === false"), 'Alert generation does not respect disabled types.');
+assert(source.includes("enabled:{...enabled, cityItem:enabled.cityItems !== false}"), 'Alert generation does not respect disabled types.');
 assert(source.includes("data-action=\"alerts-enable-all\""), 'Enable-all control is missing.');
 assert(source.includes("data-action=\"alerts-disable-all\""), 'Disable-all control is missing.');
 
@@ -24,6 +24,7 @@ assert(start >= 0 && end > start, 'Alert type definitions are missing.');
 const context = {};
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(directory,'src/00-crime-panel.part'),'utf8'),context);
+vm.runInContext(fs.readFileSync(path.join(directory,'src/00-efficiency.part'),'utf8'),context);
 vm.runInContext(core.slice(start, end) + '\nthis.alerts={PDA_ALERT_TYPES,PDA_CITY_SHOP_TARGETS,normalizePdaAlertTypes};', context);
 const { PDA_ALERT_TYPES, PDA_CITY_SHOP_TARGETS, normalizePdaAlertTypes } = context.alerts;
 assert(PDA_ALERT_TYPES.length === 34, 'Expected all built-in and city-stock PDA alert types.');
@@ -37,7 +38,7 @@ assert(PDA_CITY_SHOP_TARGETS.every(target => defaults[`cityStock:${target.id}`] 
 const disabled = normalizePdaAlertTypes({ raceOrFly:false, landing:false });
 assert(disabled.raceOrFly === false && disabled.landing === false, 'Saved disabled alert choices were not retained.');
 assert(disabled.energyFull === true, 'Unspecified alert types must remain enabled.');
-assert(alerts.includes('cityShopTargetStockPda(snapshot?.cityShops)'), 'PDA city stock alerts are not generated from Torn cityshops data.');
+assert(alerts.includes('cityShops:snapshot.cityShops'), 'PDA city stock alerts are not generated from Torn cityshops data.');
 assert(alerts.includes("runMonitoredPdaRequest('alerts',tornJson,'/v2/torn/cityshops'"), 'PDA city stock alerts do not fetch Torn cityshops data.');
 assert(shell.includes("dataState.settings.alerts.enabledTypes[id] = event.target.checked === true"), 'Individual alert choices are not persisted from their own checkbox.');
 assert(alerts.includes('data-ui-autosave="true" data-alert-type='), 'Alert checkboxes must not be overwritten by the draft restoration guard.');

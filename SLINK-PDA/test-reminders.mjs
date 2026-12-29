@@ -23,7 +23,8 @@ const context = vm.createContext({
 });
 vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
 context.finite = context.SLINK_CORE.values.finite;
-for (const name of ['refillAvailable', 'cooldownSeconds', 'alertRows', 'endStackIfSpent', 'timer24Label', 'reconcileAlertNotifications']) {
+for (const file of ['00-crime-panel','00-efficiency']) vm.runInContext(fs.readFileSync(new URL('./src/'+file+'.part',import.meta.url),'utf8'),context);
+for (const name of ['alertRows', 'endStackIfSpent', 'timer24Label', 'reconcileAlertNotifications']) {
   vm.runInContext(extract(name), context);
 }
 const snapshot = energy => ({ at:now, body:{ bars:{ energy:{ current:energy, maximum:150 } }, refills:{ energy:{ available:true } } } });

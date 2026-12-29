@@ -1,0 +1,695 @@
+(function installAdhdCore(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const WEEK_MS = 7 * DAY_MS;
+  const ALERT_SCOPE = 'slink.adhd.alerts';
+  const MARKET_SCOPE_PREFIX = 'slink.adhd.marketwatch.';
+  const MARKET_TIERS = Object.freeze([5, 10, 15, 20, 25, 30, 35, 40]);
+  const ARMORY_URL = 'https://www.torn.com/factions.php?step=your#/tab=armoury';
+  const GOOGLE_PLAY_POINTS_HELP_URL = 'https://support.google.com/googleplay/answer/9077192';
+  const GOOGLE_PLAY_POINTS_ANDROID_INTENT = SLINK?.playStoreUrl?.(GOOGLE_PLAY_POINTS_HELP_URL) || 'https://play.google.com/store/points';
+  const CITY_SHOP_TARGETS = Object.freeze([
+    Object.freeze({ id:392, label:'Pepper Spray', shop:"Big Al's Gun Shop", href:'https://www.torn.com/bigalgunshop.php' }),
+    Object.freeze({ id:731, label:'Empty Blood Bags', shop:'Pharmacy', href:'https://www.torn.com/shops.php?step=pharmacy' }),
+    Object.freeze({ id:10, label:'Chainsaws', shop:"Big Al's Gun Shop", href:'https://www.torn.com/bigalgunshop.php' }),
+    Object.freeze({ id:180, label:'Beer', shop:"Bits 'n' Bobs", href:'https://www.torn.com/shops.php?step=bitsnbobs' }),
+    Object.freeze({ id:310, label:'Lollipops', shop:"Sally's Sweet Shop", href:'https://www.torn.com/shops.php?step=candy' }),
+    Object.freeze({ id:956, label:'Blank DVDs', shop:'Cyber Force', href:'https://www.torn.com/shops.php?step=cyberforce' })
+  ]);
+  const crimePanel = global.SLINK_CRIME_PANEL;
+  const {CRIME_UNIQUE_DEFINITIONS, CRIME_GUIDES, CRIME_TABS, SHOPLIFTING_UNIQUE_WINDOWS,
+    isCrimeAlert, alertsForView, clusterRingAchieved, clusterRingReady, shopliftingUniqueOpportunities,
+    crimeUniqueProgress, dailyCrimeUniqueDue, searchForCashOpportunities} = crimePanel;
+  const crimeTab = crimePanel.createTabState(global);
+
+  const ALERT_DEFINITIONS = Object.freeze([
+    Object.freeze({ id:'prayer', label:'Prayer · 00:00 and 12:00 TCT', group:'Reminders', groupedLabel:'Prayer · 00:00 and 12:00 TCT', groupedOrder:18, defaultEnabled:false }),
+    Object.freeze({ id:'timer24', label:'24-hour timer', group:'Reminders', groupedLabel:'24-hour timer finished', groupedOrder:19 }),
+    Object.freeze({ id:'energyRefill', label:'Energy refill', group:'Bars & refills', groupedLabel:'Energy refill unused', groupedOrder:5 }),
+    Object.freeze({ id:'nerveRefill', label:'Nerve refill', group:'Bars & refills', groupedLabel:'Nerve refill unused', groupedOrder:6 }),
+    Object.freeze({ id:'energyFull', label:'Energy full', group:'Bars & refills', groupedLabel:'Energy full', groupedOrder:3 }),
+    Object.freeze({ id:'nerveFull', label:'Nerve full', group:'Bars & refills', groupedLabel:'Nerve full', groupedOrder:4 }),
+    Object.freeze({ id:'boosterCooldown', label:'Booster ready', group:'Cooldowns', groupedLabel:'Booster cooldown clear', groupedOrder:2 }),
+    Object.freeze({ id:'medicalCooldown', label:'Medical / blood bags', group:'Cooldowns', groupedLabel:'Medical cooldown clear', groupedOrder:1 }),
+    Object.freeze({ id:'drugCooldown', label:'Drug ready', group:'Cooldowns', groupedLabel:'Drug cooldown clear', groupedOrder:0 }),
+    Object.freeze({ id:'playerAddiction', label:'Player addiction', group:'Benefits', groupedLabel:'Player addiction', groupedOrder:16 }),
+    Object.freeze({ id:'missions', label:'Mission unfinished', group:'Daily activity', groupedLabel:'Unfinished missions', groupedOrder:9 }),
+    Object.freeze({ id:'cityItem', label:'Buy 100 city items', group:'Daily activity', groupedLabel:'Buy 100 city items', groupedOrder:11 }),
+    Object.freeze({ id:'raceOrFly', label:'Race or fly', group:'Travel & racing', groupedLabel:'Start a race or take a flight', groupedOrder:7 }),
+    Object.freeze({ id:'landing', label:'Landing soon', group:'Travel & racing', groupedLabel:'Landing soon', groupedOrder:8 }),
+    Object.freeze({ id:'organizedCrime', label:'Join an OC', group:'Daily activity', groupedLabel:'Join an organized crime', groupedOrder:12 }),
+    Object.freeze({ id:'education', label:'Start an education', group:'Daily activity', groupedLabel:'Start an education course', groupedOrder:13 }),
+    Object.freeze({ id:'casinoTokens', label:'Spend casino tokens', group:'Daily activity', groupedLabel:'Spend casino tokens', groupedOrder:14 }),
+    Object.freeze({ id:'stockBenefits', label:'Stock benefits ready', group:'Benefits', groupedLabel:'Stock benefit ready', groupedOrder:15 }),
+    Object.freeze({ id:'googlePlayPoints', label:'Google Play Points weekly prize', group:'Reminders', groupedLabel:'Weekly Google Play Points', groupedOrder:17 }),
+    Object.freeze({ id:'factionOnboarding', external:true, label:'New faction member equipment check' }),
+    Object.freeze({ id:'tradeUpdates', label:'Trade updates (Torn events)', group:'Daily activity', groupedLabel:'Trade updates (Torn events)', groupedOrder:10, defaultEnabled:false }),
+    ...CRIME_UNIQUE_DEFINITIONS
+  ]);
+  const GROUPED_ALERTS = Object.freeze([
+    ...ALERT_DEFINITIONS.filter(row => !row.external)
+      .map(row => ({...row, label:row.groupedLabel || row.label, group:row.group || (isCrimeAlert(row.id) ? 'Crime uniques' : 'Daily activity')}))
+      .sort((a,b) => (a.groupedOrder ?? Infinity) - (b.groupedOrder ?? Infinity)),
+    ...CITY_SHOP_TARGETS.map(target => ({id:`cityStock:${target.id}`, label:`${target.label} in stock · ${target.shop}`,
+      group:'City stock', defaultEnabled:false}))
+  ].map(Object.freeze));
+  const SNOOZES = Object.freeze([['Snooze 5m', 5 * 60_000], ['Snooze 1h', 60 * 60_000], ['Snooze 12h', 12 * 60 * 60_000]]);
+  const ALL_ALERT_IDS = Object.freeze([
+    ...ALERT_DEFINITIONS.map(definition => definition.id),
+    ...CITY_SHOP_TARGETS.map(target => `cityStock:${target.id}`)
+  ]);
+
+  function utcDay(timestamp = Date.now()) {
+    return Math.floor(Number(timestamp) / DAY_MS);
+  }
+
+  function nextUtcDay(timestamp = Date.now()) {
+    return (utcDay(timestamp) + 1) * DAY_MS;
+  }
+
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function booleanValue(value) {
+    if (typeof value === 'boolean') return value;
+    if (value === 0 || value === 1) return Boolean(value);
+    if (typeof value === 'string' && /^(?:true|false|0|1)$/i.test(value.trim())) return /^(?:true|1)$/i.test(value.trim());
+    return null;
+  }
+
+  function defaultSettings() {
+    return {
+      medicalThresholdHours:3,
+      stackModeSince:0,
+      timer24EndsAt:0,
+      boosterThresholdHours:3,
+      landingLeadMinutes:5,
+      playerAddictionThreshold:4,
+      enabled:Object.fromEntries(ALL_ALERT_IDS.map(id => [id, ALERT_DEFINITIONS.find(row => row.id === id)?.defaultEnabled !== false])),
+      tradeUpdatesSince:0,
+      soundEnabled:Object.fromEntries(ALL_ALERT_IDS.map(id => [id, false])),
+      soundChoice:'chime',
+      customSoundDataUrl:'',
+      openLinksInNewTab:false,
+      cityStockAlerts:Object.fromEntries(CITY_SHOP_TARGETS.map(target => [target.id, false])),
+      snoozedUntil:{},
+      cityDoneDay:null,
+      crimeUniqueDoneDay:{},
+      googlePlayPointsClaimedAt:0
+    };
+  }
+
+  function normalizeSettings(input = {}) {
+    const defaults = defaultSettings();
+    return {
+      ...defaults,
+      ...(input && typeof input === 'object' ? input : {}),
+      stackModeSince:Math.max(0, finite(input?.stackModeSince) || 0),
+      timer24EndsAt:Math.max(0, finite(input?.timer24EndsAt) || 0),
+      medicalThresholdHours:Math.min(24, Math.max(1, Number(input?.medicalThresholdHours) || defaults.medicalThresholdHours)),
+      boosterThresholdHours:Math.min(72, Math.max(0, Number(input?.boosterThresholdHours) || defaults.boosterThresholdHours)),
+      landingLeadMinutes:Math.min(60, Math.max(1, Number(input?.landingLeadMinutes) || defaults.landingLeadMinutes)),
+      playerAddictionThreshold:Math.min(100, Math.max(0, finite(input?.playerAddictionThreshold) ?? defaults.playerAddictionThreshold)),
+      enabled:{ ...defaults.enabled, ...(input?.enabled && typeof input.enabled === 'object' ? input.enabled : {}) },
+      soundEnabled:{ ...defaults.soundEnabled, ...(input?.soundEnabled && typeof input.soundEnabled === 'object' ? input.soundEnabled : {}) },
+      soundChoice:['chime', 'bell', 'urgent', 'custom'].includes(String(input?.soundChoice || '')) ? String(input.soundChoice) : defaults.soundChoice,
+      customSoundDataUrl:/^data:audio\//i.test(String(input?.customSoundDataUrl || '')) ? String(input.customSoundDataUrl) : '',
+      openLinksInNewTab:input?.openLinksInNewTab === true,
+      cityStockAlerts:{ ...defaults.cityStockAlerts, ...(input?.cityStockAlerts && typeof input.cityStockAlerts === 'object' ? input.cityStockAlerts : {}) },
+      snoozedUntil:{ ...(input?.snoozedUntil && typeof input.snoozedUntil === 'object' ? input.snoozedUntil : {}) },
+      cityDoneDay:Number.isInteger(Number(input?.cityDoneDay)) ? Number(input.cityDoneDay) : null,
+      crimeUniqueDoneDay:{ ...(input?.crimeUniqueDoneDay && typeof input.crimeUniqueDoneDay === 'object' ? input.crimeUniqueDoneDay : {}) },
+      googlePlayPointsClaimedAt:Math.max(0, Number(input?.googlePlayPointsClaimedAt) || 0)
+    };
+  }
+
+  function marketWatchLimit(permissions = {}) {
+    if (SLINK.core.permissions.hasScope(permissions, 'admin.*')) return MARKET_TIERS.at(-1);
+    const scopes = Array.isArray(permissions?.scopes) ? permissions.scopes : [];
+    if (scopes.some(scope => scope === `${MARKET_SCOPE_PREFIX}*` || scope === 'slink.adhd.*')) return MARKET_TIERS.at(-1);
+    return scopes.reduce((maximum, scope) => {
+      const match = String(scope || '').match(/^slink\.adhd\.marketwatch\.(\d+)$/);
+      const tier = match ? Number(match[1]) : 0;
+      return MARKET_TIERS.includes(tier) ? Math.max(maximum, tier) : maximum;
+    }, 0);
+  }
+
+  function personalStat(body, name) {
+    const target = String(name || '').toLowerCase();
+    const rows = Array.isArray(body?.personalstats) ? body.personalstats : [];
+    const row = rows.find(entry => String(entry?.name || '').toLowerCase() === target);
+    const direct = finite(row?.value);
+    if (direct !== null) return direct;
+    const visited = new Set();
+    function search(value, depth = 0) {
+      if (!value || typeof value !== 'object' || depth > 8 || visited.has(value)) return null;
+      visited.add(value);
+      const named = String(value?.name || '').toLowerCase() === target ? finite(value?.value) : null;
+      if (named !== null) return named;
+      const property = finite(value?.[target]);
+      if (property !== null) return property;
+      for (const child of Object.values(value)) {
+        const found = search(child, depth + 1);
+        if (found !== null) return found;
+      }
+      return null;
+    }
+    return search(body);
+  }
+
+  function refillUsed(refills, type) {
+    if (!refills || typeof refills !== 'object') return null;
+    const direct = refills[type];
+    if (direct && typeof direct === 'object') {
+      for (const value of [direct.used, direct.refill_used]) {
+        const used = booleanValue(value);
+        if (used !== null) return used;
+      }
+      for (const value of [direct.available, direct.refill_available]) {
+        const available = booleanValue(value);
+        if (available !== null) return !available;
+      }
+    }
+    const used = booleanValue(direct);
+    if (used !== null) return used;
+    for (const value of [refills[`${type}_refill_used`], refills[`${type}RefillUsed`]]) {
+      const candidate = booleanValue(value);
+      if (candidate !== null) return candidate;
+    }
+    return null;
+  }
+
+  function countdown(seconds, fetchedAt, now) {
+    const initial = finite(seconds);
+    if (initial === null || initial < 0) return null;
+    return Math.max(0, Math.ceil(initial - Math.max(0, now - Number(fetchedAt || now)) / 1000));
+  }
+
+  function cityProgress(snapshot = {}, settings = defaultSettings(), now = Date.now()) {
+    const current = finite(snapshot.cityItemsBought);
+    const baseline = finite(snapshot.cityItemsAtReset);
+    const bought = current === null || baseline === null ? null : Math.max(0, current - baseline);
+    const manuallyDone = Number(settings.cityDoneDay) === utcDay(now);
+    return {
+      bought,
+      remaining:bought === null ? null : Math.max(0, 100 - bought),
+      complete:manuallyDone || (bought !== null && bought >= 100),
+      manuallyDone
+    };
+  }
+
+  function activeMissions(missions) {
+    const givers = Array.isArray(missions?.givers) ? missions.givers : Array.isArray(missions) ? missions : [];
+    return givers.flatMap(giver => Array.isArray(giver?.contracts) ? giver.contracts : [])
+      .filter(contract => /^accepted$/i.test(String(contract?.status || '')));
+  }
+
+  function cityShopTargetStock(body) {
+    const found = new Map();
+    const targetById = new Map(CITY_SHOP_TARGETS.map(target => [target.id, target]));
+    for (const shop of Array.isArray(body?.cityshops) ? body.cityshops : []) {
+      for (const item of Array.isArray(shop?.items) ? shop.items : []) {
+        const target = targetById.get(Number(item?.id));
+        if (!target || String(shop?.name || '').toLowerCase() !== target.shop.toLowerCase()) continue;
+        const current = finite(item?.stock?.current);
+        const normal = finite(item?.stock?.default);
+        found.set(target.id, {
+          ...target,
+          shopName:String(shop?.name || target.shop),
+          price:Math.max(0, Number(item?.price) || 0),
+          stock:current === null ? null : Math.max(0, Math.trunc(current)),
+          defaultStock:normal === null ? null : Math.max(0, Math.trunc(normal))
+        });
+      }
+    }
+    return CITY_SHOP_TARGETS.map(target => found.get(target.id) || { ...target, stock:null, defaultStock:null, price:0 });
+  }
+
+  function rowsFrom(value, nestedKey) {
+    if (Array.isArray(value)) return value;
+    if (Array.isArray(value?.[nestedKey])) return value[nestedKey];
+    if (value && typeof value === 'object') return Object.values(value);
+    return [];
+  }
+
+  function raceActive(races, profileStatus = {}, icons = []) {
+    const rows = rowsFrom(races, 'races');
+    const raceStates = rows.flatMap(race => [
+      race?.status,
+      race?.state,
+      race?.status?.state,
+      race?.status?.description,
+      race?.description
+    ]);
+    const playerStates = [
+      profileStatus?.state,
+      profileStatus?.description,
+      profileStatus?.details,
+      typeof profileStatus === 'string' ? profileStatus : ''
+    ];
+    const iconStates = rowsFrom(icons, 'icons').flatMap(icon => [
+      icon?.title,
+      icon?.description,
+      typeof icon === 'string' ? icon : ''
+    ]);
+    return [...raceStates, ...playerStates, ...iconStates].some(value => {
+      const text = String(value ?? '').trim();
+      return /^(?:open|in[_ -]?progress|waiting|scheduled|pending|racing)$/i.test(text)
+        || /\bwaiting\s+for\s+(?:a\s+)?race\b/i.test(text)
+        || /\b(?:currently\s+)?in\s+(?:a\s+)?race\b/i.test(text)
+        || /\b(?:currently\s+)?racing\b/i.test(text)
+        || /\brace\s+(?:in[_ -]?progress|waiting|scheduled|pending)\b/i.test(text);
+    });
+  }
+
+  function addictionPercentFromBattleStats(body) {
+    const stats = body?.battlestats;
+    const names = ['strength', 'defense', 'speed', 'dexterity'];
+    if (!stats || !names.every(name => Array.isArray(stats[name]?.modifiers))) return null;
+    const modifiers = names.flatMap(name => stats[name].modifiers
+      .filter(modifier => /addiction/i.test(`${modifier?.effect || ''} ${modifier?.type || ''}`)));
+    if (modifiers.some(modifier => finite(modifier?.value) === null)) return null;
+    return modifiers.length ? Math.max(...modifiers.map(modifier => Math.abs(Number(modifier.value)))) : 0;
+  }
+
+  function stockBenefitsReady(stocks, catalog) {
+    const rows = Array.isArray(stocks) ? stocks : [];
+    const catalogRows = Array.isArray(catalog?.stocks) ? catalog.stocks : Array.isArray(catalog) ? catalog : [];
+    const byId = new Map(catalogRows.map(stock => [Number(stock?.id), stock]));
+    return rows.flatMap(stock => {
+      const definition = byId.get(Number(stock?.id));
+      if (stock?.bonus?.available !== true || definition?.bonus?.passive !== false) return [];
+      return [{
+        ...stock,
+        name:String(definition?.name || '').trim(),
+        acronym:String(definition?.acronym || '').trim(),
+        benefitDescription:String(definition?.bonus?.description || '').trim()
+      }];
+    });
+  }
+
+  function cityStockShareText(item, bought) {
+    const escape = SLINK.core.format.escapeHtml;
+    // Torn's chat composer can print apostrophe entities literally, including
+    // in link labels. Apostrophes are safe in text and stay escaped in attributes.
+    const escapeText = value => escape(value).replaceAll('&#39;', "'");
+    const shop = escapeText(item.shopName || item.shop);
+    const cost = Number(item.price) > 0 ? ` | $${Number(item.price).toLocaleString()} each` : '';
+    return `City Stock | ${escapeText(item.label)} | ${Number(item.stock).toLocaleString()} available at ${shop}${cost} | ${bought ?? 0}/100 city items bought | <a href="${escape(item.href)}">${shop}</a>`;
+  }
+
+  function googlePlayPointsAccess(options = {}) {
+    const userAgent = String(options.userAgent || SLINK?.alertUserAgent || global.navigator?.userAgent || '');
+    const maxTouchPoints = Number(options.maxTouchPoints ?? global.navigator?.maxTouchPoints) || 0;
+    if (/android/i.test(userAgent)) return {
+      detail:'Open the Play Store app, then use Profile → Play Points → Perks. If the app opens its home page, follow that same path.',
+      links:[['Open Play Store app',GOOGLE_PLAY_POINTS_ANDROID_INTENT],['Official instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
+    };
+    if (/windows/i.test(userAgent)) return {
+      detail:'Open Google Play Games on your PC, then choose Play Points → Perks → Claim. Google does not provide a reliable web link into that screen.',
+      links:[['Official PC instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
+    };
+    if (/iphone|ipad|ipod/i.test(userAgent) || (/macintosh/i.test(userAgent) && maxTouchPoints > 1)) return {
+      detail:'Google does not support claiming the weekly prize on iPhone or iPad. Use the Play Store app on Android or Google Play Games on Windows.',
+      links:[['Official claiming instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
+    };
+    return {
+      detail:'Claim in the Play Store app on Android or Google Play Games on Windows, then mark it claimed here.',
+      links:[['Official claiming instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
+    };
+  }
+
+  function tradeEventRows(events, since, now = Date.now()) {
+    if (!since || !events || typeof events !== 'object') return [];
+    const rows = Array.isArray(events) ? events.map(event => [event?.id, event]) : Object.entries(events);
+    const newest = new Map();
+    for (const [id, row] of rows) {
+      const at = Number(row?.timestamp) * 1000;
+      if (!/^[\w-]{1,80}$/.test(String(id || '')) || !Number.isFinite(at) || at <= since
+          || at < now - 2 * 60 * 60_000 || at > now + 5_000 || typeof row.event !== 'string') continue;
+      const raw = row.event.slice(0, 4096);
+      const text = raw.replace(/<[^<>]*>/g, '').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim();
+      const match = /^[\w-]+(?:\s*\[\d+\])? has (initiated a trade|accepted the trade)(?=\s|[.!]|$)/i.exec(text);
+      if (!match) continue;
+      const accepted = match[1].toLowerCase().startsWith('accepted');
+      let href = 'https://www.torn.com/trade.php';
+      for (const link of raw.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
+        const value = (link[1] ?? link[2]).replace(/&amp;|&#38;/gi, '&');
+        try {
+          const url = new URL(value, href), params = new URLSearchParams(url.hash.slice(1) || url.search);
+          const tradeId = params.get('ID') ?? params.get('id');
+          if (url.origin === 'https://www.torn.com' && url.pathname === '/trade.php'
+              && params.get('step') === 'view' && /^\d{1,12}$/.test(tradeId || '')) {
+            href += '#step=view&ID=' + tradeId;
+            break;
+          }
+        } catch {}
+      }
+      newest.set(id, { id:'tradeEvent:'+id, at, detectedAt:now, title:accepted?'Trade accepted':'New trade request',
+        detail:accepted?'The other player accepted. Open Torn to review the trade.':'Another player opened a trade with you.',
+        links:[['Open trade',href]] });
+    }
+    return [...newest.values()].sort((a,b)=>b.at-a.at);
+  }
+
+  function updateTradeEvents(previous, events, since, now) {
+    if (!since) return [];
+    const rows = new Map();
+    for (const row of [...(Array.isArray(previous) ? previous : []), ...tradeEventRows(events,since,now)]) {
+      if (!rows.has(row.id) && row.at > since && row.at >= now - 2 * 60 * 60_000) rows.set(row.id,row);
+    }
+    return [...rows.values()].sort((a,b)=>b.at-a.at).slice(0,100);
+  }
+
+  const USER_SELECTIONS = 'bars,cooldowns,travel,education,organizedcrime,refills,missions,casino,profile,icons,races,enlistedcars,stocks,battlestats';
+  async function refreshInputs({now, tradeUpdates, since, previous, requestUser, current, baseline, allowCityError=false}) {
+    const day = utcDay(now);
+    const user = async () => {
+      try { return await requestUser(tradeUpdates); }
+      catch (error) {
+        if (!tradeUpdates || ![4,16].includes(error.tornCode)) throw error;
+        return requestUser(false);
+      }
+    };
+    const city = async () => {
+      let cityItemsBought = finite(previous?.cityItemsBought);
+      let cityItemsAtReset = previous?.day === day && previous.cityBaselineVersion === 2
+        ? finite(previous.cityItemsAtReset) : null;
+      try {
+        cityItemsBought = personalStat(await current(), 'cityitemsbought');
+        if (cityItemsAtReset === null) cityItemsAtReset = personalStat(await baseline(day), 'cityitemsbought');
+        if (cityItemsBought === null || cityItemsAtReset === null) throw new Error('Torn returned no usable city-item purchase total.');
+        return {cityItemsBought, cityItemsAtReset};
+      } catch (cityError) {
+        if (!allowCityError) throw cityError;
+        return {cityError, cityItemsBought, cityItemsAtReset};
+      }
+    };
+    const [{events, ...data}, totals] = await Promise.all([user(), city()]);
+    return {data, ...totals, tradeEventsUnavailable:tradeUpdates && !events,
+      tradeEvents:updateTradeEvents(previous?.tradeEvents, events, tradeUpdates ? since : 0, now)};
+  }
+
+  function notificationChanges(rows, prior, pending=[]) {
+    const keyed = new Map(rows.map(row => [row.notificationKey || row.soundId || row.id, row]));
+    const known = new Set(Array.isArray(prior) ? prior : keyed.keys());
+    const fresh = [...keyed.keys()].filter(id => !known.has(id));
+    const retained = (Array.isArray(pending) ? pending : []).filter(id => keyed.has(id));
+    return {activeIds:[...keyed.keys()].sort(), pendingIds:[...new Set([...retained,...fresh])].sort(),
+      added:fresh.map(id => keyed.get(id))};
+  }
+
+  function renderCard(alert, {cardClass, actionsClass, linkClass='', target='', wrap=false, detailTag='span'}) {
+    const card = document.createElement('article');
+    card.className = cardClass;
+    card.dataset.tone = alert.tone || '';
+    for (const theme of [global.SLINK_CHRISTMAS_THEME, global.SLINK_CANDY_THEME, global.SLINK_HALLOWEEN_THEME])
+      theme?.markAlert?.(card, alert.id);
+    const copy = wrap ? document.createElement('div') : card;
+    const title = document.createElement('strong');
+    title.textContent = alert.title || 'Reminder';
+    const detail = document.createElement(detailTag);
+    detail.textContent = alert.detail || '';
+    copy.append(title, detail);
+    if (wrap) card.append(copy);
+    const actions = document.createElement('div');
+    actions.className = actionsClass;
+    for (const [label, href] of alert.links || []) {
+      if (href !== GOOGLE_PLAY_POINTS_ANDROID_INTENT && !/^(https?:|\/[^/])/i.test(String(href))) continue;
+      const link = document.createElement('a');
+      if (linkClass) link.className = linkClass;
+      link.href = String(href);
+      if (target) link.target = target;
+      if (target === '_blank') link.rel = 'noopener noreferrer';
+      link.textContent = String(label || 'Open');
+      actions.append(link);
+    }
+    card.append(actions);
+    return {card, actions};
+  }
+
+  function buildAlerts(snapshot = {}, settingsInput = {}, now = Date.now(), options = {}) {
+    const settings = normalizeSettings(settingsInput);
+    const body = snapshot.data || {};
+    const fetchedAt = Number(snapshot.fetchedAt) || now;
+    const mobilityFetchedAt = Number(snapshot.mobilityFetchedAt) || fetchedAt;
+    const bars = body.bars || {};
+    const cooldowns = body.cooldowns || {};
+    const formatDuration = options.duration || SLINK?.core?.format?.formatHumanDuration || String;
+    const cooldownAt = options.confirmCooldowns ? now : fetchedAt;
+    const cooldown = value => options.confirmCooldowns && now - fetchedAt > 10 * 60_000
+      ? null : countdown(value, cooldownAt, now);
+    const travel = body.travel || {};
+    const profile = body.profile || {};
+    const missions = activeMissions(body.missions);
+    const education = body.education;
+    const organizedCrime = 'organizedcrime' in body ? body.organizedcrime : body.organizedCrime;
+    const refills = body.refills || {};
+    const casino = body.casino || {};
+    const readyStocks = stockBenefitsReady(body.stocks, snapshot.stockCatalog);
+    const playPoints = googlePlayPointsAccess(options);
+    const playerAddiction = addictionPercentFromBattleStats(body);
+    const crimeProgress = crimeUniqueProgress(snapshot, ({id}) => settings.enabled[id] !== false || settings.soundEnabled[id] === true);
+    const crimeById = Object.fromEntries(crimeProgress.map(progress => [progress.id, progress]));
+    const searchOpportunities = crimeById.searchCashUnique ? searchForCashOpportunities(
+      snapshot?.crimeUniques?.searchForCashStatus,
+      crimeById.searchCashUnique?.skill,
+      now
+    ) : [];
+    const shopliftingOpportunities = shopliftingUniqueOpportunities(snapshot.cluster, crimeById.clusterRing);
+    const shopliftingSummary = shopliftingOpportunities.slice(0, 6).map(row => row.detail).join('; ');
+    const shopliftingExtra = shopliftingOpportunities.length > 6 ? `; +${shopliftingOpportunities.length - 6} more` : '';
+    const travelSeconds = Number(travel?.arrival_at) * 1000 > now
+      ? Math.ceil((Number(travel.arrival_at) * 1000 - now) / 1000)
+      : countdown(travel?.time_left, mobilityFetchedAt, now);
+    const drug = cooldown(cooldowns.drug);
+    const medical = cooldown(cooldowns.medical);
+    const booster = cooldown(cooldowns.booster);
+    const progress = cityProgress(snapshot, settings, now);
+    const cityStockAlerts = cityShopTargetStock(snapshot.cityShops)
+      .filter(item => settings.cityStockAlerts[item.id] === true)
+      .map(item => ({
+        id:`cityStock:${item.id}`,
+        active:!progress.complete && progress.bought !== null && Number(item.stock) > 0,
+        title:`${item.label} in stock at ${item.shopName || item.shop}`,
+        detail:`${Number(item.stock).toLocaleString()} available${item.defaultStock !== null ? ` (normal restock ${Number(item.defaultStock).toLocaleString()})` : ''}. ${progress.bought ?? 0} / 100 total city items bought today.`,
+        tone:'urgent',
+        links:[[item.shopName || item.shop, item.href]],
+        shareText:SLINK?.core?.format ? cityStockShareText(item, progress.bought) : undefined
+      }));
+    const away = ['traveling', 'abroad'].includes(String(profile?.status?.state || '').toLowerCase()) || Number(travelSeconds) > 0;
+    const activeRace = raceActive(body.races, profile.status, body.icons);
+    const racewayKnown = body.enlistedcars !== undefined || body.races !== undefined || body.icons !== undefined;
+    const alerts = [
+      { id:'prayer', active:settings.enabled.prayer===true, soundId:'prayer:'+Math.floor(now/43200000),
+        title:'Time to pray', detail:(Math.floor(now/43200000)%2?'12:00':'00:00')+' TCT · Visit the Church to pray.',
+        links:[['Church','https://www.torn.com/church.php']] },
+      { id:'timer24', active:settings.timer24EndsAt > 0 && settings.timer24EndsAt <= now, title:'24-hour timer finished', detail:'Your countdown has finished. Dismiss it or start another timer.', tone:'urgent', links:[] },
+      { id:'drugCooldown', active:drug === 0, title:'Drug cooldown is clear', detail:'You can take a drug now.', tone:'ready', links:[['Items','https://www.torn.com/item.php'],['Faction Armory',`${ARMORY_URL}&start=0&sub=drugs`]] },
+      { id:'nerveFull', active:finite(bars?.nerve?.current) !== null && finite(bars?.nerve?.maximum) !== null && Number(bars.nerve.current) >= Number(bars.nerve.maximum), title:'Nerve is full', detail:`${bars?.nerve?.current ?? '?'} / ${bars?.nerve?.maximum ?? '?'}`, tone:'urgent', links:[['Crimes','https://www.torn.com/page.php?sid=crimes']] },
+      { id:'energyFull', active:finite(bars?.energy?.current) !== null && finite(bars?.energy?.maximum) !== null && Number(bars.energy.current) >= Number(bars.energy.maximum), title:'Energy is full', detail:`${bars?.energy?.current ?? '?'} / ${bars?.energy?.maximum ?? '?'}`, tone:'urgent', links:[['Gym','https://www.torn.com/gym.php']] },
+      { id:'medicalCooldown', active:medical !== null && medical <= (options.clearOnly ? 0 : settings.medicalThresholdHours * 3600), title:medical === 0 ? 'Medical cooldown is clear' : 'Medical cooldown is nearly clear', detail:medical === 0 ? 'Fill a blood bag or use medical supplies.' : `${formatDuration(medical)} remaining`, timerSeconds:medical, tone:'ready', links:[['Items','https://www.torn.com/item.php'],['Faction Armory',`${ARMORY_URL}&start=0&sub=medical`]] },
+      { id:'boosterCooldown', active:booster !== null && booster <= (options.clearOnly ? 0 : settings.boosterThresholdHours * 3600), title:booster === 0 ? 'Booster cooldown is clear' : 'Booster cooldown is nearly clear', detail:booster === 0 ? 'You can use a booster now.' : `${formatDuration(booster)} remaining`, timerSeconds:booster, tone:'ready', links:[['Items','https://www.torn.com/item.php'],['Faction Armory',`${ARMORY_URL}&start=0&sub=boosters`]] },
+      { id:'missions', active:missions.length > 0, title:missions.length >= 3 ? 'Mission cap reached — complete one' : missions.length === 1 ? 'Mission is unfinished' : `${missions.length} missions are unfinished`, detail:missions.length >= 3 ? 'You have three accepted missions. Complete one before another mission arrives so you do not miss mission credits.' : missions.slice(0, 2).map(item => item?.title).filter(Boolean).join(' / '), tone:missions.length >= 3 ? 'urgent' : 'daily', links:[['Missions','https://www.torn.com/page.php?sid=missions']] },
+      { id:'cityItem', active:progress.bought !== null && !progress.complete, title:'Buy 100 items from city shops', detail:`${progress.bought} / 100 confirmed since reset — ${progress.remaining} remaining.`, tone:'daily', links:[['City','https://www.torn.com/city.php']] },
+      { id:'raceOrFly', active:racewayKnown && !activeRace && !away, title:'Start a race or take a flight', detail:'You are on the ground and not entered in an active race.', tone:'daily', links:[['Raceway','https://www.torn.com/page.php?sid=racing'],['Travel','https://www.torn.com/travelagency.php']] },
+      { id:'landing', active:Number(travelSeconds) > 0 && travelSeconds <= settings.landingLeadMinutes * 60, title:'Landing soon', detail:`${travel?.destination ? `Arriving in ${travel.destination} in ` : 'Landing in '}${formatDuration(travelSeconds)}`, timerSeconds:travelSeconds, tone:'landing', links:[['Travel','https://www.torn.com/index.php']] },
+      { id:'organizedCrime', active:Number(profile?.faction_id || 0) > 0 && organizedCrime === null, title:'Join an organized crime', detail:'No current organized crime was returned for your faction membership.', tone:'daily', links:[['Faction crimes','https://www.torn.com/factions.php?step=your#/tab=crimes']] },
+      { id:'education', active:Boolean(education) && education.current === null, title:'Start an education course', detail:'No active education course was returned.', tone:'daily', links:[['Education','https://www.torn.com/education.php']] },
+      { id:'casinoTokens', active:Number(casino?.tokens) > 0, title:'Spend casino tokens', detail:`${Number(casino?.tokens || 0).toLocaleString()} token${Number(casino?.tokens) === 1 ? '' : 's'} available`, tone:'daily', links:[['Casino','https://www.torn.com/casino.php']] },
+      { id:'energyRefill', active:refillUsed(refills, 'energy') === false, title:'Energy refill is unused', detail:'Your daily point refill is still available.', tone:'daily', links:[['Points','https://www.torn.com/points.php'],['Faction Armory',ARMORY_URL]] },
+      { id:'nerveRefill', active:refillUsed(refills, 'nerve') === false, title:'Nerve refill is unused', detail:'Your daily point refill is still available.', tone:'daily', links:[['Points','https://www.torn.com/points.php'],['Faction Armory',ARMORY_URL]] },
+      { id:'stockBenefits', active:readyStocks.length > 0, title:readyStocks.length === 1 ? 'A stock benefit is ready' : `${readyStocks.length} stock benefits are ready`, detail:readyStocks.map(stock => stock.name ? `${stock.name}${stock.acronym ? ` (${stock.acronym})` : ''}` : stock.acronym || `Stock ${stock.id}`).join(', '), tone:'ready', links:[['Stock market','https://www.torn.com/page.php?sid=stocks']] },
+      { id:'googlePlayPoints', active:Number(settings.googlePlayPointsClaimedAt || 0) + WEEK_MS <= now, title:'Claim your weekly Google Play Points prize', detail:`${playPoints.detail} This reminder returns seven days after confirmation.`, tone:'daily', links:playPoints.links },
+      { id:'playerAddiction', active:playerAddiction !== null && playerAddiction >= settings.playerAddictionThreshold, title:'Player addiction needs attention', detail:`${playerAddiction ?? 0}% battle-stat penalty — alert threshold ${settings.playerAddictionThreshold}%`, tone:'urgent', links:[['Travel','https://www.torn.com/travelagency.php']] },
+      { id:'searchCashUnique', active:crimeById.searchCashUnique?.canSpawnMissing && searchOpportunities.length > 0, title:'Search for Cash unique window may be active', detail:`${searchOpportunities.join(', ')}. ${crimeById.searchCashUnique?.completed || 0}/${crimeById.searchCashUnique?.total || 0} unique outcomes completed; Torn does not expose a direct condition-to-missing-outcome map, so check the starred options.`, tone:'unique', links:[['Check Search for Cash','https://www.torn.com/page.php?sid=crimes#/search-for-cash']] },
+      { id:'clusterRing', clusterRingAvailable:shopliftingOpportunities.some(row => Number(row.id) === 20765), soundId:`clusterRing:${shopliftingOpportunities.map(row => row.id).join('-')}`, active:crimeById.clusterRing?.canSpawnMissing && shopliftingOpportunities.length > 0, title:`${shopliftingOpportunities.length} missing Shoplifting unique${shopliftingOpportunities.length === 1 ? '' : 's'} match current security`, detail:`${shopliftingSummary}${shopliftingExtra}. ${crimeById.clusterRing?.completed || 0}/${crimeById.clusterRing?.total || 0} completed.`, tone:'unique', links:[['Shoplift','https://www.torn.com/page.php?sid=crimes#/shoplifting']] },
+      { id:'disposalUnique', active:dailyCrimeUniqueDue(crimeById.disposalUnique, settings, now), title:'Check today’s Disposal jobs for missing uniques', detail:`${crimeById.disposalUnique?.completed || 0}/${crimeById.disposalUnique?.total || 0} unique outcomes completed. Jobs refresh daily; check for starred options before using today’s jobs.`, tone:'unique', links:[['Check Disposal','https://www.torn.com/page.php?sid=crimes#/disposal']] },
+      { id:'arsonUnique', active:dailyCrimeUniqueDue(crimeById.arsonUnique, settings, now), title:'Check today’s Arson targets for missing uniques', detail:`${crimeById.arsonUnique?.completed || 0}/${crimeById.arsonUnique?.total || 0} unique outcomes completed at skill ${Math.floor(crimeById.arsonUnique?.skill || 0)}. Only skill-eligible missing targets trigger this reminder.`, tone:'unique', links:[['Check Arson','https://www.torn.com/page.php?sid=crimes#/arson']] },
+      ...cityStockAlerts,
+      ...(settings.enabled.tradeUpdates === true && Number(settings.tradeUpdatesSince) > 0
+        ? (snapshot.tradeEvents || []).filter(alert => alert.at > Number(settings.tradeUpdatesSince) && alert.detectedAt >= now - 15 * 60_000)
+          .map(alert => ({ ...alert, active:true, settingId:'tradeUpdates' })) : [])
+    ];
+    return alerts.filter(alert => alert.active
+      && !(settings.stackModeSince > 0 && ['energyFull', 'energyRefill'].includes(alert.id))
+      && (options.includeHidden === true || settings.enabled[alert.id] !== false)
+      && Number(settings.snoozedUntil[alert.id] || 0) <= now);
+  }
+
+  function nextRefreshAt(snapshot = {}, settingsInput = {}, now = Date.now()) {
+    const settings = normalizeSettings(settingsInput);
+    const body = snapshot.data || {};
+    const fetchedAt = Number(snapshot.fetchedAt) || now;
+    const mobilityFetchedAt = Number(snapshot.mobilityFetchedAt) || fetchedAt;
+    const candidates = [now + 2 * 60 * 60 * 1000, nextUtcDay(now) + 15_000];
+    if (settings.stackModeSince > 0) candidates.push(now + 5 * 60_000);
+    if ((settings.enabled.googlePlayPoints !== false || settings.soundEnabled.googlePlayPoints === true)
+      && Number(settings.googlePlayPointsClaimedAt) > 0) candidates.push(Number(settings.googlePlayPointsClaimedAt) + WEEK_MS + 1_000);
+    const progress = cityProgress(snapshot, settings, now);
+    if (!progress.complete) candidates.push(now + 5 * 60_000);
+    const crimeProgress = crimeUniqueProgress(snapshot);
+    if (CRIME_UNIQUE_DEFINITIONS.some(definition => definition.mode === 'daily'
+      && settings.enabled[definition.id] !== false
+      && !crimeProgress.find(progress => progress.id === definition.id)?.complete)) {
+      const todayAtFive = utcDay(now) * DAY_MS + 5 * 60_000;
+      candidates.push(todayAtFive > now ? todayAtFive : todayAtFive + DAY_MS);
+    }
+    for (const [type, threshold] of [['drug', 0], ['medical', settings.medicalThresholdHours * 3600], ['booster', settings.boosterThresholdHours * 3600]]) {
+      const remaining = countdown(body?.cooldowns?.[type], fetchedAt, now);
+      if (remaining === null) candidates.push(now + 10 * 60_000);
+      else if (remaining > threshold) candidates.push(now + (remaining - threshold) * 1000 + 5_000);
+      else if (remaining > 0) candidates.push(now + remaining * 1000 + 5_000);
+    }
+    for (const bar of ['energy', 'nerve']) {
+      const fullTime = finite(body?.bars?.[bar]?.full_time);
+      if (fullTime && fullTime > 0) candidates.push(fullTime > 7 * 24 * 60 * 60 ? fullTime * 1000 + 5_000 : now + fullTime * 1000 + 5_000);
+    }
+    const arrival = finite(body?.travel?.arrival_at);
+    if (arrival && arrival * 1000 > now) candidates.push(Math.max(now + 60_000, arrival * 1000 - settings.landingLeadMinutes * 60_000));
+    else {
+      const travelRemaining = countdown(body?.travel?.time_left, mobilityFetchedAt, now);
+      if (travelRemaining && travelRemaining > 0) candidates.push(Math.max(now + 60_000, now + travelRemaining * 1000 - settings.landingLeadMinutes * 60_000));
+    }
+    return Math.max(now + 60_000, Math.min(...candidates.filter(Number.isFinite)));
+  }
+
+  function updateReminderClock(root, settings) {
+    const clock = root.querySelector('[data-reminder-countdown]');
+    if (!clock) return;
+    const remaining = Math.max(0, Math.ceil((Number(settings?.timer24EndsAt) - Date.now()) / 1000));
+    clock.textContent = !settings?.timer24EndsAt ? '24-hour timer: not started'
+      : remaining ? `24-hour timer: ${SLINK.core.format.formatHumanDuration(remaining)} remaining` : '24-hour timer finished';
+  }
+
+  function reminderControls(settings, onAction, onError) {
+    const root = document.createElement('div');
+    root.className = 'slink-adhd-links adhd-alert-actions';
+    root.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0';
+    const clock = document.createElement('span'); clock.dataset.reminderCountdown = 'true';
+    const stack = document.createElement('span');
+    stack.textContent = settings.stackModeSince > 0 ? 'Stack mode on — energy reminders paused until below 150E' : 'Stack mode off';
+    root.append(clock, stack);
+    const controls = [
+      [settings.timer24EndsAt ? 'Restart 24h timer' : 'Start 24h timer', 'timer-start'],
+      ...(settings.timer24EndsAt ? [['Cancel / dismiss timer', 'timer-cancel']] : []),
+      [settings.stackModeSince > 0 ? 'Turn Stack mode off' : 'Enable Stack mode', settings.stackModeSince > 0 ? 'stack-off' : 'stack-on']
+    ];
+    for (const [label, action] of controls) {
+      const button = document.createElement('button'); button.type = 'button'; button.className = 'small secondary'; button.textContent = label; button.dataset.helpReminder = action;
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try { await onAction(action); }
+        catch (error) { onError(error); }
+        finally { button.disabled = false; }
+      });
+      root.append(button);
+    }
+    updateReminderClock(root, settings);
+    return root;
+  }
+
+  let notificationAudioContext = null;
+
+  async function notificationContext() {
+    const AudioContextClass = global.AudioContext || global.webkitAudioContext;
+    if (!AudioContextClass) throw new Error('Audio playback is unavailable in this browser context.');
+    if (!notificationAudioContext || notificationAudioContext.state === 'closed') notificationAudioContext = new AudioContextClass();
+    if (notificationAudioContext.state !== 'running') await notificationAudioContext.resume();
+    if (notificationAudioContext.state !== 'running') throw new Error('Alert sound is waiting for a click in Torn before Chrome will allow playback.');
+    return notificationAudioContext;
+  }
+
+  async function unlockNotificationSound() {
+    const context = await notificationContext();
+    const gain = context.createGain();
+    gain.gain.value = 0.0001;
+    const oscillator = context.createOscillator();
+    oscillator.connect(gain); gain.connect(context.destination);
+    oscillator.start(); oscillator.stop(context.currentTime + 0.01);
+    return true;
+  }
+
+  async function playNotificationSound(input = {}) {
+    const choice = String(input.soundChoice || 'chime');
+    const custom = String(input.customSoundDataUrl || '');
+    if (choice === 'custom') {
+      if (!/^data:audio\//i.test(custom)) throw new Error('Upload a custom audio file before selecting Custom.');
+      const audio = new Audio(custom);
+      audio.volume = 0.8;
+      await audio.play();
+      return;
+    }
+    const context = await notificationContext();
+    const patterns = {
+      chime:[[0, 660, 0.13], [0.12, 880, 0.2]],
+      bell:[[0, 880, 0.12], [0.17, 660, 0.15], [0.34, 880, 0.2]],
+      urgent:[[0, 440, 0.14], [0.18, 440, 0.14], [0.36, 660, 0.22]],
+      unique:[[0, 760, 0.11], [0.14, 520, 0.16], [0.42, 760, 0.11], [0.56, 520, 0.16]]
+    };
+    const notes = patterns[choice] || patterns.chime;
+    const start = context.currentTime + 0.02;
+    for (const [offset, frequency, duration] of notes) {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = ['urgent', 'unique'].includes(choice) ? 'square' : 'sine';
+      oscillator.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, start + offset);
+      gain.gain.exponentialRampToValueAtTime(0.16, start + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + offset + duration);
+      oscillator.connect(gain); gain.connect(context.destination);
+      oscillator.start(start + offset); oscillator.stop(start + offset + duration + 0.02);
+    }
+  }
+
+  global.SLINK_EFFICIENCY = Object.freeze({
+    USER_SELECTIONS, refreshInputs, notificationChanges, renderCard, googlePlayPointsAccess,
+    ALERT_DEFINITIONS, GROUPED_ALERTS, SNOOZES,
+    ALL_ALERT_IDS,
+    ALERT_SCOPE,
+    CITY_SHOP_TARGETS,
+    CRIME_UNIQUE_DEFINITIONS,
+    SHOPLIFTING_UNIQUE_WINDOWS,
+    DAY_MS,
+    GOOGLE_PLAY_POINTS_ANDROID_INTENT,
+    GOOGLE_PLAY_POINTS_HELP_URL,
+    MARKET_SCOPE_PREFIX,
+    MARKET_TIERS,
+    buildAlerts,
+    addictionPercentFromBattleStats,
+    SCAMMING_TIP:crimePanel.helpers.scamming.note, HUSTLING_TIP:crimePanel.helpers.hustling.note,
+    FORGERY_TIP:crimePanel.helpers.forgery.note, CRIME_TABS, CRIME_GUIDES, crimeTab, isCrimeAlert, alertsForView,
+    clusterRingAchieved,
+    clusterRingReady,
+    shopliftingUniqueOpportunities,
+    crimeUniqueProgress,
+    dailyCrimeUniqueDue,
+    searchForCashOpportunities,
+    cityShopTargetStock,
+    normalizeSettings,
+    updateTradeEvents,
+    cityProgress,
+    defaultSettings,
+    marketWatchLimit,
+    nextRefreshAt,
+    nextUtcDay,
+    personalStat,
+    playNotificationSound,
+    unlockNotificationSound,
+    raceActive,
+    refillUsed,
+    reminderControls,
+    updateReminderClock,
+    stockBenefitsReady,
+    utcDay,
+    WEEK_MS
+  });
+  SLINK?.define?.('core', 'adhd', global.SLINK_EFFICIENCY);
+})(globalThis);

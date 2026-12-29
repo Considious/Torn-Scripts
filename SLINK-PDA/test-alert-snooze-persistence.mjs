@@ -17,8 +17,8 @@ assert(core.includes("const ALERT_SNOOZE_STORAGE_KEY = 'slink-pda-dashboard:aler
 assert(core.includes('const alertSnoozes = mergeAlertSnoozes('), 'Stored alert snoozes are not merged during startup.');
 assert(core.includes('snoozedUntil:alertSnoozes'), 'Merged alert snoozes are not applied to alert settings.');
 assert(core.includes('writeAlertSnoozes(dataState.settings?.alerts?.snoozedUntil);'), 'Alert snoozes are not persisted independently.');
-assert(alerts.includes("add('medicalCooldown', medical === 0"), 'Medical cooldown alert no longer uses its stable ID.');
-assert(alerts.includes('Number(snoozed[id] || 0) <= Date.now()'), 'Alert generation does not honor snooze deadlines.');
+assert(read('src/00-efficiency.part').includes("id:'medicalCooldown', active:medical"), 'Medical cooldown alert no longer uses its stable ID.');
+assert(read('src/00-efficiency.part').includes('Number(settings.snoozedUntil[alert.id] || 0) <= now'), 'Alert generation does not honor snooze deadlines.');
 
 const handlerStart = shell.indexOf("if (action === 'snooze-alert')");
 const handlerEnd = shell.indexOf("if (action === 'hide-city-until-reset')", handlerStart);

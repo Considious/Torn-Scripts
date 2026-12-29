@@ -104,38 +104,9 @@ const CONTRIBUTION_INTERACTIVE_RESERVE = 10;
 const CLIENT_NAME = 'SLINK PDA Dashboard';
 const CLIENT_VERSION = 'pda-' + String(global.__SLINK_PDA_BOOTSTRAP__?.sourceRevision || 'direct-source').slice(0, 16);
 const WEEK_MS = 7 * 86_400_000;
-const PDA_CITY_SHOP_TARGETS = Object.freeze([
-Object.freeze({ id:392, label:'Pepper Spray', shop:"Big Al's Gun Shop", href:'https://www.torn.com/bigalgunshop.php' }),
-Object.freeze({ id:731, label:'Empty Blood Bags', shop:'Pharmacy', href:'https://www.torn.com/shops.php?step=pharmacy' }),
-Object.freeze({ id:10, label:'Chainsaws', shop:"Big Al's Gun Shop", href:'https://www.torn.com/bigalgunshop.php' }),
-Object.freeze({ id:180, label:'Beer', shop:"Bits 'n' Bobs", href:'https://www.torn.com/shops.php?step=bitsnbobs' }),
-Object.freeze({ id:310, label:'Lollipops', shop:"Sally's Sweet Shop", href:'https://www.torn.com/shops.php?step=candy' }),
-Object.freeze({ id:956, label:'Blank DVDs', shop:'Cyber Force', href:'https://www.torn.com/shops.php?step=cyberforce' })
-]);
-const PDA_ALERT_TYPES = Object.freeze([
-{ id:'drugCooldown', label:'Drug cooldown clear', group:'Cooldowns' },
-{ id:'medicalCooldown', label:'Medical cooldown clear', group:'Cooldowns' },
-{ id:'boosterCooldown', label:'Booster cooldown clear', group:'Cooldowns' },
-{ id:'energyFull', label:'Energy full', group:'Bars & refills' },
-{ id:'nerveFull', label:'Nerve full', group:'Bars & refills' },
-{ id:'energyRefill', label:'Energy refill unused', group:'Bars & refills' },
-{ id:'nerveRefill', label:'Nerve refill unused', group:'Bars & refills' },
-{ id:'raceOrFly', label:'Start a race or take a flight', group:'Travel & racing' },
-{ id:'landing', label:'Landing soon', group:'Travel & racing' },
-{ id:'missions', label:'Unfinished missions', group:'Daily activity' },
-{ id:'tradeUpdates', label:'Trade updates (Torn events)', group:'Daily activity', defaultEnabled:false },
-{ id:'cityItems', label:'Buy 100 city items', group:'Daily activity' },
-{ id:'organizedCrime', label:'Join an organized crime', group:'Daily activity' },
-{ id:'education', label:'Start an education course', group:'Daily activity' },
-{ id:'casinoTokens', label:'Spend casino tokens', group:'Daily activity' },
-{ id:'stockBenefits', label:'Stock benefit ready', group:'Benefits' },
-{ id:'playerAddiction', label:'Player addiction', group:'Benefits' },
-{ id:'googlePlayPoints', label:'Weekly Google Play Points', group:'Reminders' },
-{ id:'prayer', label:'Prayer · 00:00 and 12:00 TCT', group:'Reminders', defaultEnabled:false },
-{ id:'timer24', label:'24-hour timer finished', group:'Reminders' },
-...globalThis.SLINK_CRIME_PANEL.CRIME_UNIQUE_DEFINITIONS.map(row=>({...row,group:'Crime uniques'})),
-...PDA_CITY_SHOP_TARGETS.map(target => Object.freeze({ id:`cityStock:${target.id}`, label:`${target.label} in stock · ${target.shop}`, group:'City stock', defaultEnabled:false }))
-]);
+const PDA_CITY_SHOP_TARGETS = globalThis.SLINK_EFFICIENCY.CITY_SHOP_TARGETS;
+const PDA_ALERT_TYPES = Object.freeze(globalThis.SLINK_EFFICIENCY.GROUPED_ALERTS.map(row =>
+  row.id === 'cityItem' ? Object.freeze({...row,id:'cityItems'}) : row));
 function normalizePdaAlertTypes(value) {
 const source = value && typeof value === 'object' ? value : {};
 return Object.fromEntries(PDA_ALERT_TYPES.map(definition => [definition.id, Object.hasOwn(source, definition.id) ? source[definition.id] !== false : definition.defaultEnabled !== false]));

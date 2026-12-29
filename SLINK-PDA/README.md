@@ -392,3 +392,7 @@ Run `node --test test-module-catalog.mjs test-permissions.mjs test-storage-resil
 Edit SLINK-Browser-Extension/src/core/crime-panel.js and regenerate src/00-crime-panel.part with the shared runtime generator. The same code supplies helper tabs and guides, switches, the Uniques count, progress rows, eligibility and refresh requests. The PDA adapter retains the existing saved settings, permission and active-account checks, sequential API scheduling, notification controls and display classes. The launcher stays unchanged.
 
 Run test-crime-tab.mjs, test-shoplifting-unique-parity.mjs and test-crime-settings.mjs here. Run tests/crime-panel.browser.mjs from the extension with the three clients in the shared workspace.
+
+### Efficiency Alerts · 2026-12-28
+
+Edit SLINK-Browser-Extension/src/core/adhd.js and regenerate src/00-efficiency.part with tools/shared-runtime.py --write from the extension. The engine supplies grouped settings, alert cards, refresh inputs and notification changes. Keep Torn PDA transport, notification delivery and saved cityItems IDs in the adapter. The existing ten-minute cooldown confirmation limit and fifteen-minute snapshot cutoff still apply. The launcher stays at 0.4.316.

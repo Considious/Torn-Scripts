@@ -353,121 +353,13 @@ writeDataState();
 } catch (error) { current.error = errorMessage(error); }
 finally { current.busy = false; renderStats(); }
 }
-function refillAvailable(refills, type) {
-const row = refills?.[type];
-if (row && typeof row === 'object') {
-if (typeof row.available === 'boolean') return row.available;
-if (typeof row.used === 'boolean') return !row.used;
-}
-if (typeof row === 'boolean') return !row;
-return false;
-}
-function acceptedMissions(missions) {
-const givers = Array.isArray(missions?.givers) ? missions.givers : Array.isArray(missions) ? missions : [];
-return givers.flatMap(giver => Array.isArray(giver?.contracts) ? giver.contracts : []).filter(contract => /^accepted$/i.test(String(contract?.status || '')));
-}
-function personalStat(response, statName) {
-const target = String(statName || '').toLowerCase();
-const direct = personalStatMap(response)[target];
-if (direct !== undefined) return direct;
-const visited = new Set();
-function search(value, depth = 0) {
-if (!value || typeof value !== 'object' || depth > 8 || visited.has(value)) return null;
-visited.add(value);
-if (String(value?.name || '').toLowerCase() === target && finite(value?.value) !== null) return finite(value.value);
-for (const [key, child] of Object.entries(value)) {
-if (String(key).toLowerCase() === target && finite(child) !== null) return finite(child);
-const found = search(child, depth + 1);
-if (found !== null) return found;
-}
-return null;
-}
-return search(response);
-}
-function cityShopTargetStockPda(body) {
-const found = new Map();
-const targetById = new Map(PDA_CITY_SHOP_TARGETS.map(target => [target.id, target]));
-for (const shop of Array.isArray(body?.cityshops) ? body.cityshops : []) {
-for (const item of Array.isArray(shop?.items) ? shop.items : []) {
-const target = targetById.get(Number(item?.id));
-if (!target || String(shop?.name || '').toLowerCase() !== target.shop.toLowerCase()) continue;
-const current = finite(item?.stock?.current);
-const normal = finite(item?.stock?.default);
-found.set(target.id, {
-...target,
-shopName:String(shop?.name || target.shop),
-price:Math.max(0, Number(item?.price) || 0),
-stock:current === null ? null : Math.max(0, Math.trunc(current)),
-defaultStock:normal === null ? null : Math.max(0, Math.trunc(normal))
-});
-}
-}
-return PDA_CITY_SHOP_TARGETS.map(target => found.get(target.id) || { ...target, stock:null, defaultStock:null, price:0 });
-}
 function utcDay(timestamp = Date.now()) {
 return Math.floor(Number(timestamp) / 86_400_000);
-}
-function cooldownSeconds(body, name, fetchedAt) {
-const value = finite(body?.cooldowns?.[name]);
-const observedAt = Math.max(0, Number(fetchedAt) || 0);
-// A locally predicted expiry is not proof that a cooldown is clear: the user
-// may have consumed another item while a later API refresh failed.
-if (value === null || !observedAt || Date.now() - observedAt > 10 * 60_000) return null;
-return Math.max(0, Math.ceil(value));
-}
-function apiRows(value, nestedKey) {
-if (Array.isArray(value)) return value;
-if (Array.isArray(value?.[nestedKey])) return value[nestedKey];
-if (value && typeof value === 'object') return Object.values(value);
-return [];
-}
-function raceActive(races, profileStatus = {}, icons = []) {
-const states = apiRows(races, 'races').flatMap(race => [race?.status, race?.state, race?.status?.state, race?.status?.description, race?.description]);
-states.push(profileStatus?.state, profileStatus?.description, profileStatus?.details, typeof profileStatus === 'string' ? profileStatus : '');
-states.push(...apiRows(icons, 'icons').flatMap(icon => [icon?.title, icon?.description, typeof icon === 'string' ? icon : '']));
-return states.some(value => {
-const text = String(value ?? '').trim();
-return /^(?:open|in[_ -]?progress|waiting|scheduled|pending|racing)$/i.test(text)
-|| /\bwaiting\s+for\s+(?:a\s+)?race\b/i.test(text)
-|| /\b(?:currently\s+)?in\s+(?:a\s+)?race\b/i.test(text)
-|| /\b(?:currently\s+)?racing\b/i.test(text)
-|| /\brace\s+(?:in[_ -]?progress|waiting|scheduled|pending)\b/i.test(text);
-});
-}
-function googlePlayPointsAccess() {
-const userAgent = String(global.navigator?.userAgent || '');
-const maxTouchPoints = Number(global.navigator?.maxTouchPoints) || 0;
-if (/android/i.test(userAgent)) return {
-detail:'Open the Play Store app, then use Profile → Play Points → Perks. If the app opens its home page, follow that same path.',
-links:[['Open Play Store app',GOOGLE_PLAY_POINTS_URL],['Official instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
-};
-if (/windows/i.test(userAgent)) return {
-detail:'Open Google Play Games on your PC, then choose Play Points → Perks → Claim. Google does not provide a reliable web link into that screen.',
-links:[['Official PC instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
-};
-if (/iphone|ipad|ipod/i.test(userAgent) || (/macintosh/i.test(userAgent) && maxTouchPoints > 1)) return {
-detail:'Google does not support claiming the weekly prize on iPhone or iPad. Use the Play Store app on Android or Google Play Games on Windows.',
-links:[['Official claiming instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
-};
-return {
-detail:'Claim in the Play Store app on Android or Google Play Games on Windows, then mark it claimed here.',
-links:[['Official claiming instructions',GOOGLE_PLAY_POINTS_HELP_URL]]
-};
 }
 let crimeUniqueRefreshBusy = false;
 const crimePanel=global.SLINK_CRIME_PANEL;
 function crimeUniqueProgressRowsPda(enabled = () => true) {
   return crimePanel.crimeUniqueProgress({crimeUniques:dataState.caches.crimeUniques},enabled);
-}
-function shopliftingUniqueOpportunitiesPda(progress) {
-  const cache=dataState.caches.crimeUniques || {};
-  return crimePanel.shopliftingUniqueOpportunities({status:cache.shopliftingStatus,subcrimes:cache.shopliftingSubcrimes},progress);
-}
-function searchForCashOpportunitiesPda(skill,now=Date.now()) {
-  return crimePanel.searchForCashOpportunities(dataState.caches.crimeUniques?.searchForCashStatus,skill,now);
-}
-function dailyCrimeUniqueDuePda(progress,now=Date.now()) {
-  return crimePanel.dailyCrimeUniqueDue(progress,dataState.settings.alerts,now);
 }
 function canCommitCrimeData(owner){
   return Boolean(owner && owner===currentApiKey() && dataState.settings.monitoring.alerts!==false && hasScope('slink.adhd.alerts'));
@@ -533,48 +425,6 @@ writeDataState();
 crimeUniqueRefreshBusy = false;
 }
 }
-function tradeEventRows(events, since, now = Date.now()) {
-  if (!since || !events || typeof events !== 'object') return [];
-  const rows = Array.isArray(events) ? events.map(event => [event?.id, event]) : Object.entries(events);
-  const newest = new Map();
-  for (const [id, row] of rows) {
-    const at = Number(row?.timestamp) * 1000;
-    if (!/^[\w-]{1,80}$/.test(String(id || '')) || !Number.isFinite(at) || at <= since
-        || at < now - 2 * 60 * 60_000 || at > now + 5_000 || typeof row.event !== 'string') continue;
-    const raw = row.event.slice(0, 4096);
-    const text = raw.replace(/<[^<>]*>/g, '').replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim();
-    const match = /^[\w-]+(?:\s*\[\d+\])? has (initiated a trade|accepted the trade)(?=\s|[.!]|$)/i.exec(text);
-    if (!match) continue;
-    const accepted = match[1].toLowerCase().startsWith('accepted');
-    let href = 'https://www.torn.com/trade.php';
-    for (const link of raw.matchAll(/<a\b[^>]*?\shref\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)) {
-      const value = (link[1] ?? link[2]).replace(/&amp;|&#38;/gi, '&');
-      try {
-        const url = new URL(value, href), params = new URLSearchParams(url.hash.slice(1) || url.search);
-        const tradeId = params.get('ID') ?? params.get('id');
-        if (url.origin === 'https://www.torn.com' && url.pathname === '/trade.php'
-            && params.get('step') === 'view' && /^\d{1,12}$/.test(tradeId || '')) {
-          href += '#step=view&ID=' + tradeId;
-          break;
-        }
-      } catch {}
-    }
-    newest.set(id, { id:'tradeEvent:'+id, at, detectedAt:now, title:accepted?'Trade accepted':'New trade request',
-      detail:accepted?'The other player accepted. Open Torn to review the trade.':'Another player opened a trade with you.',
-      links:[['Open trade',href]] });
-  }
-  return [...newest.values()].sort((a,b)=>b.at-a.at);
-}
-
-function updateTradeEvents(previous, events, since, now) {
-  if (!since) return [];
-  const rows = new Map();
-  for (const row of [...(Array.isArray(previous) ? previous : []), ...tradeEventRows(events,since,now)]) {
-    if (!rows.has(row.id) && row.at > since && row.at >= now - 2 * 60 * 60_000) rows.set(row.id,row);
-  }
-  return [...rows.values()].sort((a,b)=>b.at-a.at).slice(0,100);
-}
-
 function forgivenAward(data){
  for(const kind of ['honor','medal']){
   const list=data?.catalog?.[kind+'s'];
@@ -609,85 +459,30 @@ async function refreshPrayerDefault(){
  if(dataState.settings.monitoring.alerts!==false&&dataState.settings.monitoring.merits!==false)applyPrayerDefault({player,catalog},at);
 }
 function alertRows(snapshot) {
-const body = snapshot?.body || {};
-const fetchedAt = Number(snapshot?.at) || 0;
-const snapshotFresh = fetchedAt > 0 && Date.now() - fetchedAt <= 15 * 60_000;
-const snoozed = dataState.settings.alerts.snoozedUntil || {};
-const external=()=>[...warRetalAlertRows(), ...stakeoutAlertRows(), ...PDA_ABROAD.alerts(), ...companyAlertRows(), ...pdaPluginAlerts()];
-if(dataState.settings.monitoring.alerts===false)return external().filter(alert=>Number(snoozed[alert.id]||0)<=Date.now());
-const rows = [];
-const add = (id, active, title, detail, links = [], metadata = {}) => {
-if (id !== 'timer24' && id !== 'prayer' && !snapshotFresh) return;
-if (dataState.settings.alerts.enabledTypes?.[id] === false) return;
-if (Number(dataState.settings.alerts.stackModeSince) > 0 && ['energyFull', 'energyRefill'].includes(id)) return;
-if (active && Number(snoozed[id] || 0) <= Date.now()) rows.push({ id, title, detail, links, ...metadata });
-};
-const energy = body?.bars?.energy || {};
-const nerve = body?.bars?.nerve || {};
-const drug = cooldownSeconds(body, 'drug', fetchedAt);
-const medical = cooldownSeconds(body, 'medical', fetchedAt);
-const booster = cooldownSeconds(body, 'booster', fetchedAt);
-const missions = acceptedMissions(body?.missions);
-const cityBought = finite(snapshot?.cityBought);
-const cityHidden = Number(dataState.settings.alerts.cityDoneDay) === utcDay();
-const profile = body?.profile || {};
-const travel = body?.travel || {};
-const travelSeconds = Number(travel?.arrival_at) * 1_000 > Date.now() ? Math.ceil((Number(travel.arrival_at) * 1_000 - Date.now()) / 1_000) : Math.max(0, Number(travel?.time_left) || 0);
-const away = ['traveling', 'abroad'].includes(String(profile?.status?.state || '').toLowerCase()) || travelSeconds > 0;
-const activeRace = raceActive(body?.races, profile?.status, body?.icons);
-const racewayKnown = body?.enlistedcars !== undefined || body?.races !== undefined || body?.icons !== undefined;
-const playPoints = googlePlayPointsAccess();
-const timerEnd = Number(dataState.settings.alerts.timer24EndsAt) || 0;
-const crimeProgress = crimeUniqueProgressRowsPda(({id})=>dataState.settings.alerts.enabledTypes?.[id]!==false);
-const crimeById = Object.fromEntries(crimeProgress.map(progress => [progress.id, progress]));
-const searchOpportunities = crimeById.searchCashUnique ? searchForCashOpportunitiesPda(crimeById.searchCashUnique.skill) : [];
-if (dataState.settings.alerts.enabledTypes?.tradeUpdates === true && Number(dataState.settings.alerts.tradeUpdatesSince) > 0) {
-for (const alert of snapshot?.tradeEvents || []) {
-if (alert.at > Number(dataState.settings.alerts.tradeUpdatesSince) && alert.detectedAt >= Date.now() - 15 * 60_000)
-add(alert.id,true,alert.title,alert.detail,alert.links);
-}
-}
-const prayerSlot=Math.floor(Date.now()/43200000);
-add('prayer',dataState.settings.alerts.enabledTypes?.prayer===true,'Time to pray',`${prayerSlot%2?'12:00':'00:00'} TCT · Visit the Church to pray.`,[['Church','https://www.torn.com/church.php']],{notificationKey:'prayer:'+prayerSlot});
-add('timer24', timerEnd > 0 && timerEnd <= Date.now(), '24-hour timer finished', 'Your countdown has finished. Dismiss it or start another timer.');
-add('drugCooldown', drug === 0, 'Drug cooldown is clear', 'You can take a drug now.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
-add('medicalCooldown', medical === 0, 'Medical cooldown is clear', 'Fill a blood bag or use medical supplies.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
-add('boosterCooldown', booster === 0, 'Booster cooldown is clear', 'You can use a booster now.', [['Items','https://www.torn.com/item.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
-add('energyFull', finite(energy.current) !== null && finite(energy.maximum) !== null && Number(energy.current) >= Number(energy.maximum), 'Energy is full', `${number(energy.current)} / ${number(energy.maximum)}`, [['Gym','https://www.torn.com/gym.php']]);
-add('nerveFull', finite(nerve.current) !== null && finite(nerve.maximum) !== null && Number(nerve.current) >= Number(nerve.maximum), 'Nerve is full', `${number(nerve.current)} / ${number(nerve.maximum)}`, [['Crimes','https://www.torn.com/page.php?sid=crimes']]);
-add('energyRefill', refillAvailable(body?.refills, 'energy'), 'Energy refill is unused', 'Your daily point refill is available.', [['Points','https://www.torn.com/points.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
-add('nerveRefill', refillAvailable(body?.refills, 'nerve'), 'Nerve refill is unused', 'Your daily point refill is available.', [['Points','https://www.torn.com/points.php'],['Faction Armory','https://www.torn.com/factions.php?step=your#/tab=armoury']]);
-add('missions', missions.length > 0, missions.length >= 3 ? 'Mission cap reached' : `${missions.length} unfinished mission${missions.length === 1 ? '' : 's'}`, missions.length >= 3 ? 'Complete one before another arrives so you do not miss mission credits.' : missions.map(row => row?.title).filter(Boolean).slice(0, 2).join(' / '), [['Missions','https://www.torn.com/page.php?sid=missions']]);
-add('googlePlayPoints', Number(dataState.settings.alerts.googlePlayPointsClaimedAt || 0) + WEEK_MS <= Date.now(), 'Claim your weekly Google Play Points prize', `${playPoints.detail} This reminder returns seven days after confirmation.`, playPoints.links);
-add('cityItems', !cityHidden && cityBought !== null && cityBought < 100, 'Buy 100 city items', `${number(cityBought)} / 100 bought since daily reset. Once the shared cap reaches 100, every city-item reminder stops.`, [['City','https://www.torn.com/city.php']]);
-for (const item of cityShopTargetStockPda(snapshot?.cityShops)) {
-add(`cityStock:${item.id}`, !cityHidden && cityBought !== null && cityBought < 100 && Number(item.stock) > 0, `${item.label} in stock at ${item.shopName || item.shop}`, `${number(item.stock)} available${item.defaultStock !== null ? ` (normal restock ${number(item.defaultStock)})` : ''}. ${number(cityBought)} / 100 total city items bought today.`, [[item.shopName || item.shop,item.href]]);
-}
-add('raceOrFly', racewayKnown && !activeRace && !away, 'Start a race or take a flight', 'You are on the ground and not entered in an active race.', [['Raceway','https://www.torn.com/page.php?sid=racing'],['Travel','https://www.torn.com/travelagency.php']]);
-add('landing', travelSeconds > 0 && travelSeconds <= 10 * 60, 'Landing soon', `${travel?.destination ? `Arriving in ${travel.destination} in ` : 'Landing in '}${duration(travelSeconds)}`, [['Travel','https://www.torn.com/index.php']]);
-add('organizedCrime', Number(profile?.faction_id || 0) > 0 && (body?.organizedcrime ?? body?.organizedCrime) === null, 'Join an organized crime', 'No current organized crime was returned for your faction membership.', [['Faction crimes','https://www.torn.com/factions.php?step=your#/tab=crimes']]);
-add('education', Boolean(body?.education) && body.education.current === null, 'Start an education course', 'No active education course was returned.', [['Education','https://www.torn.com/education.php']]);
-add('casinoTokens', Number(body?.casino?.tokens) > 0, 'Spend casino tokens', `${number(body?.casino?.tokens)} token${Number(body?.casino?.tokens) === 1 ? '' : 's'} available.`, [['Casino','https://www.torn.com/casino.php']]);
-const stocks = Array.isArray(body?.stocks) ? body.stocks : [];
-const catalogRows = Array.isArray(snapshot?.stockCatalog?.stocks) ? snapshot.stockCatalog.stocks : Array.isArray(snapshot?.stockCatalog) ? snapshot.stockCatalog : [];
-const stockCatalog = new Map(catalogRows.map(stock => [Number(stock?.id), stock]));
-const readyStocks = stocks.flatMap(stock => {
-const definition = stockCatalog.get(Number(stock?.id));
-if (stock?.bonus?.available !== true || definition?.bonus?.passive !== false) return [];
-return [{ ...stock, name:definition?.name, acronym:definition?.acronym }];
-});
-add('stockBenefits', readyStocks.length > 0, 'Stock benefit ready', readyStocks.map(stock => stock?.name ? `${stock.name}${stock.acronym ? ` (${stock.acronym})` : ''}` : stock?.acronym || `Stock ${stock?.id}`).join(', '), [['Stocks','https://www.torn.com/page.php?sid=stocks']]);
-const modifiers = ['strength','defense','speed','dexterity'].flatMap(name => Array.isArray(body?.battlestats?.[name]?.modifiers) ? body.battlestats[name].modifiers : []).filter(row => /addiction/i.test(`${row?.effect || ''} ${row?.type || ''}`));
-const addiction = modifiers.length ? Math.max(...modifiers.map(row => Math.abs(Number(row?.value) || 0))) : 0;
-add('playerAddiction', addiction >= 15, 'Player addiction needs attention', `${number(addiction, 1)}% battle-stat penalty.`, [['Travel','https://www.torn.com/travelagency.php']]);
-add('searchCashUnique', crimeById.searchCashUnique?.canSpawnMissing && searchOpportunities.length > 0, 'Search for Cash unique window may be active', `${searchOpportunities.join(', ')}. ${crimeById.searchCashUnique?.completed || 0}/${crimeById.searchCashUnique?.total || 0} completed; check the starred options.`, [['Check Search for Cash','https://www.torn.com/page.php?sid=crimes#/search-for-cash']]);
-const shopliftingOpportunities = shopliftingUniqueOpportunitiesPda(crimeById.clusterRing);
-const shopliftingSummary = shopliftingOpportunities.slice(0, 6).map(row => row.detail).join('; ');
-const shopliftingExtra = shopliftingOpportunities.length > 6 ? `; +${shopliftingOpportunities.length - 6} more` : '';
-add('clusterRing', crimeById.clusterRing?.canSpawnMissing && shopliftingOpportunities.length > 0, `${shopliftingOpportunities.length} missing Shoplifting unique${shopliftingOpportunities.length === 1 ? '' : 's'} match current security`, `${shopliftingSummary}${shopliftingExtra}. ${crimeById.clusterRing?.completed || 0}/${crimeById.clusterRing?.total || 0} completed.`, [['Shoplift','https://www.torn.com/page.php?sid=crimes#/shoplifting']], {clusterRingAvailable:shopliftingOpportunities.some(row=>Number(row.id)===20765)});
-add('disposalUnique', dailyCrimeUniqueDuePda(crimeById.disposalUnique), 'Check today’s Disposal jobs for missing uniques', `${crimeById.disposalUnique?.completed || 0}/${crimeById.disposalUnique?.total || 0} completed. Jobs refresh daily; check starred options before using today’s jobs.`, [['Check Disposal','https://www.torn.com/page.php?sid=crimes#/disposal']]);
-add('arsonUnique', dailyCrimeUniqueDuePda(crimeById.arsonUnique), 'Check today’s Arson targets for missing uniques', `${crimeById.arsonUnique?.completed || 0}/${crimeById.arsonUnique?.total || 0} completed at skill ${Math.floor(crimeById.arsonUnique?.skill || 0)}. Only skill-eligible missing targets trigger this reminder.`, [['Check Arson','https://www.torn.com/page.php?sid=crimes#/arson']]);
-return [...external(), ...rows].filter(alert => Number(snoozed[alert.id] || 0) <= Date.now());
+  const now = Date.now();
+  const settings = dataState.settings.alerts;
+  const snoozed = settings.snoozedUntil || {};
+  const external = [...warRetalAlertRows(), ...stakeoutAlertRows(), ...PDA_ABROAD.alerts(), ...companyAlertRows(), ...pdaPluginAlerts()]
+    .filter(alert => Number(snoozed[alert.id] || 0) <= now);
+  if (dataState.settings.monitoring.alerts === false) return external;
+  const engine = globalThis.SLINK_EFFICIENCY;
+  const enabled = settings.enabledTypes || {};
+  const cache = dataState.caches.crimeUniques || {};
+  const fresh = Number(snapshot?.at) > 0 && now - snapshot.at <= 15 * 60_000;
+  const rows = engine.buildAlerts(fresh ? {
+    data:snapshot.body, fetchedAt:snapshot.at, tradeEvents:snapshot.tradeEvents,
+    cityItemsBought:snapshot.cityBought, cityItemsAtReset:0, stockCatalog:snapshot.stockCatalog,
+    cityShops:snapshot.cityShops, crimeUniques:cache,
+    cluster:{status:cache.shopliftingStatus, subcrimes:cache.shopliftingSubcrimes, crimes:cache.user?.[4]}
+  } : {}, {
+    landingLeadMinutes:10, playerAddictionThreshold:15, ...settings,
+    enabled:{...enabled, cityItem:enabled.cityItems !== false},
+    snoozedUntil:{...snoozed, cityItem:snoozed.cityItems},
+    cityStockAlerts:Object.fromEntries(engine.CITY_SHOP_TARGETS.map(({id}) => [id,enabled['cityStock:'+id] === true]))
+  }, now, {duration, confirmCooldowns:true, clearOnly:true})
+    .filter(alert => fresh || alert.id === 'prayer' || alert.id === 'timer24')
+    .map(alert => alert.id === 'cityItem' ? {...alert,id:'cityItems'} : alert.soundId ? {...alert,notificationKey:alert.soundId} : alert);
+  return [...external, ...rows];
 }
 function updateAlertIndicator(count, rows) {
 if(Array.isArray(rows)&&pdaCompanion){
@@ -795,12 +590,8 @@ showFallbackSystemAlert(alert, title, text, href);
 }
 function reconcileAlertNotifications(snapshot) {
 const active = alertRows(snapshot);
-const currentIds = active.map(alert => alert.notificationKey || alert.id);
-const prior = dataState.caches.alertNotificationIds;
-if (Array.isArray(prior)) {
-const priorIds = new Set(prior.map(String));
-active.filter(alert => alert.id!=='prayer'&&!priorIds.has(alert.notificationKey||alert.id)).forEach(showSystemAlert);
-}
+const {activeIds:currentIds,added}=globalThis.SLINK_EFFICIENCY.notificationChanges(active,dataState.caches.alertNotificationIds);
+added.filter(alert=>alert.id!=='prayer').forEach(showSystemAlert);
 const prayer=active.find(alert=>alert.id==='prayer');
 if(prayer&&dataState.settings.alerts.lastPrayerKey!==prayer.notificationKey){
  dataState.settings.alerts.lastPrayerKey=prayer.notificationKey;
@@ -889,8 +680,19 @@ ${crimes?(current.error?moduleMessage(current.error,'error'):''):`<div class="mo
 <div class="module-toolbar"><span>${dataState.settings.alerts.stackModeSince > 0 ? 'Stack mode on — energy reminders paused until below 150E' : 'Stack mode off'}</span><button type="button" data-action="toggle-stack">${dataState.settings.alerts.stackModeSince > 0 ? 'Turn Stack mode off' : 'Enable Stack mode'}</button></div>
 `}
 ${crimes?'<div data-crime-tools></div>':alertSettingsHtml()}
-<div class="alert-list">${alerts.length ? alerts.map(alert => `<article class="alert" data-halloween-kind="${escapeHtml(globalThis.SLINK_HALLOWEEN_THEME?.alertKind(alert.id)||'')}" data-naughty-refill="${alert.id==='energyRefill'?'energy':alert.id==='nerveRefill'?'nerve':''}" data-naughty-alert="${escapeHtml(globalThis.SLINK_CHRISTMAS_THEME?.alertKind(alert.id)||'')}"><div><strong>${escapeHtml(alert.title)}</strong><span>${escapeHtml(alert.detail)}</span></div><div class="target-actions">${alert.links.map(([label, href]) => actionLink(label, href)).join('')}${alert.id==='prayer'?'<button type="button" data-action="snooze-alert" data-alert-id="prayer" data-prayed>Prayed</button>':''}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="5">Snooze 5m</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="60">Snooze 1h</button><button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="720">Snooze 12h</button></div></article>`).join('') : moduleMessage('Nothing needs your attention right now.')}</div>
+<div class="alert-list">${alerts.length ? '' : moduleMessage('Nothing needs your attention right now.')}</div>
 </article></div>`;
+const list=root.querySelector('.alert-list');
+for (const alert of alerts) {
+  const {card,actions}=globalThis.SLINK_EFFICIENCY.renderCard(alert,{
+    cardClass:'alert',actionsClass:'target-actions',linkClass:'action-link',wrap:true
+  });
+  card.setAttribute('data-halloween-kind', globalThis.SLINK_HALLOWEEN_THEME?.alertKind(alert.id)||'');
+  card.dataset.naughtyRefill=alert.id==='energyRefill'?'energy':alert.id==='nerveRefill'?'nerve':'';
+  card.dataset.naughtyAlert=globalThis.SLINK_CHRISTMAS_THEME?.alertKind(alert.id)||'';
+  actions.insertAdjacentHTML('beforeend',`${alert.id==='prayer'?'<button type="button" data-action="snooze-alert" data-alert-id="prayer" data-prayed>Prayed</button>':''}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}${globalThis.SLINK_EFFICIENCY.SNOOZES.map(([label,ms])=>`<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="${ms/60000}">${label}</button>`).join('')}`);
+  list.append(card);
+}
 if(crimes)renderPdaCrimeTools(root.querySelector('[data-crime-tools]'),model);
 globalThis.SLINK_CANDY_THEME?.refresh(host);
 globalThis.SLINK_HALLOWEEN_THEME?.refresh(host);
@@ -906,40 +708,22 @@ current.busy = true; current.error = ''; renderAlerts();
 try {
 await runMonitoredPdaRequest('alerts',ensurePermissionSession,false);
 if (!hasScope('slink.adhd.alerts')) throw new Error('Your SLINK account does not have slink.adhd.alerts permission.');
-const selections = 'bars,cooldowns,travel,education,organizedcrime,refills,missions,casino,profile,races,enlistedcars,icons,stocks,battlestats';
+const engine = global.SLINK_EFFICIENCY;
 const day = utcDay();
 const reset = day * 86_400_000;
 const energyObservedAt = Date.now();
 const tradeUpdates = dataState.settings.alerts.enabledTypes?.tradeUpdates === true;
-let tradeEventsUnavailable = false;
-const fetchAlerts = includeEvents => runMonitoredPdaRequest('alerts',tornJson,
-`/v2/user?selections=${selections}${includeEvents ? ',events' : ''}`, 'SLINK PDA efficiency alerts', {priority:'alerts'});
-const [combined, cityResult] = await Promise.all([
-fetchAlerts(tradeUpdates).catch(error=>{
-if (!tradeUpdates || ![4,16].includes(error.tornCode)) throw error;
-tradeEventsUnavailable = true;
-return fetchAlerts(false);
-}),
-runMonitoredPdaRequest('alerts',tornJson,'/v2/user/personalstats?stat=cityitemsbought', 'SLINK PDA city item total', {priority:'alerts'})
-.then(value => ({ value }))
-.catch(error => ({ error }))
-]);
-const {events, ...body} = combined;
-const tradeEvents = updateTradeEvents(cached?.tradeEvents,events,
-tradeUpdates ? dataState.settings.alerts.tradeUpdatesSince : 0,energyObservedAt);
-let currentBought = finite(cached?.cityTotal);
-let resetBought = cached?.cityDay === day && Number(cached?.cityBaselineVersion) === 2 ? finite(cached.cityAtReset) : null;
-let cityError = cityResult.error ? errorMessage(cityResult.error) : '';
-if (!cityError) {
-try {
-currentBought = personalStat(cityResult.value, 'cityitemsbought');
-if (resetBought === null) {
-const atReset = await runMonitoredPdaRequest('alerts',tornJson,`/v2/user/personalstats?stat=cityitemsbought&timestamp=${Math.floor(reset / 1000) - 1}`, 'SLINK PDA city item baseline', {priority:'alerts'});
-resetBought = personalStat(atReset, 'cityitemsbought');
-}
-if (currentBought === null || resetBought === null) cityError = 'Torn returned no usable city-item purchase total.';
-} catch (error) { cityError = errorMessage(error); }
-}
+const request = (path,label) => runMonitoredPdaRequest('alerts',tornJson,path,'SLINK PDA '+label,{priority:'alerts'});
+const {data:body, tradeEvents, tradeEventsUnavailable, cityItemsBought:currentBought,
+  cityItemsAtReset:resetBought, cityError:failure} = await engine.refreshInputs({
+  now:energyObservedAt, tradeUpdates, since:dataState.settings.alerts.tradeUpdatesSince, allowCityError:true,
+  previous:{day:cached?.cityDay, cityBaselineVersion:Number(cached?.cityBaselineVersion),
+    cityItemsBought:cached?.cityTotal, cityItemsAtReset:cached?.cityAtReset, tradeEvents:cached?.tradeEvents},
+  requestUser:events => request(`/v2/user?selections=${engine.USER_SELECTIONS}${events ? ',events' : ''}`, 'efficiency alerts'),
+  current:() => request('/v2/user/personalstats?stat=cityitemsbought','city item total'),
+  baseline:() => request(`/v2/user/personalstats?stat=cityitemsbought&timestamp=${Math.floor(reset / 1000) - 1}`,'city item baseline')
+});
+let cityError = failure ? errorMessage(failure) : '';
 let stockCatalog = dataState.caches.stockCatalog?.data || null;
 if (!dataState.caches.stockCatalog?.at || Date.now() - dataState.caches.stockCatalog.at >= 7 * 86_400_000) {
 stockCatalog = await runMonitoredPdaRequest('alerts',tornJson,'/v2/torn/stocks', 'SLINK PDA stock names', {priority:'alerts'});
@@ -969,7 +753,7 @@ cityBought:currentBought !== null && resetBought !== null ? Math.max(0, currentB
 cityShops
 };
 current.error = [cityError ? `City item reminder: ${cityError}` : '',
-tradeUpdates && (tradeEventsUnavailable || !events) ? 'Trade updates are unavailable. Personal events require a Limited or higher Torn API key.' : ''].filter(Boolean).join(' · ');
+tradeEventsUnavailable ? 'Trade updates are unavailable. Personal events require a Limited or higher Torn API key.' : ''].filter(Boolean).join(' · ');
 // Keep optional award lookups independent of the normal alert refresh.
 const prayerBefore=dataState.settings.alerts.enabledTypes.prayer;
 const checkedBefore=dataState.settings.alerts.prayerCheckedAt;

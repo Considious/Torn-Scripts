@@ -67,10 +67,12 @@ assert.doesNotMatch(source, /intent:\/\/play\.google\.com/i);
   const calls = [];
   const global = {location:{href:'https://www.torn.com/'}, navigator:{userAgent:'Android'},
     flutter_inappwebview:{callHandler:async (...args) => { calls.push(args); return {success:true}; }}};
-  const context = vm.createContext({global, URL});
-  vm.runInContext(source.slice(source.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'),source.indexOf('const URLS =',source.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'))) +
-    extractFunction('googlePlayPointsAccess') + '\n' + extractFunction('openAlertDestination'),context);
-  const [[,store],[,help]] = context.googlePlayPointsAccess().links;
+  const context = vm.createContext({global, URL,navigator:global.navigator});
+  for (const file of ['00-crime-panel','00-efficiency']) vm.runInContext(fragments.get('src/'+file+'.part'),context);
+  const core=fragments.get('src/00-runtime-core.part');
+  vm.runInContext(core.slice(core.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'),core.indexOf('const URLS =',core.indexOf('const GOOGLE_PLAY_POINTS_HELP_URL'))) +
+    extractFunction('openAlertDestination'),context);
+  const [[,store],[,help]] = context.SLINK_EFFICIENCY.googlePlayPointsAccess().links;
   assert.equal(store,'https://play.google.com/store/points');
   assert.equal(context.openAlertDestination('intent://example.org'),false);
   context.openAlertDestination(store);
@@ -91,7 +93,7 @@ assert.match(source, /data-action="claim-google-play-points"/);
 assert.match(source, /Math\.floor\(reset \/ 1000\) - 1/);
 assert.match(source, /function raceActive/);
 assert.match(source, /waiting\\s\+for\\s\+\(\?:a\\s\+\)\?race/);
-assert.match(source, /enlistedcars,icons/);
+assert.match(source, /icons,races,enlistedcars/);
 assert.match(source, /launcher-alert-count/);
 assert.match(source, /reconcileAlertNotifications/);
 assert.match(source, /Date\.now\(\) - moduleState\.alerts\.lastAttemptAt >= 5 \* 60_000/);
