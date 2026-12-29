@@ -1,33 +1,17 @@
-function normalizeMarketPriority(value) {
-return Object.hasOwn(MARKET_PRIORITIES, value) ? String(value) : 'normal';
-}
-function normalizeMarketWatch(input = {}, index = 0) {
-const marketType = input.marketType === 'points' ? 'points' : 'item';
-return {
-uid:String(input.uid || `watch-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}`).slice(0, 100),
-marketType,
-itemId:marketType === 'item' ? Math.max(0, Math.trunc(Number(input.itemId) || 0)) : 0,
-label:marketType === 'points' ? 'Points' : String(input.label || '').trim().slice(0, 120),
-maxPrice:Math.max(0, Math.trunc(Number(input.maxPrice) || 0)),
-priority:normalizeMarketPriority(input.priority),
-marketEnabled:marketType === 'points' ? true : input.marketEnabled !== false,
-bazaarEnabled:marketType === 'item' && input.bazaarEnabled !== false,
-enabled:input.enabled !== false
-};
-}
+const marketEngine = globalThis.SLINK_MARKET;
+const {normalizePriority:normalizeMarketPriority, normalizeWatch:normalizeMarketWatch,
+  catalogItems, weaverListings, sellerBazaarUrl, weaverPricelistItems, formatMoney:marketMoney} = marketEngine;
 function marketSettings() {
-const input = dataState.settings.market && typeof dataState.settings.market === 'object' ? dataState.settings.market : {};
-dataState.settings.market = {
-enabled:input.enabled !== false,
-quickBuyEnabled:input.quickBuyEnabled !== false,
-lastPriority:normalizeMarketPriority(input.lastPriority),
-listedItemsEnabled:input.listedItemsEnabled !== false,
-weaverPricelistEnabled:input.weaverPricelistEnabled === true,
-weaverSourceOrder:input.weaverSourceOrder === 'pricelist-first' ? 'pricelist-first' : 'listed-first',
-watches:(Array.isArray(input.watches) ? input.watches : []).map(normalizeMarketWatch),
-dismissals:input.dismissals && typeof input.dismissals === 'object' ? input.dismissals : {}
-};
-return dataState.settings.market;
+  const input = dataState.settings.market || {};
+  const settings = marketEngine.normalizeSettings(input);
+  settings.dismissals = input.dismissals && typeof input.dismissals === 'object' ? input.dismissals : {};
+  return dataState.settings.market = settings;
+}
+// PDA's saved source switch enables the imported list as a whole.
+function marketWatchInputs(settings, runtime, limit) {
+  return {...settings, watches:settings.watches.slice(0, limit),
+    weaverActiveItemIds:settings.weaverPricelistEnabled
+      ? weaverPricelistItems(runtime.weaverPricelist?.items || []).map(item => item.itemId) : []};
 }
 function marketRuntime() {
 const stored = dataState.caches.market && typeof dataState.caches.market === 'object' ? dataState.caches.market : {};
@@ -41,77 +25,6 @@ weaver:stored.weaver && typeof stored.weaver === 'object' ? stored.weaver : { ev
 fetchedAt:Number(stored.fetchedAt) || 0,
 lastError:String(stored.lastError || '')
 };
-}
-function catalogItems(body = {}) {
-const rows = Array.isArray(body.items) ? body.items : Object.values(body.items || {});
-return rows.filter(item => Number(item?.id) > 0 && item?.name && item?.is_tradable !== false && item?.is_masked !== true).map(item => {
-const shops = Array.isArray(item?.value?.shops) ? item.value.shops : [];
-const domestic = country => /^(?:torn|torn city)$/i.test(String(country || '').trim());
-const vendor = item?.value?.vendor;
-const overseas = shops.filter(shop => String(shop?.country || '').trim() && !domestic(shop.country) && String(shop?.shop || '').trim() && Number.isFinite(Number(shop?.sell_price)) && Number(shop.sell_price) > 0).sort((a,b) => Number(b.sell_price) - Number(a.sell_price))[0];
-const sell = shops.filter(shop => domestic(shop?.country) && String(shop?.shop || '').trim()).map(shop => ({ price:Number(shop?.sell_price) || 0, shop:String(shop?.shop || '').trim(), country:String(shop?.country || '').trim() }))
-.filter(row => row.price > 0).sort((left, right) => right.price - left.price)[0]
-|| (!Array.isArray(item?.value?.shops) && domestic(vendor?.country) && String(vendor?.name || '').trim()
-? { price:Number(item?.value?.sell_price) || 0, shop:String(vendor.name), country:String(vendor.country) } : { price:0, shop:'', country:'' });
-// Big Al's documented Grenade buyback is $7,000.
-if (Number(item.id) === 220) sell.price = Math.min(sell.price, 7000);
-return { id:Math.trunc(Number(item.id)), name:String(item.name), type:String(item.type || 'Other'), image:String(item.image || ''), marketPrice:Math.max(0, Math.trunc(Number(item?.value?.market_price) || 0)), shopSellPrice:Math.max(0, Math.trunc(sell.price || 0)), shopSellName:sell.shop, shopSellCountry:sell.country, overseasSellPrice:Math.trunc(Number(overseas?.sell_price) || 0), overseasSellCountry:String(overseas?.country || '') };
-}).sort((left, right) => left.name.localeCompare(right.name));
-}
-function marketListings(body = {}) {
-const source = body?.itemmarket || body?.data?.itemmarket || body;
-return (Array.isArray(source?.listings) ? source.listings : []).map(row => ({ price:Math.max(0, Math.trunc(Number(row?.price) || 0)), quantity:Math.max(0, Math.trunc(Number(row?.amount ?? row?.quantity) || 0)) })).filter(row => row.price > 0).sort((a, b) => a.price - b.price);
-}
-function pointsListings(body = {}) {
-const source = body?.pointsmarket || body?.data?.pointsmarket || body;
-const rows = Array.isArray(source?.listings) ? source.listings : Array.isArray(source) ? source : Object.values(source?.listings || source || {});
-return rows.map(row => ({ price:Math.max(0, Math.trunc(Number(row?.cost ?? row?.price ?? row?.price_per_point ?? row?.pricePerPoint) || 0)), quantity:Math.max(0, Math.trunc(Number(row?.quantity ?? row?.amount ?? row?.points) || 0)) })).filter(row => row.price > 0).sort((a, b) => a.price - b.price);
-}
-function externalTimestampMs(value) {
-const numeric = Number(value);
-if (Number.isFinite(numeric) && numeric > 0) return numeric > 10_000_000_000 ? numeric : numeric * 1000;
-const parsed = Date.parse(String(value || ''));
-return Number.isFinite(parsed) ? parsed : 0;
-}
-function bazaarUrl(sellerId, itemId, price, updatedAt = 0) {
-const url = new URL('https://www.torn.com/bazaar.php');
-url.searchParams.set('userId', String(Math.trunc(Number(sellerId))));
-url.searchParams.set('itemId', String(Math.trunc(Number(itemId))));
-url.searchParams.set('price', String(Math.trunc(Number(price))));
-url.searchParams.set('highlight', '1');
-if (updatedAt > 0) url.searchParams.set('v', String(Math.trunc(updatedAt / 1000)));
-url.hash = '/';
-return url.toString();
-}
-function sellerBazaarUrl(sellerId) {
-const url = new URL('https://www.torn.com/bazaar.php');
-url.searchParams.set('userId', String(Math.trunc(Number(sellerId))));
-url.hash = '/';
-return url.toString();
-}
-function weaverListings(body = {}, itemId = 0) {
-const candidates = [body?.listings, body?.bazaarListings, body?.bazaar_listings, body?.marketplace?.listings, body?.item?.listings, body?.data?.listings, body?.data?.bazaarListings, body?.data?.bazaar_listings, body];
-const rows = candidates.find(Array.isArray) || [];
-return rows.map(row => {
-const nested = row?.listing && typeof row.listing === 'object' ? row.listing : row?.bazaar && typeof row.bazaar === 'object' ? row.bazaar : row?.offer && typeof row.offer === 'object' ? row.offer : null;
-const source = nested ? { ...row, ...nested } : row;
-const seller = source?.seller || source?.player || source?.user || source?.owner || {};
-const sellerId = Math.trunc(Number(source?.sellerId ?? source?.seller_id ?? source?.playerId ?? source?.player_id ?? source?.userId ?? source?.user_id ?? seller?.id ?? seller?.playerId ?? seller?.userId));
-const price = Math.trunc(Number(source?.price ?? source?.cost ?? source?.priceEach ?? source?.price_each ?? source?.price_per_item ?? source?.pricePerUnit));
-if (!(sellerId > 0) || !(price > 0)) return null;
-const quantity = Math.max(0, Math.trunc(Number(source?.quantity ?? source?.amount ?? source?.stock ?? source?.available ?? source?.item_count) || 0));
-const sellerName = String(source?.sellerName ?? source?.seller_name ?? source?.playerName ?? source?.player_name ?? source?.userName ?? source?.user_name ?? seller?.name ?? `Player ${sellerId}`).trim() || `Player ${sellerId}`;
-const updatedAt = externalTimestampMs(source?.lastUpdatedAt ?? source?.last_updated_at ?? source?.updatedAt ?? source?.updated_at ?? source?.last_checked ?? source?.lastChecked ?? source?.timestamp);
-return { sellerId, sellerName, price, quantity, updatedAt, href:bazaarUrl(sellerId, itemId, price, updatedAt) };
-}).filter(Boolean).sort((a, b) => a.price - b.price);
-}
-function weaverMarketplaceItems(body = {}) {
-const rows = Array.isArray(body?.items) ? body.items : Array.isArray(body?.data?.items) ? body.data.items : [];
-return rows.map(row => ({
-itemId:Math.max(0, Math.trunc(Number(row?.item_id ?? row?.itemId ?? row?.id) || 0)),
-name:String(row?.item_name ?? row?.itemName ?? row?.name ?? '').trim(),
-lowestPrice:Math.max(0, Math.trunc(Number(row?.lowest_price ?? row?.lowestPrice) || 0))
-})).filter(row => row.itemId > 0 && row.lowestPrice > 0);
 }
 function weaverDollarBazaarItems(body = {}) {
 const bazaarRows = Array.isArray(body?.bazaars) ? body.bazaars : Array.isArray(body?.data?.bazaars) ? body.data.bazaars : [];
@@ -152,82 +65,13 @@ return [...grouped.values()]
 .sort((left, right) => right.totalValue - left.totalValue || right.itemCount - left.itemCount || left.sellerName.localeCompare(right.sellerName))
 .slice(0, DOLLAR_BAZAAR_LIMIT);
 }
-function weaverPricelistItems(body = {}) {
-const rows = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : Array.isArray(body?.data) ? body.data : [];
-return rows.map(row => ({
-itemId:Math.trunc(Number(row?.itemId ?? row?.item_id ?? row?.id) || 0),
-name:String(row?.name ?? row?.itemName ?? row?.item_name ?? '').trim(),
-buyPrice:Math.max(0, Math.trunc(Number(row?.buyPrice ?? row?.buy_price) || 0)),
-bulkThreshold:Math.max(0, Math.trunc(Number(row?.bulkThreshold ?? row?.bulk_threshold) || 0)),
-bulkBuyPrice:Math.max(0, Math.trunc(Number(row?.bulkBuyPrice ?? row?.bulk_buy_price) || 0))
-})).filter(row => row.itemId > 0 && row.buyPrice > 0);
-}
-function weaverPricelistTarget(item = {}, quantity = 0) {
-const bulk = item.bulkThreshold > 0 && Number(quantity) >= item.bulkThreshold && item.bulkBuyPrice > 0;
-return Math.max(0, Math.trunc(Number(bulk ? item.bulkBuyPrice : item.buyPrice) || 0));
-}
-function itemMarketUrl(itemId, price = 0) {
-return `https://www.torn.com/page.php?sid=ItemMarket#/market/view=search&itemID=${encodeURIComponent(Math.trunc(Number(itemId)))}${price > 0 ? `&slinkPrice=${encodeURIComponent(Math.trunc(Number(price)))}` : ''}`;
-}
-function marketMoney(value) {
-return `$${Math.max(0, Math.trunc(Number(value) || 0)).toLocaleString('en-US')}`;
-}
-function marketPriorityFor(watch, previous = {}) {
-const listings = watch.marketType === 'points' ? previous?.points?.listings : previous?.market?.listings || previous?.bazaar?.listings;
-const cheapest = Number(Array.isArray(listings) ? listings[0]?.price : 0) || 0;
-return cheapest > 0 && watch.maxPrice > 0 && cheapest <= watch.maxPrice ? 'high' : normalizeMarketPriority(watch.priority);
-}
-function dealDismissKey(deal) {
-return `${String(deal.id || '')}|${Math.max(0, Number(deal.price) || 0)}|${Math.max(0, Number(deal.quantity) || 0)}`;
-}
 function marketOpportunities(runtime = marketRuntime()) {
-const limit = marketWatchLimit();if(limit<=0)return [];
-const settings = marketSettings();if(!settings.enabled)return [];
-const catalog = new Map((runtime.catalog?.items || []).map(item => [Number(item.id), item]));
-const now = Date.now();
-settings.dismissals = Object.fromEntries(Object.entries(settings.dismissals || {}).filter(([, until]) => Number(until) > now));
-const rows = (settings.listedItemsEnabled ? settings.watches.slice(0, limit) : []).flatMap(watch => {
-if (!watch.enabled || !(watch.maxPrice > 0)) return [];
-const result = runtime.results?.[watch.uid] || {};
-if (watch.marketType === 'points') {
-const listing = result.points?.listings?.[0];
-if (!listing || listing.price > watch.maxPrice) return [];
-const href = 'https://www.torn.com/pmarket.php';
-return [{ id:`points:${watch.uid}`, watchUid:watch.uid, source:'Points Market', itemName:'Points', itemId:0, price:listing.price, quantity:listing.quantity, href, detail:`${marketMoney(listing.price)} per point${listing.quantity ? ` × ${number(listing.quantity)}` : ''} · target ${marketMoney(watch.maxPrice)}`, shareText:`Points Market | ${marketMoney(listing.price)} per point | target ${marketMoney(watch.maxPrice)} | ${chatLink('Open Points Market', href)}` }];
-}
-const item = catalog.get(watch.itemId) || {};
-const name = watch.label || item.name || `Item ${watch.itemId}`;
-const sellText = item.shopSellPrice > 0 ? `${marketMoney(item.shopSellPrice)}${item.shopSellName ? ` at ${item.shopSellName}` : ''}` : '';
-const rows = [];
-const market = result.market?.listings?.[0];
-if (watch.marketEnabled && market && market.price <= watch.maxPrice) {
-const href = itemMarketUrl(watch.itemId, market.price);
-rows.push({ id:`market:${watch.uid}`, watchUid:watch.uid, source:'Item Market', itemId:watch.itemId, itemName:name, price:market.price, quantity:market.quantity, shopSellPrice:item.shopSellPrice || 0, href, detail:`${marketMoney(market.price)}${market.quantity ? ` × ${number(market.quantity)}` : ''} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Item Market | ${escapeChatText(name)} | ${marketMoney(market.price)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Item Market', href)}` });
-}
-const best = new Map();
-for (const listing of result.bazaar?.listings || []) if (!best.has(listing.sellerId) || listing.price < best.get(listing.sellerId).price) best.set(listing.sellerId, listing);
-if (watch.bazaarEnabled) for (const listing of [...best.values()].filter(row => row.price <= watch.maxPrice).slice(0, 5)) rows.push({ id:`bazaar:${watch.uid}:${listing.sellerId}`, watchUid:watch.uid, source:'Bazaar', itemId:watch.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · target ${marketMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Bazaar | ${escapeChatText(name)} | ${marketMoney(listing.price)} | ${escapeChatText(listing.sellerName)} | target ${marketMoney(watch.maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
-return rows;
-});
-if (settings.weaverPricelistEnabled) for (const priceItem of weaverPricelistItems(runtime.weaverPricelist?.items || [])) {
-const result = runtime.pricelistResults?.[priceItem.itemId] || {};
-const item = catalog.get(priceItem.itemId) || {};
-const name = priceItem.name || item.name || `Item ${priceItem.itemId}`;
-const sellText = item.shopSellPrice > 0 ? `${marketMoney(item.shopSellPrice)}${item.shopSellName ? ` at ${item.shopSellName}` : ''}` : '';
-const best = new Map();
-for (const listing of result.bazaar?.listings || []) if (!best.has(listing.sellerId) || listing.price < best.get(listing.sellerId).price) best.set(listing.sellerId, listing);
-for (const listing of [...best.values()].slice(0, 5)) {
-const maxPrice = weaverPricelistTarget(priceItem, listing.quantity);
-if (!(maxPrice > 0) || listing.price > maxPrice) continue;
-rows.push({ id:`bazaar:weaver-pricelist:${priceItem.itemId}:${listing.sellerId}`, watchUid:'', source:'Weaver Pricelist', itemId:priceItem.itemId, itemName:name, sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity, shopSellPrice:item.shopSellPrice || 0, href:listing.href, detail:`${marketMoney(listing.price)}${listing.quantity ? ` × ${number(listing.quantity)}` : ''} from ${listing.sellerName} · Weaver target ${marketMoney(maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`, shareText:`Weaver Pricelist | ${escapeChatText(name)} | ${marketMoney(listing.price)} | ${escapeChatText(listing.sellerName)} | target ${marketMoney(maxPrice)}${sellText ? ` | shop sell ${escapeChatText(sellText)}` : ''} | ${chatLink('Open Bazaar', listing.href)}` });
-}
-}
-const unique = new Map();
-for (const row of rows) {
-const key = `${row.source === 'Bazaar' || row.source === 'Weaver Pricelist' ? 'bazaar' : row.source}:${row.itemId}:${row.sellerId || 0}:${row.price}`;
-if (!unique.has(key)) unique.set(key, row);
-}
-return [...unique.values()].map(row => ({ ...row, dismissKey:dealDismissKey(row) })).filter(row => !settings.dismissals[row.dismissKey]).sort((a, b) => a.price - b.price);
+  const limit = marketWatchLimit();
+  if (limit <= 0) return [];
+  const settings = marketSettings();
+  const now = Date.now();
+  settings.dismissals = Object.fromEntries(Object.entries(settings.dismissals).filter(([,until]) => Number(until) > now));
+  return marketEngine.activeDeals(runtime, marketWatchInputs(settings, runtime, limit), settings.dismissals, now);
 }
 async function marketTornJson(url, endpoint, priority) {
 if(!marketSettings().enabled)throw new Error('Market Watch checks are paused.');
@@ -245,9 +89,6 @@ return body;
 async function marketEnsureCatalog(runtime, force = false) {
 runtime.catalog=await pdaSharedData().catalog({key:currentApiKey(),force,maxAgeMs:86_400_000,needPrices:false});
 return runtime.catalog;
-}
-function marketDue(source, force) {
-return force || !Number(source?.nextCheckAt) || Number(source.nextCheckAt) <= Date.now();
 }
 async function marketWeaverJson(url, runtime) {
 let now = Date.now();
@@ -274,111 +115,17 @@ runtime.weaver.cooldownReason=/\bdaily\b|per[ -]?day/i.test(detail)?'daily':/per
 throw error;
 }
 }
-async function syncMarketWeaverPricelist(runtime, force = false) {
-const session = validSession('permission');
-const userId = Number(session?.userId) || 0;
-if (!(userId > 0)) throw new Error('Refresh SLINK permissions so Weaver can identify your Torn account.');
-const previous = runtime.weaverPricelist || {};
-if (!force && Number(previous.userId) === userId && Number(previous.nextCheckAt) > Date.now()) return previous;
-try {
-const body = await marketWeaverJson(`${URLS.weaver}/api/pricelist/${encodeURIComponent(userId)}`, runtime); const now = Date.now();
-runtime.weaverPricelist = { userId, fetchedAt:now, nextCheckAt:now + WEAVER_PRICELIST_REFRESH_MS, items:weaverPricelistItems(body), lastError:'' };
-} catch (error) {
-runtime.weaverPricelist = { ...previous, userId, nextCheckAt:Date.now() + (Number(error?.retryAfterMs) || 15_000), lastError:errorMessage(error) };
-}
-return runtime.weaverPricelist;
-}
-async function marketWeaverSummary(runtime, force = false, maxAgeMs = WEAVER_SUMMARY_REFRESH_MS) {
-if (!force && Number(runtime.weaverSummary?.fetchedAt) > 0 && Date.now() - Number(runtime.weaverSummary.fetchedAt) < maxAgeMs) return runtime.weaverSummary;
-const body = await marketWeaverJson(`${URLS.weaver}/api/marketplace`, runtime); const now = Date.now();
-runtime.weaverSummary = { fetchedAt:now, items:weaverMarketplaceItems(body) };
-return runtime.weaverSummary;
-}
-function marketWeaverTargets(settings, allowed, runtime) {
-const targets = new Map();
-const add = (itemId, threshold, source, priority) => {
-if (!(itemId > 0) || !(threshold > 0)) return;
-const target = targets.get(itemId) || { itemId, threshold:0, priority, manual:[], pricelist:false };
-target.threshold = Math.max(target.threshold, threshold);
-if (MARKET_PRIORITIES[priority] < MARKET_PRIORITIES[target.priority]) target.priority = priority;
-if (source === 'pricelist') target.pricelist = true; else target.manual.push(source);
-targets.set(itemId, target);
-};
-if (settings.listedItemsEnabled) for (const watch of allowed) if (watch.enabled && watch.marketType === 'item' && watch.bazaarEnabled) add(watch.itemId, watch.maxPrice, watch, marketPriorityFor(watch, runtime.results[watch.uid]));
-if (settings.weaverPricelistEnabled) for (const item of weaverPricelistItems(runtime.weaverPricelist?.items || [])) add(item.itemId, Math.max(item.buyPrice, item.bulkBuyPrice || 0), 'pricelist', 'normal');
-const priceFirst = settings.weaverSourceOrder === 'pricelist-first';
-return [...targets.values()].sort((left, right) => {
-const leftRank = priceFirst ? (left.pricelist ? 0 : 1) : (left.manual.length ? 0 : 1);
-const rightRank = priceFirst ? (right.pricelist ? 0 : 1) : (right.manual.length ? 0 : 1);
-return leftRank - rightRank || MARKET_PRIORITIES[left.priority] - MARKET_PRIORITIES[right.priority] || left.itemId - right.itemId;
-});
-}
-function storeMarketWeaverResult(target, runtime, payload) {
-for (const watch of target.manual) {
-const result = runtime.results[watch.uid] || { errors:{} }; result.errors ||= {};
-result.bazaar = payload; delete result.errors.bazaar; runtime.results[watch.uid] = result;
-}
-if (target.pricelist) runtime.pricelistResults[target.itemId] = { bazaar:payload, errors:{} };
-}
-async function pollMarketWeaverTargets(settings, allowed, runtime, force) {
-const targets = marketWeaverTargets(settings, allowed, runtime).filter(target => force
-|| target.manual.some(watch => marketDue(runtime.results[watch.uid]?.bazaar))
-|| (target.pricelist && marketDue(runtime.pricelistResults?.[target.itemId]?.bazaar)));
-if (!targets.length) return;
-let summary;
-try { summary = await marketWeaverSummary(runtime, force, WEAVER_SUMMARY_REFRESH_MS); }
-catch (error) {
-const retryAt = Date.now() + (Number(error?.retryAfterMs) || WEAVER_SUMMARY_REFRESH_MS);
-for (const target of targets) storeMarketWeaverResult(target, runtime, { nextCheckAt:retryAt, listings:[] });
-throw error;
-}
-const lowest = new Map(summary.items.map(item => [item.itemId, item.lowestPrice]));
-for (const target of targets) {
-const now = Date.now();
-const nextCheckAt = Math.max(now + 1_000, Number(summary.fetchedAt) + WEAVER_SUMMARY_REFRESH_MS);
-const lowestPrice = Number(lowest.get(target.itemId)) || 0;
-if (!(lowestPrice > 0) || lowestPrice > target.threshold) {
-storeMarketWeaverResult(target, runtime, { fetchedAt:now, nextCheckAt, screenedAt:summary.fetchedAt, lowestPrice, listings:[] });
-continue;
-}
-const url = `${URLS.weaver}/api/marketplace/${encodeURIComponent(target.itemId)}?maxPrice=${encodeURIComponent(target.threshold)}&limit=5`;
-try {
-const body = await marketWeaverJson(url, runtime);
-storeMarketWeaverResult(target, runtime, { fetchedAt:Date.now(), nextCheckAt, screenedAt:summary.fetchedAt, lowestPrice, sourceUrl:url, listings:weaverListings(body, target.itemId) });
-} catch (error) {
-storeMarketWeaverResult(target, runtime, { nextCheckAt:Date.now() + (Number(error?.retryAfterMs) || WEAVER_SUMMARY_REFRESH_MS), screenedAt:summary.fetchedAt, lowestPrice, listings:[] });
-if (['SLINK_WEAVER_RATE_LIMIT','SLINK_WEAVER_DAILY_LIMIT','SLINK_WEAVER_LIMIT_UNKNOWN'].includes(error?.code)) break;
-}
-}
-}
-function marketErrorSummary(watches, results) {
-const capacity = [];
-const other = [];
-for (const watch of watches) for (const [source, message] of Object.entries(results[watch.uid]?.errors || {})) {
-if (/shared Torn API capacity/i.test(message)) capacity.push(watch.label || 'Points');
-else other.push(`${watch.label || 'Points'} ${source === 'bazaar' ? 'Weaver Bazaar' : source === 'points' ? 'Points Market' : 'Item Market'}: ${message}`);
-}
-if (capacity.length) other.unshift(`${capacity.length} Market Watch check${capacity.length === 1 ? '' : 's'} queued for shared Torn API capacity.`);
-return other.join(' · ');
+function syncMarketWeaverPricelist(runtime, force = false) {
+  return marketEngine.syncPricelist(runtime, Number(validSession('permission')?.userId), force, marketWeaverJson, errorMessage);
 }
 function scheduleMarketWake(runtime = marketRuntime()) {
 if (marketWakeTimer) global.clearTimeout(marketWakeTimer);
 marketWakeTimer = null;
 if (!moduleIsActive('market') || !marketSettings().enabled || marketWatchLimit() <= 0) return;
 const settings = marketSettings();
-const activeWatches = settings.listedItemsEnabled ? settings.watches.slice(0, marketWatchLimit()) : [];
-const times = activeWatches.filter(watch => watch.enabled && watch.maxPrice > 0).flatMap(watch => {
-const result = runtime.results?.[watch.uid] || {};
-return watch.marketType === 'points'
-? [Number(result.points?.nextCheckAt) || Date.now()]
-: [watch.marketEnabled ? Number(result.market?.nextCheckAt) || Date.now() : 0, watch.bazaarEnabled ? Number(result.bazaar?.nextCheckAt) || Date.now() : 0].filter(Boolean);
-});
-if (settings.weaverPricelistEnabled) {
-times.push(Number(runtime.weaverPricelist?.nextCheckAt) || Date.now());
-for (const item of weaverPricelistItems(runtime.weaverPricelist?.items || [])) times.push(Number(runtime.pricelistResults?.[item.itemId]?.bazaar?.nextCheckAt) || Date.now());
-}
-if (!times.length) return;
-const delay = Math.max(1_000, Math.min(...times) - Date.now());
+const nextCheck = marketEngine.nextAt(marketWatchInputs(settings, runtime, marketWatchLimit()), runtime);
+if (!nextCheck) return;
+const delay = Math.max(1_000, nextCheck - Date.now());
 marketWakeTimer = global.setTimeout(() => { marketWakeTimer = null; void refreshMarket(false); }, delay);
 }
 async function refreshMarket(force = false) {
@@ -412,46 +159,12 @@ const valid = new Set(allowed.map(watch => watch.uid));
 runtime.results = Object.fromEntries(Object.entries(runtime.results).filter(([uid]) => valid.has(uid)));
 if (settings.weaverPricelistEnabled) await syncMarketWeaverPricelist(runtime, force);
 else runtime.pricelistResults = {};
-const ordered = [...(settings.listedItemsEnabled ? allowed : [])].sort((a, b) => MARKET_PRIORITIES[marketPriorityFor(a, runtime.results[a.uid])] - MARKET_PRIORITIES[marketPriorityFor(b, runtime.results[b.uid])]);
-let tornBlockedUntil = 0;
-for (const watch of ordered) {
-if (!watch.enabled || !(watch.maxPrice > 0)) continue;
-const previous = runtime.results[watch.uid] || {};
-const next = { ...previous, errors:{ ...(previous.errors || {}) } };
-if (watch.marketType === 'points') {
-if (marketDue(previous.points, force)) {
-if (tornBlockedUntil > Date.now()) {
-next.errors.points = 'Waiting for shared Torn API capacity.';
-next.points = { ...(previous.points || {}), nextCheckAt:tornBlockedUntil };
-} else try {
-const body = await marketTornJson(`${URLS.torn}/v2/market?selections=pointsmarket&limit=100`, '/v2/market?selections=pointsmarket', 'high');
-const now = Date.now(); next.points = { fetchedAt:now, nextCheckAt:now + POINTS_MARKET_REFRESH_MS, listings:pointsListings(body) }; delete next.errors.points;
-} catch (error) {
-const retry = Date.now() + (Number(error?.retryAfterMs) || 30_000); next.errors.points = errorMessage(error); next.points = { ...(previous.points || {}), nextCheckAt:retry }; if (error.code === 'SLINK_TORN_API_LIMIT') tornBlockedUntil = retry;
-}
-}
-} else if (watch.itemId > 0) {
-if (watch.marketEnabled && marketDue(previous.market, force)) {
-if (tornBlockedUntil > Date.now()) {
-next.errors.market = 'Waiting for shared Torn API capacity.'; next.market = { ...(previous.market || {}), nextCheckAt:tornBlockedUntil };
-} else try {
-const priority = marketPriorityFor(watch, previous);
-const body = await marketTornJson(`${URLS.torn}/v2/market/${encodeURIComponent(watch.itemId)}/itemmarket?limit=5`, `/v2/market/${watch.itemId}/itemmarket`, priority);
-const source = body?.itemmarket || body?.data?.itemmarket || body;
-const now = Date.now(); const cacheTimestamp = Math.max(0, Math.trunc(Number(source?.cache_timestamp) || 0)); const delay = source?.cache_delay == null ? NaN : Number(source.cache_delay); const cacheDelayMs = Number.isFinite(delay) && delay >= 0 ? Math.ceil(delay * 1_000) : null;
-const stale = cacheTimestamp > 0 && cacheTimestamp === Number(previous.market?.cacheTimestamp); const cacheRetryCount = stale ? Number(previous.market?.cacheRetryCount || 0) + 1 : 0;
-const deadline = cacheTimestamp * 1_000 + Number(cacheDelayMs) + 1_000;
-const nextCheckAt = cacheTimestamp > 0 && cacheDelayMs !== null ? deadline > now ? deadline : deadline + (Math.floor((now - deadline) / ITEM_MARKET_FALLBACK_MS) + 1) * ITEM_MARKET_FALLBACK_MS : now + ITEM_MARKET_FALLBACK_MS;
-next.market = { fetchedAt:now, listings:marketListings(body), cacheTimestamp, cacheDelayMs, cacheRetryCount, nextCheckAt }; delete next.errors.market;
-} catch (error) {
-const retry = Date.now() + (Number(error?.retryAfterMs) || 30_000); next.errors.market = errorMessage(error); next.market = { ...(previous.market || {}), nextCheckAt:retry }; if (error.code === 'SLINK_TORN_API_LIMIT') tornBlockedUntil = retry;
-}
-}
-}
-runtime.results[watch.uid] = next;
-}
-await pollMarketWeaverTargets(settings, allowed, runtime, force);
-runtime.fetchedAt = Date.now(); runtime.lastError = marketErrorSummary(allowed, runtime.results);
+const inputs = marketWatchInputs(settings, runtime, limit);
+await marketEngine.refreshPrices(inputs, allowed, runtime, force, {
+  enabled:() => marketSettings().enabled && marketWatchLimit() > 0,
+  torn:marketTornJson, weaver:marketWeaverJson, errorMessage
+});
+runtime.fetchedAt = Date.now(); runtime.lastError = marketEngine.summarizeErrors(allowed, runtime.results);
 current.data = dataState.caches.market = runtime;
 reconcileMarketNotifications(runtime);
 writeDataState();

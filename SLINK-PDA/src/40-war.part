@@ -890,12 +890,8 @@ return { ok, label:ok ? 'Sent to Faction' : 'Open/focus Faction Chat' };
 function reconcileMarketNotifications(runtime) {
 if(marketWatchLimit()<=0){dataState.caches.marketNotificationIds=[];return;}
 const deals = marketOpportunities(runtime);
-const currentIds = deals.map(deal => deal.dismissKey);
-const prior = dataState.caches.marketNotificationIds;
-if (Array.isArray(prior)) {
-const seen = new Set(prior.map(String));
-deals.filter(deal => !seen.has(deal.dismissKey)).forEach(deal => showSystemAlert({ id:`market-${deal.id}`, title:`${deal.itemName} at ${marketMoney(deal.price)}`, detail:`${deal.source}: ${deal.detail}`, href:deal.href }));
-}
+const {activeKeys:currentIds, added} = globalThis.SLINK_MARKET.dealChanges(deals, dataState.caches.marketNotificationIds);
+added.forEach(deal => showSystemAlert({ id:`market-${deal.id}`, title:`${deal.itemName} at ${marketMoney(deal.price)}`, detail:`${deal.source}: ${deal.detail}`, href:deal.href }));
 dataState.caches.marketNotificationIds = currentIds;
 const minimizedAlerts = alertRows(moduleState.alerts.data);
 updateAlertIndicator(minimizedAlerts.length, minimizedAlerts);

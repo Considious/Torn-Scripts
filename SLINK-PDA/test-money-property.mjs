@@ -85,10 +85,11 @@ assert.equal(plugin.test.bankComparison({...bankInput,userStocks:{stocks:[{id:9,
 
 // Exercise the complete financial refresh with the real market catalog parser,
 // rather than mocking away the function that failed on the reported page.
-const market=await readFile(new URL('./src/10-market-runtime.part',import.meta.url),'utf8');
+const market=await readFile(new URL('./src/00-market-watch.part',import.meta.url),'utf8');
 const parserContext={};
 vm.createContext(parserContext);
-vm.runInContext(market.slice(market.indexOf('function catalogItems('),market.indexOf('function marketListings(')),parserContext);
+vm.runInContext(market,parserContext);
+parserContext.catalogItems=parserContext.SLINK_MARKET.catalogItems;
 context.SLINK_PDA_PLUGIN_API.catalogItems=parserContext.catalogItems;
 context.SLINK_PDA_PLUGIN_API.hasScope=()=>true;
 const calls=[];

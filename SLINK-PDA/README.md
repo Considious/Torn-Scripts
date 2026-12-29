@@ -396,3 +396,7 @@ Run test-crime-tab.mjs, test-shoplifting-unique-parity.mjs and test-crime-settin
 ### Efficiency Alerts · 2026-12-28
 
 Edit SLINK-Browser-Extension/src/core/adhd.js and regenerate src/00-efficiency.part with tools/shared-runtime.py --write from the extension. The engine supplies grouped settings, alert cards, refresh inputs and notification changes. Keep Torn PDA transport, notification delivery and saved cityItems IDs in the adapter. The existing ten-minute cooldown confirmation limit and fifteen-minute snapshot cutoff still apply. The launcher stays at 0.4.316.
+
+### Market Watch · 2026-12-29
+
+Edit SLINK-Browser-Extension/src/core/market.js and regenerate src/00-market-watch.part with tools/shared-runtime.py --write from the extension. The shared engine calculates target prices, deadlines, deal identities and notification changes. The PDA adapter keeps existing tier checks, imported-list settings, storage, request permissions, timers and notification delivery. The launcher remains at 0.4.316.

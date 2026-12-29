@@ -18,7 +18,7 @@ assert(source.includes("OFFICIAL_RACE_CAR_NAME_SELECTOR:'[class^=\"model-car-nam
 assert(source.includes('new MutationObserver(() =>'), 'PDA DOM observer is missing.');
 
 const coreStart = source.indexOf('const RACING_MAX_NICKNAME_LENGTH');
-const coreEnd = source.indexOf('const MARKET_PRIORITIES', coreStart);
+const coreEnd = source.indexOf('const TORN_PRIORITY_LIMITS', coreStart);
 assert(coreStart >= 0 && coreEnd > coreStart, 'Racing model boundaries are missing.');
 const context = {};
 vm.createContext(context);

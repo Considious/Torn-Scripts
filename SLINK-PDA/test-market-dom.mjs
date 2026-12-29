@@ -4,7 +4,7 @@ import vm from 'node:vm';
 
 import { runtime as source, extractFunction } from './test-support/runtime.mjs';
 
-const normalizeShopCases = vm.runInNewContext('('+extractFunction('catalogItems', 'src/10-market-runtime.part')+')');
+const normalizeShopCases = vm.runInNewContext(fs.readFileSync(new URL('./src/00-market-watch.part',import.meta.url),'utf8')+';SLINK_MARKET.catalogItems');
 const shopCases = { items:[
   {id:220,name:'Grenade',value:{shops:[{country:'Torn',shop:'Big Al',sell_price:8000},{country:'United Kingdom',shop:'Abroad',sell_price:10000}]}},
   {id:221,name:'Foreign only',value:{shops:[{country:'Mexico',shop:'Market',sell_price:10000}]}},

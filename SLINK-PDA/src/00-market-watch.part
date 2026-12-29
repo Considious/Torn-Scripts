@@ -1,0 +1,709 @@
+(function installMarketCore(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+
+  const PRIORITIES = Object.freeze({ high:0, normal:1, low:2 });
+  const TORN_PRIORITY_LIMITS = Object.freeze({ high:60, normal:50, low:40 });
+  const WEAVER_REFRESH_MS = Object.freeze({ high:35_000, normal:70_000, low:140_000 });
+  const WEAVER_SUMMARY_REFRESH_MS = 10_000;
+  const ITEM_MARKET_FALLBACK_MS = 30_000;
+  const ITEM_MARKET_CACHE_SAFETY_MS = 1_000;
+  const ITEM_MARKET_STALE_RETRY_MIN_MS = 30_000;
+  const ITEM_MARKET_STALE_RETRY_MAX_MS = 30_000;
+  const POINTS_MARKET_REFRESH_MS = 30_000;
+  const WEAVER_RATE_LIMIT = 80;
+  const WEAVER_RATE_WINDOW_MS = 60_000;
+  const WEAVER_MIN_REQUEST_SPACING_MS = Math.ceil(WEAVER_RATE_WINDOW_MS / WEAVER_RATE_LIMIT);
+  const WEAVER_FALLBACK_BACKOFF_MS = 15 * 60_000;
+  const WEAVER_PRICELIST_REFRESH_MS = 3 * 60_000;
+  const SAVED_WATCH_LIMIT = 250;
+
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function normalizePriority(value) {
+    return Object.hasOwn(PRIORITIES, value) ? String(value) : 'normal';
+  }
+
+  function defaultSettings() {
+    return {
+      enabled:true, showInTorn:true, quickBuyEnabled:true, soundEnabled:true, lastPriority:'normal',
+      listedItemsEnabled:true, weaverPricelistEnabled:false, weaverSourceOrder:'listed-first', weaverActiveItemIds:[], watches:[]
+    };
+  }
+
+  function normalizeWatch(input = {}, index = 0) {
+    const marketType = input?.marketType === 'points' ? 'points' : 'item';
+    const itemId = marketType === 'item' ? Math.max(0, Math.trunc(Number(input?.itemId) || 0)) : 0;
+    return {
+      uid:String(input?.uid || `watch-${Date.now()}-${index}-${Math.random().toString(36).slice(2,7)}`).slice(0, 100),
+      marketType,
+      itemId,
+      label:marketType === 'points' ? 'Points' : String(input?.label || '').trim().slice(0, 120),
+      maxPrice:Math.max(0, Math.trunc(Number(input?.maxPrice) || 0)),
+      priority:normalizePriority(input?.priority),
+      marketEnabled:marketType === 'points' ? true : input?.marketEnabled !== false,
+      bazaarEnabled:marketType === 'item' && input?.bazaarEnabled !== false,
+      enabled:input?.enabled !== false
+    };
+  }
+
+  function normalizeSettings(input = {}) {
+    const defaults = defaultSettings();
+    return {
+      ...defaults,
+      ...(input && typeof input === 'object' ? input : {}),
+      enabled:input?.enabled !== false,
+      showInTorn:input?.showInTorn !== false,
+      quickBuyEnabled:input?.quickBuyEnabled !== false,
+      soundEnabled:input?.soundEnabled !== false,
+      lastPriority:normalizePriority(input?.lastPriority),
+      listedItemsEnabled:input?.listedItemsEnabled !== false,
+      weaverPricelistEnabled:input?.weaverPricelistEnabled === true,
+      weaverSourceOrder:input?.weaverSourceOrder === 'pricelist-first' ? 'pricelist-first' : 'listed-first',
+      weaverActiveItemIds:[...new Set((Array.isArray(input?.weaverActiveItemIds) ? input.weaverActiveItemIds : [])
+        .map(value => Math.trunc(Number(value) || 0)).filter(value => value > 0))],
+      watches:(Array.isArray(input?.watches) ? input.watches : []).map(normalizeWatch)
+    };
+  }
+
+  function activeSlotKeys(settingsInput = {}) {
+    const settings = normalizeSettings(settingsInput);
+    const keys = new Set();
+    if (settings.listedItemsEnabled) for (const watch of settings.watches) {
+      if (!watch.enabled) continue;
+      keys.add(watch.marketType === 'points' ? 'points' : `item:${watch.itemId}`);
+    }
+    if (settings.weaverPricelistEnabled) for (const itemId of settings.weaverActiveItemIds) keys.add(`item:${itemId}`);
+    return [...keys];
+  }
+
+  function activeSlotCount(settingsInput = {}) { return activeSlotKeys(settingsInput).length; }
+
+  function shopSellDetails(item = {}) {
+    const shops = Array.isArray(item?.value?.shops) ? item.value.shops : [];
+    const domestic = country => /^(?:torn|torn city)$/i.test(String(country || '').trim());
+    const candidates = shops.filter(shop => domestic(shop?.country) && String(shop?.shop || '').trim()).map(shop => ({
+      price:finite(shop?.sell_price), shop:String(shop?.shop || '').trim(), country:String(shop?.country || '').trim()
+    })).filter(row => row.price !== null && row.price > 0);
+    if (candidates.length) return candidates.sort((left, right) => right.price - left.price)[0];
+    // An explicit shops list is authoritative, including when it is empty.
+    if (Array.isArray(item?.value?.shops) || !domestic(item?.value?.vendor?.country) || !String(item?.value?.vendor?.name || '').trim()) return { price:0, shop:'', country:'' };
+    const legacy = finite(item?.value?.sell_price);
+    return legacy !== null && legacy > 0
+      ? { price:legacy, shop:String(item?.value?.vendor?.name || 'Torn shop'), country:String(item?.value?.vendor?.country || '') }
+      : { price:0, shop:'', country:'' };
+  }
+
+  function catalogItems(body = {}) {
+    const rows = Array.isArray(body?.items) ? body.items : Object.values(body?.items || {});
+    return rows.filter(item => Number(item?.id) > 0 && item?.name && item?.is_tradable !== false && item?.is_masked !== true)
+      .map(item => {
+        const sell = shopSellDetails(item);
+        const overseas = (Array.isArray(item?.value?.shops) ? item.value.shops : []).filter(shop => String(shop?.country || '').trim() && !/^(?:torn|torn city)$/i.test(String(shop.country).trim()) && String(shop?.shop || '').trim() && finite(shop?.sell_price) > 0).sort((a,b) => Number(b.sell_price) - Number(a.sell_price))[0];
+        // Big Al's documented Grenade buyback is $7,000; never advertise profit above it.
+        if (Number(item.id) === 220) sell.price = Math.min(sell.price, 7000);
+        return {
+          id:Math.trunc(Number(item.id)), name:String(item.name), type:String(item.type || 'Other'), image:String(item.image || ''),
+          marketPrice:Math.max(0, Math.trunc(Number(item?.value?.market_price) || 0)),
+          shopSellPrice:Math.max(0, Math.trunc(Number(sell.price) || 0)), shopSellName:sell.shop, shopSellCountry:sell.country,
+          overseasSellPrice:Math.trunc(Number(overseas?.sell_price) || 0), overseasSellCountry:String(overseas?.country || '')
+        };
+      }).sort((left, right) => left.name.localeCompare(right.name));
+  }
+
+  function itemMarketListings(body = {}) {
+    const market = body?.itemmarket || body?.data?.itemmarket || body;
+    const rows = Array.isArray(market?.listings) ? market.listings : [];
+    return rows.map(row => ({
+      price:Math.max(0, Math.trunc(Number(row?.price) || 0)),
+      quantity:Math.max(0, Math.trunc(Number(row?.amount ?? row?.quantity) || 0))
+    })).filter(row => row.price > 0).sort((left, right) => left.price - right.price);
+  }
+
+  function itemMarketCache(body = {}) {
+    const market = body?.itemmarket || body?.data?.itemmarket || body;
+    const cacheTimestamp = Math.max(0, Math.trunc(Number(market?.cache_timestamp) || 0));
+    const delaySeconds = market?.cache_delay == null ? NaN : Number(market.cache_delay);
+    return { cacheTimestamp, cacheDelayMs:Number.isFinite(delaySeconds) && delaySeconds >= 0 ? Math.ceil(delaySeconds * 1_000) : null };
+  }
+
+  function itemMarketNextCheckAt(result = {}) {
+    const stored = Number(result?.nextCheckAt) || 0;
+    if (stored > 0) return stored;
+    const fetchedAt = Number(result?.fetchedAt) || 0;
+    if (!fetchedAt) return 0;
+    const timestamp = Number(result?.cacheTimestamp) || 0;
+    const delayMs = result?.cacheDelayMs == null ? NaN : Number(result.cacheDelayMs);
+    return timestamp > 0 && Number.isFinite(delayMs) && delayMs >= 0
+      ? nextGlobalCacheCheck(timestamp * 1_000 + delayMs + ITEM_MARKET_CACHE_SAFETY_MS, fetchedAt)
+      : fetchedAt + ITEM_MARKET_FALLBACK_MS;
+  }
+
+  // A late/unchanged cache advances to the next global 30-second cycle; never hammer stale data.
+  function nextGlobalCacheCheck(deadline, now) {
+    return deadline > now ? deadline : deadline + (Math.floor((now - deadline) / ITEM_MARKET_FALLBACK_MS) + 1) * ITEM_MARKET_FALLBACK_MS;
+  }
+  function staleRetryMs(result = {}) {
+    const count = Math.max(1, Math.trunc(Number(result?.cacheRetryCount) || 1));
+    return Math.min(ITEM_MARKET_STALE_RETRY_MAX_MS, ITEM_MARKET_STALE_RETRY_MIN_MS + (count - 1) * 1_000);
+  }
+
+  function pointsMarketListings(body = {}) {
+    const market = body?.pointsmarket || body?.data?.pointsmarket || body;
+    const rows = Array.isArray(market?.listings) ? market.listings : Array.isArray(market) ? market : Object.values(market?.listings || market || {});
+    return rows.map(row => ({
+      price:Math.max(0, Math.trunc(Number(row?.cost ?? row?.price ?? row?.price_per_point ?? row?.pricePerPoint) || 0)),
+      quantity:Math.max(0, Math.trunc(Number(row?.quantity ?? row?.amount ?? row?.points) || 0))
+    })).filter(row => row.price > 0).sort((left, right) => left.price - right.price);
+  }
+
+  function effectivePriority(watch = {}, result = {}) {
+    if (watch?.marketType === 'points') return 'high';
+    const cheapest = Array.isArray(result?.listings) ? Number(result.listings[0]?.price) : 0;
+    return cheapest > 0 && Number(watch?.maxPrice) > 0 && cheapest <= Number(watch.maxPrice)
+      ? 'high'
+      : normalizePriority(watch?.priority);
+  }
+
+  function externalTimestampMs(value) {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric > 10_000_000_000 ? numeric : numeric * 1000;
+    const parsed = Date.parse(String(value || ''));
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  function weaverRows(body = {}) {
+    const candidates = [body?.listings, body?.bazaarListings, body?.bazaar_listings, body?.marketplace?.listings, body?.item?.listings, body?.data?.listings, body?.data?.bazaarListings, body?.data?.bazaar_listings, body];
+    return candidates.find(Array.isArray) || [];
+  }
+
+  function weaverListings(body = {}, itemId = 0) {
+    return weaverRows(body).map(row => {
+      const nested = row?.listing && typeof row.listing === 'object' ? row.listing : row?.bazaar && typeof row.bazaar === 'object' ? row.bazaar : row?.offer && typeof row.offer === 'object' ? row.offer : null;
+      const source = nested ? { ...row, ...nested } : row;
+      const seller = source?.seller || source?.player || source?.user || source?.owner || {};
+      const sellerId = Math.trunc(Number(source?.sellerId ?? source?.seller_id ?? source?.playerId ?? source?.player_id ?? source?.userId ?? source?.user_id ?? seller?.id ?? seller?.playerId ?? seller?.userId));
+      const price = Math.trunc(Number(source?.price ?? source?.cost ?? source?.priceEach ?? source?.price_each ?? source?.price_per_item ?? source?.pricePerUnit));
+      if (!(sellerId > 0) || !(price > 0)) return null;
+      const quantity = Math.max(0, Math.trunc(Number(source?.quantity ?? source?.amount ?? source?.stock ?? source?.available ?? source?.item_count) || 0));
+      const sellerName = String(source?.sellerName ?? source?.seller_name ?? source?.playerName ?? source?.player_name ?? source?.userName ?? source?.user_name ?? seller?.name ?? `Player ${sellerId}`).trim() || `Player ${sellerId}`;
+      const updatedAt = externalTimestampMs(source?.lastUpdatedAt ?? source?.last_updated_at ?? source?.updatedAt ?? source?.updated_at ?? source?.last_checked ?? source?.lastChecked ?? source?.timestamp);
+      return { sellerId, sellerName, price, quantity, updatedAt, href:bazaarUrl(sellerId, itemId, price, updatedAt) };
+    }).filter(Boolean).sort((left, right) => left.price - right.price);
+  }
+
+  function weaverMarketplaceItems(body = {}) {
+    const rows = Array.isArray(body?.items) ? body.items : Array.isArray(body?.data?.items) ? body.data.items : [];
+    return rows.map(row => ({
+      itemId:Math.max(0, Math.trunc(Number(row?.item_id ?? row?.itemId ?? row?.id) || 0)),
+      name:String(row?.item_name ?? row?.itemName ?? row?.name ?? '').trim(),
+      lowestPrice:Math.max(0, Math.trunc(Number(row?.lowest_price ?? row?.lowestPrice) || 0)),
+      totalBazaars:Math.max(0, Math.trunc(Number(row?.total_bazaars ?? row?.totalBazaars) || 0))
+    })).filter(row => row.itemId > 0 && row.lowestPrice > 0);
+  }
+
+  function weaverPricelistItems(body = {}) {
+    const rows = Array.isArray(body) ? body : Array.isArray(body?.items) ? body.items : Array.isArray(body?.data) ? body.data : [];
+    return rows.map(row => ({
+      itemId:Math.trunc(Number(row?.itemId ?? row?.item_id ?? row?.id) || 0),
+      name:String(row?.name ?? row?.itemName ?? row?.item_name ?? '').trim(),
+      buyPrice:Math.max(0, Math.trunc(Number(row?.buyPrice ?? row?.buy_price) || 0)),
+      bulkThreshold:Math.max(0, Math.trunc(Number(row?.bulkThreshold ?? row?.bulk_threshold) || 0)),
+      bulkBuyPrice:Math.max(0, Math.trunc(Number(row?.bulkBuyPrice ?? row?.bulk_buy_price) || 0))
+    })).filter(row => row.itemId > 0 && row.buyPrice > 0);
+  }
+
+  function weaverPricelistTarget(item = {}, quantity = 0) {
+    const bulk = Number(item.bulkThreshold) > 0 && Number(quantity) >= Number(item.bulkThreshold) && Number(item.bulkBuyPrice) > 0;
+    return Math.max(0, Math.trunc(Number(bulk ? item.bulkBuyPrice : item.buyPrice) || 0));
+  }
+
+  function sellerBazaarUrl(sellerId) {
+    const url = new URL('https://www.torn.com/bazaar.php');
+    url.searchParams.set('userId', String(Math.trunc(Number(sellerId))));
+    url.hash = '/';
+    return url.toString();
+  }
+
+  function weaverDollarBazaars(body = {}) {
+    const bazaarRows = Array.isArray(body?.bazaars) ? body.bazaars : Array.isArray(body?.data?.bazaars) ? body.data.bazaars : [];
+    if (bazaarRows.length) return bazaarRows.map(row => {
+      const sellerId = Math.max(0, Math.trunc(Number(row?.playerId ?? row?.player_id ?? row?.sellerId ?? row?.seller_id) || 0));
+      return {
+        sellerId,
+        sellerName:String(row?.name ?? row?.sellerName ?? row?.seller_name ?? row?.playerName ?? row?.player_name ?? `Player ${sellerId}`).trim().slice(0, 160),
+        itemCount:dollarMetric(row?.itemCount ?? row?.item_count),
+        totalValue:dollarMetric(row?.totalMarketValue ?? row?.total_market_value ?? row?.totalValue ?? row?.total_value),
+        href:sellerBazaarUrl(sellerId)
+      };
+    }).filter(row => Number.isSafeInteger(row.sellerId) && row.sellerId > 0)
+      .sort((left, right) => (right.totalValue ?? -1) - (left.totalValue ?? -1) || right.itemCount - left.itemCount || left.sellerName.localeCompare(right.sellerName))
+      .slice(0, 100);
+
+    // Migrate any result cached by 0.18.23-0.18.25, which stored the
+    // item-oriented endpoint. New refreshes use Weaver's complete bazaar totals.
+    const itemRows = Array.isArray(body?.items) ? body.items : Array.isArray(body?.data?.items) ? body.data.items : [];
+    const grouped = new Map();
+    for (const row of itemRows) {
+      const sellerId = Math.max(0, Math.trunc(Number(row?.playerId ?? row?.player_id ?? row?.sellerId ?? row?.seller_id) || 0));
+      const marketPrice = Math.max(0, Math.trunc(Number(row?.marketPrice ?? row?.market_price) || 0));
+      const quantity = Math.max(0, Math.trunc(Number(row?.quantity ?? row?.amount) || 0));
+      if (!(sellerId > 0) || !(quantity > 0) || !(marketPrice > 0)) continue;
+      const current = grouped.get(sellerId) || {
+        sellerId,
+        sellerName:String(row?.sellerName ?? row?.seller_name ?? row?.playerName ?? row?.player_name ?? `Player ${sellerId}`).trim().slice(0, 160),
+        itemCount:0,
+        totalValue:0,
+        href:sellerBazaarUrl(sellerId)
+      };
+      current.itemCount += Math.max(1, Math.trunc(Number(row?.itemCount ?? row?.item_count) || 1));
+      current.totalValue += Math.max(0, Math.trunc(Number(row?.totalValue ?? row?.total_value) || marketPrice * quantity));
+      grouped.set(sellerId, current);
+    }
+    return [...grouped.values()]
+      .sort((left, right) => right.totalValue - left.totalValue || right.itemCount - left.itemCount || left.sellerName.localeCompare(right.sellerName))
+      .slice(0, 100);
+  }
+
+
+  const dollarMetric = value => value == null || value === '' || typeof value === 'boolean' ||
+    !Number.isFinite(Number(value)) || Number(value) < 0 ? null : Number(value);
+
+  function tornDollarBazaars(body) {
+    if (!Array.isArray(body?.bazaar?.dollar_sale)) throw Error('Torn did not return the dollar-sale directory.');
+    return body.bazaar.dollar_sale.map(row => ({
+      sellerId:Number(row?.id), sellerName:String(row?.name ?? '').trim().slice(0, 160),
+      isOpen:typeof row?.is_open === 'boolean' ? row.is_open : null,
+      dollarSales:dollarMetric(row?.dollar_sales)
+    })).filter(row => Number.isSafeInteger(row.sellerId) && row.sellerId > 0);
+  }
+
+  function mergeDollarBazaars(weaver, torn, timestamps = {}) {
+    const entries = new Map();
+    for (const [source, rows] of [['weaver',weaver],['torn',torn]]) {
+      for (const row of rows || []) {
+        const id = Number(row.sellerId);
+        if (!Number.isSafeInteger(id) || id < 1) continue;
+        const entry = entries.get(id) || {sellerId:id,sellerName:'',href:sellerBazaarUrl(id),sources:[],
+          totalValue:null,itemCount:null,dollarSales:null,isOpen:null,items:[],lastUpdated:0,sourceTimes:{}};
+        if (!entry.sources.includes(source)) entry.sources.push(source);
+        const checkedAt = Number(timestamps[source]) || 0;
+        entry.sourceTimes[source] = checkedAt;
+        entry.lastUpdated = Math.max(entry.lastUpdated, checkedAt);
+        if (row.sellerName && (!entry.sellerName || source === 'weaver')) entry.sellerName = row.sellerName;
+        if (source === 'torn') {
+          if (row.isOpen != null) entry.isOpen = row.isOpen;
+          if (row.dollarSales != null) entry.dollarSales = row.dollarSales;
+        } else {
+          const value = dollarMetric(row.totalValue);
+          if (!entry.inventory || (value ?? -1) > (entry.totalValue ?? -1)) {
+            entry.inventory = true;
+            entry.totalValue = value;
+            entry.itemCount = dollarMetric(row.itemCount);
+            entry.items = Array.isArray(row.items) ? row.items : [];
+          }
+        }
+        entries.set(id,entry);
+      }
+    }
+    return [...entries.values()].map(({inventory,...entry}) => ({...entry,sellerName:entry.sellerName || 'Player '+entry.sellerId}));
+  }
+
+  function filterDollarBazaars(rows, options = {}) {
+    const query = String(options.search || '').trim().toLowerCase();
+    const unknown = options.includeUnknown === true;
+    const min = dollarMetric(options.min);
+    const max = dollarMetric(options.max);
+    const metric = {value:'totalValue',items:'itemCount',sales:'dollarSales',updated:'lastUpdated'}[options.sort || 'value'];
+    return rows.filter(row => {
+      if (options.source && !row.sources.includes(options.source)) return false;
+      if (query && !row.sellerName.toLowerCase().includes(query) && !String(row.sellerId).includes(query)) return false;
+      if (options.open && row.isOpen !== true && !(row.isOpen == null && unknown)) return false;
+      if (min !== null && (row.totalValue === null ? !unknown : row.totalValue < min)) return false;
+      const prices = row.items.map(item => dollarMetric(item.price)).filter(price => price !== null);
+      return max === null || (prices.length ? prices.some(price => price <= max) : unknown);
+    }).sort((a,b) => (metric ? (b[metric] ?? -1) - (a[metric] ?? -1) : 0) ||
+      a.sellerName.localeCompare(b.sellerName) || a.sellerId-b.sellerId);
+  }
+
+  function blackFridayWindow(body, now) {
+    if (!Array.isArray(body?.calendar?.events)) throw Error('Torn did not return its events calendar.');
+    const windows = [];
+    for (const event of body.calendar.events) {
+      if (!/^black friday(?: event)?$/i.test(String(event?.title).trim()) || event.fixed_start_time !== true) continue;
+      const {start,end} = event;
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start <= 0 || start % 86400 !== 0) continue;
+      // The official event is one UTC day. Accept next midnight or the last included second.
+      if (end-start !== 86400 && end-start !== 86399) continue;
+      windows.push({start:start*1000,unlock:(start-1800)*1000,expire:(start+86400+1800)*1000});
+    }
+    windows.sort((a,b)=>a.start-b.start);
+    return windows.find(event=>now<event.expire) || windows.at(-1) || null;
+  }
+
+  function blackFridayState(stored, now) {
+    const event = stored.calendar?.event;
+    if (!stored.useTorn || !event || stored.calendar.error || now >= stored.calendar.next) return 'unavailable';
+    if (now >= event.expire) return 'expired';
+    if (now < event.unlock) return 'unavailable';
+    return stored.activeEvent === event.start ? 'enabled' : 'available';
+  }
+
+  const weaverDollarBazaarItems = weaverDollarBazaars;
+
+  function itemMarketUrl(itemId, price = 0) {
+    const target = Math.max(0, Math.trunc(Number(itemId) || 0));
+    const threshold = Math.max(0, Math.trunc(Number(price) || 0));
+    return `https://www.torn.com/page.php?sid=ItemMarket#/market/view=search&itemID=${encodeURIComponent(target)}${threshold ? `&slinkPrice=${encodeURIComponent(threshold)}` : ''}`;
+  }
+
+  function pointsMarketUrl() {
+    return 'https://www.torn.com/pmarket.php';
+  }
+
+  function bazaarUrl(sellerId, itemId, price, updatedAt = 0) {
+    const url = new URL('https://www.torn.com/bazaar.php');
+    url.searchParams.set('userId', String(Math.trunc(Number(sellerId))));
+    url.searchParams.set('itemId', String(Math.trunc(Number(itemId))));
+    url.searchParams.set('price', String(Math.trunc(Number(price))));
+    url.searchParams.set('highlight', '1');
+    if (Number(updatedAt) > 0) url.searchParams.set('v', String(Math.trunc(Number(updatedAt) / 1000)));
+    url.hash = '/';
+    return url.toString();
+  }
+
+  function formatMoney(value) {
+    return `$${Math.max(0, Math.trunc(Number(value) || 0)).toLocaleString('en-US')}`;
+  }
+
+  function listingHighlightState(input = {}) {
+    const price = finite(input.price);
+    const shopSellPrice = finite(input.shopSellPrice);
+    const available = input.available !== false;
+    const targeted = input.targeted === true;
+    const oneDollar = available && price === 1;
+    const shopProfit = available && price !== null && shopSellPrice !== null && shopSellPrice > 0 && price < shopSellPrice;
+    return { targeted, oneDollar, shopProfit, highlighted:targeted || oneDollar || shopProfit };
+  }
+
+  function chatText(value) {
+    return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+  }
+
+  function opportunityRows(runtime = {}, settingsInput = {}) {
+    const settings = normalizeSettings(settingsInput);
+    const catalog = new Map((Array.isArray(runtime?.catalog?.items) ? runtime.catalog.items : []).map(item => [Number(item.id), item]));
+    const rows = (settings.listedItemsEnabled ? settings.watches : []).flatMap(watch => {
+      if (!watch.enabled || !(watch.maxPrice > 0)) return [];
+      const result = runtime?.results?.[watch.uid] || {};
+      if (watch.marketType === 'points') {
+        const listing = Array.isArray(result.points?.listings) ? result.points.listings[0] : null;
+        if (!listing || listing.price > watch.maxPrice) return [];
+        const href = pointsMarketUrl();
+        return [{
+          id:`points:${watch.uid}`, watchUid:watch.uid, source:'Points Market', itemId:0, itemName:'Points',
+          price:listing.price, quantity:listing.quantity, maxPrice:watch.maxPrice, shopSellPrice:0, shopSellName:'', href,
+          detail:`${formatMoney(listing.price)} per point${listing.quantity > 0 ? ` × ${listing.quantity.toLocaleString('en-US')} points` : ''} · target ${formatMoney(watch.maxPrice)}`,
+          shareText:`Points Market | ${formatMoney(listing.price)} per point${listing.quantity > 0 ? ` x ${listing.quantity.toLocaleString('en-US')} points` : ''} | target ${formatMoney(watch.maxPrice)} | <a href="${chatText(href)}">Open Points Market</a>`
+        }];
+      }
+      if (!(watch.itemId > 0)) return [];
+      const item = catalog.get(watch.itemId) || {};
+      const name = watch.label || item.name || `Item ${watch.itemId}`;
+      const sellText = Number(item.shopSellPrice) > 0 ? `${formatMoney(item.shopSellPrice)}${item.shopSellName ? ` at ${item.shopSellName}` : ''}` : '';
+      const rows = [];
+      const market = Array.isArray(result.market?.listings) ? result.market.listings[0] : null;
+      if (watch.marketEnabled && market && market.price <= watch.maxPrice) {
+        const href = itemMarketUrl(watch.itemId, market.price);
+        rows.push({
+          id:`market:${watch.uid}`, watchUid:watch.uid, source:'Item Market', itemId:watch.itemId, itemName:name,
+          price:market.price, quantity:market.quantity, maxPrice:watch.maxPrice,
+          shopSellPrice:Number(item.shopSellPrice) || 0, shopSellName:item.shopSellName || '', href,
+          detail:`${formatMoney(market.price)}${market.quantity > 0 ? ` × ${market.quantity.toLocaleString('en-US')}` : ''} · target ${formatMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`,
+          shareText:`Item Market | ${chatText(name)} | ${formatMoney(market.price)}${market.quantity > 0 ? ` x ${market.quantity.toLocaleString('en-US')}` : ''} | target ${formatMoney(watch.maxPrice)}${sellText ? ` | shop sell ${chatText(sellText)}` : ''} | <a href="${chatText(href)}">Open Item Market</a>`
+        });
+      }
+      const bestBySeller = new Map();
+      for (const listing of Array.isArray(result.bazaar?.listings) ? result.bazaar.listings : []) {
+        const previous = bestBySeller.get(listing.sellerId);
+        if (!previous || listing.price < previous.price) bestBySeller.set(listing.sellerId, listing);
+      }
+      if (watch.bazaarEnabled) for (const listing of [...bestBySeller.values()].filter(row => row.price <= watch.maxPrice)) {
+        rows.push({
+          id:`bazaar:${watch.uid}:${listing.sellerId}`, watchUid:watch.uid, source:'Bazaar', itemId:watch.itemId, itemName:name,
+          sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity,
+          maxPrice:watch.maxPrice, shopSellPrice:Number(item.shopSellPrice) || 0, shopSellName:item.shopSellName || '', href:listing.href,
+          detail:`${formatMoney(listing.price)}${listing.quantity > 0 ? ` × ${listing.quantity.toLocaleString('en-US')}` : ''} from ${listing.sellerName} · target ${formatMoney(watch.maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`,
+          shareText:`Bazaar | ${chatText(name)} | ${formatMoney(listing.price)}${listing.quantity > 0 ? ` x ${listing.quantity.toLocaleString('en-US')}` : ''} | ${chatText(listing.sellerName)} | target ${formatMoney(watch.maxPrice)}${sellText ? ` | shop sell ${chatText(sellText)}` : ''} | <a href="${chatText(listing.href)}">Open Bazaar</a>`
+        });
+      }
+      return rows;
+    });
+    const activeWeaverIds = new Set(settings.weaverActiveItemIds);
+    if (settings.weaverPricelistEnabled) for (const priceItem of weaverPricelistItems(runtime?.weaverPricelist?.items || []).filter(item => activeWeaverIds.has(item.itemId))) {
+      const result = runtime?.pricelistResults?.[priceItem.itemId] || {};
+      const item = catalog.get(priceItem.itemId) || {};
+      const name = priceItem.name || item.name || `Item ${priceItem.itemId}`;
+      const sellText = Number(item.shopSellPrice) > 0 ? `${formatMoney(item.shopSellPrice)}${item.shopSellName ? ` at ${item.shopSellName}` : ''}` : '';
+      const bestBySeller = new Map();
+      for (const listing of Array.isArray(result?.bazaar?.listings) ? result.bazaar.listings : []) {
+        const previous = bestBySeller.get(listing.sellerId);
+        if (!previous || listing.price < previous.price) bestBySeller.set(listing.sellerId, listing);
+      }
+      for (const listing of [...bestBySeller.values()]) {
+        const maxPrice = weaverPricelistTarget(priceItem, listing.quantity);
+        if (!(maxPrice > 0) || listing.price > maxPrice) continue;
+        rows.push({
+          id:`bazaar:weaver-pricelist:${priceItem.itemId}:${listing.sellerId}`, watchUid:'', source:'Weaver Pricelist', itemId:priceItem.itemId, itemName:name,
+          sellerId:listing.sellerId, sellerName:listing.sellerName, price:listing.price, quantity:listing.quantity,
+          maxPrice, shopSellPrice:Number(item.shopSellPrice) || 0, shopSellName:item.shopSellName || '', href:listing.href,
+          detail:`${formatMoney(listing.price)}${listing.quantity > 0 ? ` × ${listing.quantity.toLocaleString('en-US')}` : ''} from ${listing.sellerName} · Weaver target ${formatMoney(maxPrice)}${sellText ? ` · shop sells ${sellText}` : ''}`,
+          shareText:`Weaver Pricelist | ${chatText(name)} | ${formatMoney(listing.price)}${listing.quantity > 0 ? ` x ${listing.quantity.toLocaleString('en-US')}` : ''} | ${chatText(listing.sellerName)} | target ${formatMoney(maxPrice)}${sellText ? ` | shop sell ${chatText(sellText)}` : ''} | <a href="${chatText(listing.href)}">Open Bazaar</a>`
+        });
+      }
+    }
+    const unique = new Map();
+    for (const row of rows) {
+      const key = `${row.source === 'Bazaar' || row.source === 'Weaver Pricelist' ? 'bazaar' : row.source}:${row.itemId}:${row.sellerId || 0}:${row.price}`;
+      if (!unique.has(key)) unique.set(key, row);
+    }
+    return [...unique.values()].sort((left, right) => left.price - right.price);
+  }
+
+  function dealDismissKey(deal = {}) {
+    return `${String(deal.id || '')}|${Math.max(0, Number(deal.price) || 0)}|${Math.max(0, Number(deal.quantity) || 0)}`;
+  }
+
+  function due(source, force = false) { return force || !Number(source?.nextCheckAt) || Number(source.nextCheckAt) <= Date.now(); }
+  function priorityFor(watch, result) { return effectivePriority(watch, result?.market || result?.bazaar || {}); }
+
+  async function pollItem(watch, previous, next, transport, force) {
+    if (!watch.marketEnabled) { delete next.market; delete next.errors.market; return null; }
+    if (!due(previous?.market, force)) return null;
+    try {
+      const body = await transport.torn(`https://api.torn.com/v2/market/${encodeURIComponent(watch.itemId)}/itemmarket?limit=5`, `/v2/market/${watch.itemId}/itemmarket`, priorityFor(watch, previous));
+      const now = Date.now(); const cache = itemMarketCache(body);
+      const stale = cache.cacheTimestamp > 0 && cache.cacheTimestamp === Number(previous?.market?.cacheTimestamp);
+      const cacheRetryCount = stale ? Number(previous?.market?.cacheRetryCount || 0) + 1 : 0;
+      next.market = { fetchedAt:now, listings:itemMarketListings(body), ...cache, cacheRetryCount,
+        nextCheckAt:itemMarketNextCheckAt({ fetchedAt:now, ...cache }) };
+      delete next.errors.market;
+      return null;
+    } catch (error) {
+      next.errors.market = transport.errorMessage(error);
+      next.market = { ...(previous?.market || {}), nextCheckAt:Date.now() + (Number(error?.retryAfterMs) || 30_000) };
+      return error?.code === 'SLINK_TORN_API_LIMIT' ? { blockedUntil:next.market.nextCheckAt } : null;
+    }
+  }
+
+  async function pollPoints(watch, previous, next, transport, force) {
+    if (!due(previous?.points, force)) return null;
+    try {
+      const body = await transport.torn('https://api.torn.com/v2/market?selections=pointsmarket&limit=100', '/v2/market?selections=pointsmarket', 'high');
+      const now = Date.now(); next.points = { fetchedAt:now, nextCheckAt:now + POINTS_MARKET_REFRESH_MS, listings:pointsMarketListings(body) };
+      delete next.errors.points;
+      return null;
+    } catch (error) {
+      next.errors.points = transport.errorMessage(error);
+      next.points = { ...(previous?.points || {}), nextCheckAt:Date.now() + (Number(error?.retryAfterMs) || 30_000) };
+      return error?.code === 'SLINK_TORN_API_LIMIT' ? { blockedUntil:next.points.nextCheckAt } : null;
+    }
+  }
+
+  async function syncPricelist(current, userId, force, request, errorMessage) {
+    if (!(userId > 0)) throw new Error('Refresh SLINK permissions so Weaver can identify your Torn account.');
+    const sameAccount = Number(current.weaverPricelist?.userId) === userId;
+    const previous = sameAccount ? current.weaverPricelist : {items:[], fetchedAt:0};
+    if (!sameAccount) current.pricelistResults = {};
+    if (!force && Number(previous.nextCheckAt) > Date.now()) return previous;
+    try {
+      const body = await request(`https://weav3r.dev/api/pricelist/${encodeURIComponent(userId)}`, current);
+      const now = Date.now();
+      current.weaverPricelist = {userId, fetchedAt:now, nextCheckAt:now + WEAVER_PRICELIST_REFRESH_MS,
+        items:weaverPricelistItems(body), lastError:''};
+    } catch (error) {
+      current.weaverPricelist = {...previous, userId, nextCheckAt:Date.now() + (Number(error?.retryAfterMs) || 15_000),
+        lastError:errorMessage(error)};
+    }
+    return current.weaverPricelist;
+  }
+
+  async function ensureWeaverSummary(current, force, transport, maxAgeMs = WEAVER_SUMMARY_REFRESH_MS) {
+    if (!force && Number(current.weaverSummary?.fetchedAt) > 0 && Date.now() - Number(current.weaverSummary.fetchedAt) < maxAgeMs) return current.weaverSummary;
+    const body = await transport.weaver('https://weav3r.dev/api/marketplace', current); const now = Date.now();
+    current.weaverSummary = { fetchedAt:now, items:weaverMarketplaceItems(body) };
+    return current.weaverSummary;
+  }
+
+  function weaverTargets(currentSettings, allowed, current) {
+    const targets = new Map();
+    const add = (itemId, threshold, source, priority) => {
+      if (!(itemId > 0) || !(threshold > 0)) return;
+      const previous = targets.get(itemId) || { itemId, threshold:0, priority, manual:[], pricelist:false };
+      previous.threshold = Math.max(previous.threshold, threshold);
+      if (PRIORITIES[priority] < PRIORITIES[previous.priority]) previous.priority = priority;
+      if (source === 'pricelist') previous.pricelist = true; else previous.manual.push(source);
+      targets.set(itemId, previous);
+    };
+    if (currentSettings.listedItemsEnabled) for (const watch of allowed) if (watch.enabled && watch.marketType === 'item' && watch.bazaarEnabled) {
+      add(watch.itemId, watch.maxPrice, watch, priorityFor(watch, current.results[watch.uid]));
+    }
+    const activePricelistIds = new Set(currentSettings.weaverActiveItemIds);
+    if (currentSettings.weaverPricelistEnabled) for (const item of weaverPricelistItems(current.weaverPricelist?.items || []).filter(row => activePricelistIds.has(row.itemId))) {
+      add(item.itemId, Math.max(item.buyPrice, item.bulkBuyPrice || 0), 'pricelist', 'normal');
+    }
+    const first = currentSettings.weaverSourceOrder === 'pricelist-first' ? 'pricelist' : 'manual';
+    return [...targets.values()].sort((a, b) => {
+      const aRank = first === 'pricelist' ? (a.pricelist ? 0 : 1) : (a.manual.length ? 0 : 1);
+      const bRank = first === 'pricelist' ? (b.pricelist ? 0 : 1) : (b.manual.length ? 0 : 1);
+      return aRank - bRank || PRIORITIES[a.priority] - PRIORITIES[b.priority] || a.itemId - b.itemId;
+    });
+  }
+
+  function storeWeaverResult(target, current, payload) {
+    for (const watch of target.manual) {
+      const result = current.results[watch.uid] || { errors:{} }; result.errors ||= {};
+      result.bazaar = payload; delete result.errors.bazaar; current.results[watch.uid] = result;
+    }
+    if (target.pricelist) current.pricelistResults[target.itemId] = { bazaar:payload, errors:{} };
+  }
+
+  async function pollWeaverTargets(currentSettings, allowed, current, force, transport) {
+    const targets = weaverTargets(currentSettings, allowed, current).filter(target => force
+      || target.manual.some(watch => due(current.results[watch.uid]?.bazaar))
+      || (target.pricelist && due(current.pricelistResults?.[target.itemId]?.bazaar)));
+    if (!targets.length) return;
+    let summary;
+    try { summary = await ensureWeaverSummary(current, force, transport); }
+    catch (error) {
+      const retryAt = Date.now() + (Number(error?.retryAfterMs) || 30_000);
+      for (const target of targets) storeWeaverResult(target, current, { nextCheckAt:retryAt, listings:[] });
+      throw error;
+    }
+    const lowest = new Map(summary.items.map(item => [item.itemId, item.lowestPrice]));
+    for (const target of targets) {
+      const now = Date.now();
+      const nextCheckAt = Math.max(now + 1_000, Number(summary.fetchedAt) + WEAVER_SUMMARY_REFRESH_MS);
+      const currentLowest = Number(lowest.get(target.itemId));
+      if (!(currentLowest > 0) || currentLowest > target.threshold) {
+        storeWeaverResult(target, current, {
+          fetchedAt:now, nextCheckAt, screenedAt:summary.fetchedAt,
+          lowestPrice:currentLowest || 0, listings:[]
+        });
+        continue;
+      }
+      const url = `https://weav3r.dev/api/marketplace/${encodeURIComponent(target.itemId)}?maxPrice=${encodeURIComponent(target.threshold)}&limit=5`;
+      try {
+        const body = await transport.weaver(url, current);
+        storeWeaverResult(target, current, {
+          fetchedAt:Date.now(), nextCheckAt, screenedAt:summary.fetchedAt,
+          lowestPrice:currentLowest, sourceUrl:url,
+          listings:weaverListings(body, target.itemId)
+        });
+      } catch (error) {
+        const retry = Date.now() + (Number(error?.retryAfterMs) || 30_000);
+        storeWeaverResult(target, current, {
+          fetchedAt:now, nextCheckAt:retry, screenedAt:summary.fetchedAt,
+          lowestPrice:currentLowest, listings:[]
+        });
+        if (['SLINK_WEAVER_RATE_LIMIT','SLINK_WEAVER_DAILY_LIMIT','SLINK_WEAVER_LIMIT_UNKNOWN'].includes(error?.code)) break;
+      }
+    }
+  }
+
+  function nextAt(currentSettings, current) {
+    const times = (currentSettings.listedItemsEnabled ? currentSettings.watches : []).filter(watch => watch.enabled && watch.maxPrice > 0).flatMap(watch => {
+      const result = current.results[watch.uid] || {};
+      return watch.marketType === 'points'
+        ? [Number(result.points?.nextCheckAt) || Date.now()]
+        : [watch.marketEnabled ? Number(result.market?.nextCheckAt) || Date.now() : 0, watch.bazaarEnabled ? Number(result.bazaar?.nextCheckAt) || Date.now() : 0].filter(Boolean);
+    });
+    if (currentSettings.weaverPricelistEnabled) {
+      times.push(Number(current.weaverPricelist?.nextCheckAt) || Date.now());
+      const activeIds = new Set(currentSettings.weaverActiveItemIds);
+      for (const item of weaverPricelistItems(current.weaverPricelist?.items || []).filter(row => activeIds.has(row.itemId))) times.push(Number(current.pricelistResults?.[item.itemId]?.bazaar?.nextCheckAt) || Date.now());
+    }
+    return times.length ? Math.min(...times) : 0;
+  }
+
+  function queueTornCheck(next, previous, source, blockedUntil) {
+    next.errors[source] = 'Waiting for shared Torn API capacity.';
+    next[source] = { ...(previous?.[source] || {}), nextCheckAt:blockedUntil };
+  }
+
+  function summarizeErrors(watches, results) {
+    const groups = new Map();
+    for (const watch of watches) for (const [source, message] of Object.entries(results[watch.uid]?.errors || {})) {
+      const normalizedMessage = String(message || '').trim();
+      if (!normalizedMessage) continue;
+      const capacity = /shared Torn API (?:limit|capacity)|Waiting for shared Torn API capacity/i.test(normalizedMessage);
+      const key = capacity ? 'torn-capacity' : `${source}:${normalizedMessage}`;
+      const group = groups.get(key) || { source, message:normalizedMessage, capacity, watches:[] };
+      group.watches.push(watch.label || (watch.marketType === 'points' ? 'Points Market' : `Item ${watch.itemId}`));
+      groups.set(key, group);
+    }
+    return [...groups.values()].map(group => {
+      if (group.capacity) return `${group.watches.length} Market Watch check${group.watches.length === 1 ? '' : 's'} queued for shared Torn API capacity.`;
+      const source = group.source === 'bazaar' ? 'Weaver Bazaar' : group.source === 'points' ? 'Points Market' : 'Item Market';
+      return group.watches.length > 1 ? `${source} (${group.watches.length} watches): ${group.message}` : `${group.watches[0]} ${source}: ${group.message}`;
+    }).join(' · ');
+  }
+
+
+  async function refreshPrices(currentSettings, allowed, current, force, transport) {
+    if (!currentSettings.enabled) return;
+    const ordered = [...(currentSettings.listedItemsEnabled ? allowed : [])].sort((a, b) => PRIORITIES[priorityFor(a, current.results[a.uid])] - PRIORITIES[priorityFor(b, current.results[b.uid])]);
+    let tornBlockedUntil = 0;
+    for (const watch of ordered) {
+      if (!await transport.enabled()) return;
+      if (!watch.enabled || !(watch.maxPrice > 0)) continue;
+      const previous = current.results[watch.uid] || {}; const next = { ...previous, errors:{ ...(previous.errors || {}) } };
+      if (watch.marketType === 'points') {
+        delete next.market; delete next.bazaar; delete next.errors.market; delete next.errors.bazaar;
+        if (tornBlockedUntil && due(previous?.points, force)) queueTornCheck(next, previous, 'points', tornBlockedUntil);
+        else tornBlockedUntil = (await pollPoints(watch, previous, next, transport, force))?.blockedUntil || tornBlockedUntil;
+      } else if (watch.itemId > 0) {
+        delete next.points; delete next.errors.points;
+        if (tornBlockedUntil && watch.marketEnabled && due(previous?.market, force)) queueTornCheck(next, previous, 'market', tornBlockedUntil);
+        else tornBlockedUntil = (await pollItem(watch, previous, next, transport, force))?.blockedUntil || tornBlockedUntil;
+      }
+      current.results[watch.uid] = next;
+    }
+    if (await transport.enabled()) await pollWeaverTargets(currentSettings, allowed, current, force, transport);
+  }
+
+  function activeDeals(runtime, settings, dismissals = {}, now = Date.now()) {
+    if (settings.enabled === false) return [];
+    return opportunityRows(runtime, settings)
+      .map(row => ({ ...row, dismissKey:dealDismissKey(row) }))
+      .filter(row => !(Number(dismissals[row.dismissKey]) > now));
+  }
+
+  function dealChanges(deals, previous, pending = []) {
+    const activeKeys = deals.map(row => row.dismissKey).sort();
+    const prior = new Set(Array.isArray(previous) ? previous : activeKeys);
+    const activeSet = new Set(activeKeys.filter(key => prior.has(key)));
+    const added = deals.filter(row => !prior.has(row.dismissKey));
+    const pendingSet = new Set((Array.isArray(pending) ? pending : []).filter(key => activeKeys.includes(key)));
+    for (const row of added) pendingSet.add(row.dismissKey);
+    return {activeKeys, activeSet, pendingSet, added};
+  }
+
+  global.SLINK_MARKET = Object.freeze({
+    activeDeals, dealChanges, syncPricelist, refreshPrices, nextAt, summarizeErrors, formatMoney, ensureWeaverSummary, pollWeaverTargets,
+    ITEM_MARKET_CACHE_SAFETY_MS, ITEM_MARKET_FALLBACK_MS, POINTS_MARKET_REFRESH_MS, PRIORITIES, SAVED_WATCH_LIMIT,
+    TORN_PRIORITY_LIMITS, WEAVER_FALLBACK_BACKOFF_MS, WEAVER_MIN_REQUEST_SPACING_MS, WEAVER_RATE_LIMIT,
+    WEAVER_PRICELIST_REFRESH_MS, WEAVER_RATE_WINDOW_MS, WEAVER_REFRESH_MS, WEAVER_SUMMARY_REFRESH_MS, activeSlotCount, activeSlotKeys, bazaarUrl, catalogItems, defaultSettings, effectivePriority,
+    itemMarketCache, itemMarketListings, itemMarketNextCheckAt, itemMarketUrl, listingHighlightState, normalizePriority, normalizeSettings,
+    normalizeWatch, opportunityRows, pointsMarketListings, pointsMarketUrl, shopSellDetails, staleRetryMs, weaverListings,
+    tornDollarBazaars, mergeDollarBazaars, filterDollarBazaars, blackFridayWindow, blackFridayState,
+    sellerBazaarUrl, weaverDollarBazaars, weaverDollarBazaarItems, weaverMarketplaceItems, weaverPricelistItems, weaverPricelistTarget
+  });
+  SLINK?.define?.('core', 'market', global.SLINK_MARKET);
+})(globalThis);

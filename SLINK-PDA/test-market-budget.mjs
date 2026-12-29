@@ -8,9 +8,12 @@ test('PDA reserves active watch demand and gives alerts first priority',()=>{
  c.moduleIsActive=()=>false;assert.equal(c.protectedApiCapacity(ledger,'normal'),5);
 });
 test('PDA uses the same cache cycle and ten-second Weaver screen, with no stale retry burst',()=>{
- const market=fragments.get('src/10-market-runtime.part'),s=fragments.get(core);
- assert.match(s,/WEAVER_SUMMARY_REFRESH_MS = 10_000/);assert.doesNotMatch(market,/stale \? now \+ Math.min/);assert.match(market,/Math.floor\(\(now - deadline\) \/ ITEM_MARKET_FALLBACK_MS\)/);assert.match(market,/needPrices:false/);
- const src=extractFunction('refreshMarket','src/10-market-runtime.part');assert.match(src,/cacheDelayMs !== null/);
+ const engine=vm.runInNewContext(fragments.get('src/00-market-watch.part')+';SLINK_MARKET');
+ assert.equal(engine.WEAVER_SUMMARY_REFRESH_MS,10000);
+ assert.equal(engine.itemMarketNextCheckAt({cacheTimestamp:1000,cacheDelayMs:30000,fetchedAt:1032000}),1061000);
+ assert.equal(engine.itemMarketNextCheckAt({cacheTimestamp:1000,cacheDelayMs:null,fetchedAt:1032000}),1062000);
+ const adapter=fragments.get('src/10-market-runtime.part');
+ assert.match(adapter,/marketEngine.refreshPrices/);assert.match(adapter,/needPrices:false/);
 });
 test('browser storage quota failure does not reset the PDA request ledger',()=>{
  const c=vm.createContext({Date,API_WINDOW_MS:60000,SHARED_API_LEDGER_KEY:'test',volatileApiLedger:{events:[],cooldownUntil:0},global:{localStorage:{getItem:()=>null,setItem:()=>{throw Error('QuotaExceededError');}}}});

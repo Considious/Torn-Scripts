@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-2457a88f77ad87eb9ea51830cc999af9a98f4844cf6c7571ec49579ba430c6dd",
+  "revision": "sha256-037b510ee3f98d4794ecc010e9c9e955396cffdb6c5412ac112c129cbff717da",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -14,6 +14,7 @@
     "src/00-module-catalog.part",
     "src/00-crime-panel.part",
     "src/00-efficiency.part",
+    "src/00-market-watch.part",
     "src/00-torn-components.part",
     "src/00-theme-appearance.part",
     "src/00-theme-artwork.part",

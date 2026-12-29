@@ -3,35 +3,25 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 const pda=import.meta.url.endsWith('/test-weaver-due.mjs');
-const source=fs.readFileSync(new URL(pda?'./src/10-market-runtime.part':'../src/background/market-service.js',import.meta.url),'utf8');
-const start=source.indexOf(pda?'async function pollMarketWeaverTargets(':'  async function pollWeaverTargets(');
-const end=source.indexOf(pda?'function marketErrorSummary(':'  function nextAt(',start);
-assert(start>=0&&end>start,'Weaver polling function boundaries are missing');
-const functionSource=source.slice(start,end);
+const source=fs.readFileSync(new URL(pda?'./src/00-market-watch.part':'../src/core/market.js',import.meta.url),'utf8');
 const now=1800000000000;
 let summaries=0,details=[],summaryPrice=50;
-const watches=[{uid:'a',itemId:1},{uid:'b',itemId:2}];
-let targets=watches.map(watch=>({itemId:watch.itemId,threshold:100,manual:[watch],pricelist:false}));
-const runtime={results:{a:{bazaar:{nextCheckAt:now+5000,marker:'cached-a'}},b:{bazaar:{nextCheckAt:now+5000,marker:'cached-b'}}},pricelistResults:{}};
-const summary=async()=>{summaries++;return {fetchedAt:now,items:[{itemId:1,lowestPrice:summaryPrice},{itemId:2,lowestPrice:summaryPrice}]};};
-const request=async url=>{details.push(url);return {listings:[{price:50}]};};
-const store=(target,current,payload)=>{
-  for(const watch of target.manual)current.results[watch.uid].bazaar=payload;
-  if(target.pricelist)current.pricelistResults[target.itemId]={bazaar:payload};
-};
-const due=(row,force)=>force||!Number(row?.nextCheckAt)||Number(row.nextCheckAt)<=now;
-const context=vm.createContext({Date:{now:()=>now},Map,
-  URLS:{weaver:'https://weav3r.dev'},
-  MARKET:{WEAVER_SUMMARY_REFRESH_MS:5000,weaverListings:body=>body.listings},
-  WEAVER_SUMMARY_REFRESH_MS:5000,
-  weaverTargets:()=>targets,marketWeaverTargets:()=>targets,due,marketDue:due,
-  ensureWeaverSummary:summary,marketWeaverSummary:summary,
-  weaverJson:request,marketWeaverJson:request,weaverListings:body=>body.listings,
-  storeWeaverResult:(target,allowed,current,payload)=>store(target,current,payload),
-  storeMarketWeaverResult:store
-});
-vm.runInContext(functionSource,context);
-const poll=force=>context[pda?'pollMarketWeaverTargets':'pollWeaverTargets']({},watches,runtime,force);
+const context=vm.createContext({URL,URLSearchParams,Date:class extends Date {static now(){return now;}}});
+vm.runInContext(source,context);
+const engine=context.SLINK_MARKET;
+const watches=['a','b'].map((uid,index)=>engine.normalizeWatch({uid,itemId:index+1,maxPrice:100}));
+let targets=watches.map(watch=>({itemId:watch.itemId,manual:[watch],pricelist:false}));
+const runtime={results:{a:{bazaar:{nextCheckAt:now+5000,marker:'cached-a'}},b:{bazaar:{nextCheckAt:now+5000,marker:'cached-b'}}},pricelistResults:{},weaverPricelist:{items:[{itemId:1,buyPrice:100}]}};
+const transport={weaver:async url=>{
+  if (url.endsWith('/marketplace')) { summaries++;return {items:[{itemId:1,lowestPrice:summaryPrice},{itemId:2,lowestPrice:summaryPrice}]}; }
+  details.push(url);return {listings:[{price:50,sellerId:8}]};
+}};
+function poll(force){
+  runtime.weaverSummary=null;
+  const settings=engine.normalizeSettings({watches:targets.flatMap(t=>t.manual),weaverPricelistEnabled:true,
+    weaverActiveItemIds:targets.filter(t=>t.pricelist).map(t=>t.itemId)});
+  return engine.pollWeaverTargets(settings,settings.watches,runtime,force,transport);
+}
 await poll(false);
 assert.equal(summaries,0,'Fresh unrelated watches must not refresh the summary');
 assert.equal(details.length,0,'Fresh unrelated watches must not fetch detail');
