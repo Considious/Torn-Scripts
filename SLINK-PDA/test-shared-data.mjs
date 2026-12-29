@@ -76,7 +76,11 @@ console.log('PDA shared provider and field freshness checks passed.');
 // Coverage and freshness belong to each field, not whichever response arrives last.
 {
  let saved={},time=10,requests=0,releases=[];
- const shared=factory.create({now:()=>time,read:async()=>clone(saved),write:async value=>{saved=clone(value);},
+ // Keep the two callers on the same turn. Independent WebCrypto completions
+ // could otherwise release the first request before the second caller joins it.
+ const fingerprints=new Map();
+ for(const key of ['coverage','other-account']) fingerprints.set(key,await factory.fingerprint(key));
+ const shared=factory.create({fingerprint:key=>fingerprints.get(key),now:()=>time,read:async()=>clone(saved),write:async value=>{saved=clone(value);},
   request:async()=>{requests++;return new Promise(resolve=>releases.push(resolve));},
   normalizeItems:body=>(Array.isArray(body.items)?body.items:Object.entries(body.items).map(([id,row])=>({...row,id:Number(id)}))).map(row=>({id:row.id,name:row.name}))});
  const stats={profile:{id:321},battlestats:{strength:100,defense:100,speed:100,dexterity:100}};
