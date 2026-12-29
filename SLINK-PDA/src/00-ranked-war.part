@@ -1,0 +1,104 @@
+(function(global) {
+  'use strict';
+  const PREWAR_WINDOW_MS = 5 * 60_000;
+  function positiveInteger(value) {
+    const number = Number(value);
+    return Number.isSafeInteger(number) && number > 0 ? number : 0;
+  }
+
+  function warFactionEntries(factions) {
+    if (Array.isArray(factions)) {
+      return factions.map(faction => [positiveInteger(faction?.id ?? faction?.faction_id ?? faction?.faction?.id), faction]).filter(([id]) => id);
+    }
+    if (!factions || typeof factions !== 'object') return [];
+    return Object.entries(factions).map(([key, faction]) => [positiveInteger(faction?.id ?? faction?.faction_id ?? faction?.faction?.id ?? key), faction]).filter(([id]) => id);
+  }
+
+  function phaseForStart(startedAt, now = Date.now()) {
+    const start = Math.max(0, Number(startedAt) || 0);
+    if (start > now + PREWAR_WINDOW_MS) return 'scheduled';
+    if (start > now) return 'prewar';
+    return 'active';
+  }
+
+  function currentRankedWar(payload, ownFactionId, now = Math.floor(Date.now() / 1000)) {
+    const wars = payload?.rankedwars ?? payload?.ranked_wars ?? payload?.wars ?? [];
+    const entries = Array.isArray(wars)
+      ? wars.map((war, index) => [String(war?.id ?? war?.ranked_war_id ?? index), war])
+      : Object.entries(wars || {});
+    const eligible = entries.filter(([, war]) => {
+      const start = Number(war?.war?.start ?? war?.start ?? war?.started ?? 0);
+      const end = Number(war?.war?.end ?? war?.end ?? war?.ended ?? 0);
+      const sides = warFactionEntries(war?.factions ?? war?.war?.factions);
+      return Number.isSafeInteger(start) && start > 0 && (end === 0 || (Number.isFinite(end) && end > now))
+        && sides.some(([id])=>id === Number(ownFactionId)) && sides.some(([id])=>id !== Number(ownFactionId));
+    }).sort((left, right) => {
+      const leftStart = Number(left[1]?.war?.start ?? left[1]?.start ?? left[1]?.started ?? 0);
+      const rightStart = Number(right[1]?.war?.start ?? right[1]?.start ?? right[1]?.started ?? 0);
+      const leftActive = leftStart <= now;
+      const rightActive = rightStart <= now;
+      if (leftActive !== rightActive) return leftActive ? -1 : 1;
+      return leftActive ? rightStart - leftStart : leftStart - rightStart;
+    });
+    if (!eligible.length) return null;
+    const [entryId, war] = eligible[0];
+    const opponent = warFactionEntries(war?.factions ?? war?.war?.factions)
+      .find(([id]) => id !== Number(ownFactionId));
+    if (!opponent) return null;
+    const [opponentFactionId, faction] = opponent;
+    const startedAt = Number(war?.war?.start ?? war?.start ?? war?.started ?? 0) * 1000;
+    return {
+      opponentFactionId,
+      opponentName:String(faction?.name || faction?.faction?.name || `Faction ${opponentFactionId}`),
+      startedAt,
+      phase:phaseForStart(startedAt, now * 1000),
+      rankedWarId:String(war?.id ?? war?.ranked_war_id ?? war?.war?.id ?? entryId)
+    };
+  }
+
+  function recentRankedResult(payload, factionId, now = Math.floor(Date.now() / 1000)) {
+    const wars = payload?.rankedwars ?? payload?.ranked_wars ?? payload?.wars ?? [];
+    const rows = Array.isArray(wars) ? wars.map(row => [null,row]) : Object.entries(wars);
+    let latest = null;
+    for (const [key,row] of rows) {
+      const end = Number(row?.war?.end ?? row?.end ?? row?.ended ?? 0);
+      if (!Number.isFinite(end) || end > now || end <= now - 7200 || end <= (latest?.end || 0)) continue;
+      const winner = row?.war?.winner ?? row?.winner;
+      const id = String(row?.war_id ?? row?.ranked_war_id ?? row?.id ?? row?.war?.war_id ?? row?.war?.id ?? key ?? '');
+      latest = { id, end, winner:Number(winner?.id ?? winner), factions:row?.factions ?? row?.war?.factions };
+    }
+    const own=Number(factionId);
+    if(!Number.isSafeInteger(own)||own<=0||!Number.isSafeInteger(latest?.winner)||
+        latest.winner<=0||!/^[1-9]\d*$/.test(latest.id))return null;
+    const result={id:latest.id,end:latest.end,factionId:own};
+    if(latest.winner===own)return {...result,event:'victory'};
+    // An unknown winner, a draw or an unrelated war is never evidence of a loss.
+    const sides=latest.factions||{};
+    const ids=Object.entries(sides).map(([key,f])=>Number(f?.id??f?.faction_id??f?.faction?.id??
+      (Array.isArray(sides)?f:key)));
+    return ids.includes(own)&&ids.includes(latest.winner)?{...result,event:'defeat'}:null;
+  }
+
+
+
+  function discoveryDue(last, interval, now = Date.now()) {
+    return !(last > 0 && last <= now && now - last < interval);
+  }
+
+  function membersOf(response) {
+    const rows = response?.members ?? response?.faction?.members ?? [];
+    return Array.isArray(rows) ? rows : Object.entries(rows).map(([id,row])=>({...row,id:row?.id ?? id}));
+  }
+
+  async function discover(factionId, request) {
+    if (!positiveInteger(factionId)) throw Error('Missing faction for war discovery.');
+    const payload = await request('/v2/faction/'+factionId+'/rankedwars?sort=desc&limit=10');
+    const rows = payload?.rankedwars ?? payload?.ranked_wars ?? payload?.wars;
+    if (!rows || typeof rows !== 'object') throw Error('Torn returned no ranked war list.');
+    const detectedAt = Date.now();
+    const now = Math.floor(detectedAt/1000);
+    return {detectedAt, detected:currentRankedWar(payload,factionId,now), outcome:recentRankedResult(payload,factionId,now)};
+  }
+
+  global.SLINK_RANKED_WAR = Object.freeze({discover, discoveryDue, phaseForStart, currentRankedWar, recentRankedResult, membersOf});
+})(globalThis);

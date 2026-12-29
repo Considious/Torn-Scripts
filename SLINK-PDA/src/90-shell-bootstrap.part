@@ -125,6 +125,10 @@ if (dashboardOpen && pdaDomActive() && activeModuleName() === 'merits' && !modul
   const last = Math.max(dataState.caches.merits?.at || 0, moduleState.merits.lastAttemptAt || 0);
   if (Date.now() - last >= meritEngine.normalizeSettings(dataState.settings.merits).refreshMinutes * 60_000) void refreshMerits(false);
 }
+if (dashboardOpen && pdaDomActive() && activeModuleName() === 'stats' && !moduleState.stats.busy
+    && dataState.settings.monitoring['player-stats'] !== false && currentApiKey() && hasScope(PLAYER_STATS_SCOPE)
+    && validSession('permission') && Date.now() - (moduleState.stats.lastAttemptAt || 0) >= 60_000
+    && !global.SLINK_PLAYER_DAILY.isFresh(dailySnapshot(dataState.caches.stats))) void refreshStats(false);
 const canRefreshMarket = Boolean(moduleIsActive('market') && currentApiKey() && marketWatchLimit() > 0 && marketSettings().enabled);
 if (canRefreshMarket && !moduleState.market.busy && Date.now() - moduleState.market.lastAttemptAt >= WEAVER_SUMMARY_REFRESH_MS) void refreshMarket(false);
 const canRefreshDollarBazaars = Boolean(dataState.settings.monitoring.dollarBazaars!==false && currentApiKey() && hasScope(DOLLAR_BAZAARS_SCOPE));

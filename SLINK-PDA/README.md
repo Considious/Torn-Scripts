@@ -410,3 +410,9 @@ Weav3r runs hourly. Enabling the optional Torn directory adds calendar and direc
 ### Merits · 2026-12-29
 
 The 0.4.316 launcher loads the shared award and progress engine from src/00-merits.part. Edit SLINK-Browser-Extension/src/core/merits.js and regenerate with tools/shared-runtime.py --write. The open Merits panel respects its refresh interval and pause setting. Cards show available personal stats, remaining counts and partial War Machine data. One batched request can fill missing weapon counts. The cached player and catalog fields remain available to the prayer reminder. No launcher reinstall is required.
+
+### Shared Player Stats, War discovery and Leveling · 2026-12-29
+
+Launcher 0.4.316 receives these changes through the existing stable channel. The three generated parts 00-player-daily, 00-ranked-war and 00-leveling-targets come from extension src/core. Edit the shared sources, regenerate and run test-shared-stats-war-level.mjs.
+
+Player Stats reads previous mobile caches and uses the common daily reset and faction balance formats. War rechecks discovery on schedule even when opening an empty panel and advances the phase on cached matches. Leveling requests the shared 40-target list with the same Fair Fight range, filtering and estimates. It uses the shared personal stats provider and can continue without local battle stats. PDA keeps the five-minute refresh, read-only role, mobile controls and launcher. No automated Torn actions were added.

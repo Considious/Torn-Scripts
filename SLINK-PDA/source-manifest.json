@@ -1,7 +1,7 @@
 {
   "schema": 4,
   "mode": "direct-source",
-  "revision": "sha256-195581bc87824e8e99a238f2b75988b53b44f614f2ee3d94f364340325d5c12a",
+  "revision": "sha256-b3a0825f2b3132e7ac89d427c61466d898db2c9e09c79dc882f92ca27aa359e1",
   "storageProtocol": 3,
   "output": "SLINK_PDA_Dashboard.user.js",
   "fragments": [
@@ -15,6 +15,9 @@
     "src/00-crime-panel.part",
     "src/00-efficiency.part",
     "src/00-market-watch.part",
+    "src/00-player-daily.part",
+    "src/00-ranked-war.part",
+    "src/00-leveling-targets.part",
     "src/00-merits.part",
     "src/00-torn-components.part",
     "src/00-theme-appearance.part",

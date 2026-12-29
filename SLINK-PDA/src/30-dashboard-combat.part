@@ -160,7 +160,7 @@ shadow.querySelectorAll(`[data-${group}-tab]`).forEach(button => button.setAttri
 syncPdaArsonHelper();
 }
 function levelingRows(payload) {
-return Array.isArray(payload?.targets) ? payload.targets : Array.isArray(payload?.recommendations) ? payload.recommendations : [];
+return global.SLINK_LEVELING_TARGETS.rows(payload);
 }
 async function refineWithFfScouter(rows) {
 const values = Array.isArray(rows) ? rows : [];
@@ -224,7 +224,7 @@ const id = Math.trunc(Number(row?.id ?? row?.target_id) || 0);
 const name = String(row?.name || `Player ${id}`);
 const ff = finite(row?.fair_fight ?? row?.fairFight);
 const status = String(row?.status ?? row?.previous_status ?? 'Unknown');
-return `<article class="target-card"><div><strong>${escapeHtml(name)} [${id}]</strong><small>Level ${number(row?.level)} · ${escapeHtml(status)}${String(row?.fairFightSource||'').startsWith('SLINK Backup') ? ' · FF '+escapeHtml(ffLabel(row)) : ff === null ? '' : ` · FF ${number(ff, 2)}`}</small></div><div class="target-actions">${actionLink('Profile', profileUrl(id))}${actionLink('【ATTACK】', attackUrl(id))}<button type="button" data-action="save-source-target" data-target-source="leveling" data-target-id="${id}">Save Target</button></div></article>`;
+return `<article class="target-card"><div><strong>${escapeHtml(name)} [${id}]</strong><small>Level ${number(row?.level)} · ${escapeHtml(status)}${String(row?.fairFightSource||'').startsWith('SLINK Backup') ? ' · FF '+escapeHtml(ffLabel(row)) : ff === null ? '' : ` · FF ${number(ff, 2)}${row.fair_fight_estimated?' (estimate)':row.fair_fight_stale?' (cached)':''}`}</small></div><div class="target-actions">${actionLink('Profile', profileUrl(id))}${actionLink('【ATTACK】', attackUrl(id))}<button type="button" data-action="save-source-target" data-target-source="leveling" data-target-id="${id}">Save Target</button></div></article>`;
 }).join('') : moduleMessage('No targets are currently loaded. Press Refresh to start or restart the five-minute Leveling cycle.')}</div>
 </article></div>`;
 }
@@ -245,13 +245,27 @@ if (lastActivity > reportedActivity) {
 await productRequest('leveling', '/api/user/activity', { method:'POST', body:{ last_interaction_at:lastActivity } });
 dataState.caches.levelingActivityReportedAt = lastActivity;
 }
-const settings = dataState.settings.leveling;
-const query = new URLSearchParams({ limit:'20', poll_seconds:'300', min_ff:String(Math.min(settings.minFF, settings.maxFF)), max_ff:String(Math.max(settings.minFF, settings.maxFF)) });
-if(dataState.settings.monitoring.leveling===false)return;
-const payload = await productRequest('leveling', `/api/recommendations?${query}`);
-if(dataState.settings.monitoring.leveling===false)return;
-if (Array.isArray(payload?.targets)) payload.targets = await refineWithFfScouter(payload.targets);
-else if (Array.isArray(payload?.recommendations)) payload.recommendations = await refineWithFfScouter(payload.recommendations);
+const engine = global.SLINK_LEVELING_TARGETS;
+const key = currentApiKey();
+const settings = {...dataState.settings.leveling, ffKey:currentFfKey(), pollSeconds:300};
+const active = () => key && key === currentApiKey() && settings.ffKey === currentFfKey()
+  && hasScope('slink.level') && dataState.settings.monitoring.leveling !== false;
+if (!active()) return;
+let stats = null;
+try { stats = await pdaSharedData().personal({key,maxAgeMs:engine.BATTLE_STATS_CACHE_MS}); }
+catch { /* Recommendations still work without a local estimate. */ }
+if (!active()) return;
+const payload = await engine.recommendations(settings,stats,path=>productRequest('leveling',path),
+  (rows,battleStats,options)=>engine.enrichTargets(rows,battleStats,options,{
+    cache:{...dataState.caches.levelingFairFight},
+    request:url=>{ if (!active()) throw Error('Leveling access changed.'); return requestJson(url); },
+    save:cache=>{ if (active()) dataState.caches.levelingFairFight = cache; }
+  }));
+if (!active()) return;
+// Keep the existing PDA target card and Save Target field names.
+payload.targets = payload.targets.map(row=>({...row,fairFight:row.fair_fight,
+  fairFightSource:row.fair_fight_source,fairFightStale:row.fair_fight_stale,
+  fairFightCheckedAt:row.fair_fight_checked_at,battleStatsEstimate:row.bs_estimate}));
 current.data = dataState.caches.leveling = { at:Date.now(), payload };
 writeDataState();
 } catch (error) { current.error = errorMessage(error); }
@@ -1210,25 +1224,6 @@ dataState.caches.bounties = runtime;
 if (moduleRoot('bounties')) renderBounties();
 if (moduleRoot('targetList')) renderTargetList();
 return result;
-}
-function warFactionEntries(factions) {
-if (Array.isArray(factions)) return factions.map(row => [Math.trunc(Number(row?.id ?? row?.faction_id ?? row?.faction?.id) || 0), row]).filter(([id]) => id > 0);
-return Object.entries(factions || {}).map(([key, row]) => [Math.trunc(Number(row?.id ?? row?.faction_id ?? row?.faction?.id ?? key) || 0), row]).filter(([id]) => id > 0);
-}
-function currentRankedWar(payload, ownFactionId) {
-const now = Math.floor(Date.now() / 1000);
-const source = payload?.rankedwars ?? payload?.ranked_wars ?? payload?.wars ?? [];
-const rows = Array.isArray(source) ? source : Object.values(source || {});
-return rows.map(war => {
-const start = Number(war?.war?.start ?? war?.start ?? war?.started ?? 0);
-const end = Number(war?.war?.end ?? war?.end ?? war?.ended ?? 0);
-const opponent = warFactionEntries(war?.factions ?? war?.war?.factions).find(([id]) => id !== Number(ownFactionId));
-if (!start || (end && end <= now) || !opponent) return null;
-return { war, start, opponentId:opponent[0], opponentName:String(opponent[1]?.name || `Faction ${opponent[0]}`) };
-}).filter(Boolean).sort((a, b) => (a.start <= now ? 0 : 1) - (b.start <= now ? 0 : 1) || Math.abs(a.start - now) - Math.abs(b.start - now))[0] || null;
-}
-function makeWarId(ownFactionId, opponentId, startedAtSeconds) {
-return `rw_${Math.trunc(Number(ownFactionId))}_${Math.trunc(Number(opponentId))}_${Math.trunc(Number(startedAtSeconds))}`;
 }
 function parseMugResultText(value) {
 const match = String(value || '').replace(/\s+/g, ' ').trim().match(/^You mugged (.+?) and stole \$([\d,]+)$/i);

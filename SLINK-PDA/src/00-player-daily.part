@@ -1,0 +1,121 @@
+(function(global) {
+  'use strict';
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const RESET_DELAY_MS = 5 * 60 * 1000;
+  const STAT_NAMES = Object.freeze([
+    'xantaken',
+    'energydrinkused',
+    'refills',
+    'attackswon',
+    'respectforfaction',
+    'retals',
+    'timeplayed',
+    'networth'
+  ]);
+  const PERIODS = Object.freeze([1, 2, 7, 30]);
+
+  function utcDayStart(timestamp = Date.now()) {
+    return Math.floor(Number(timestamp) / DAY_MS) * DAY_MS;
+  }
+
+  function nextDailyRefresh(timestamp = Date.now()) {
+    const today = utcDayStart(timestamp) + RESET_DELAY_MS;
+    return today > timestamp ? today : today + DAY_MS;
+  }
+
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function delta(current, previous) {
+    const now = finite(current);
+    const before = finite(previous);
+    return now === null || before === null ? null : now - before;
+  }
+
+  function statMap(response) {
+    const rows = Array.isArray(response?.personalstats) ? response.personalstats : [];
+    return Object.fromEntries(rows.map(row => [String(row?.name || ''), finite(row?.value)]).filter(([name, value]) => name && value !== null));
+  }
+
+  function personalStatsUrl(timestamp = null, combined = false) {
+    const url = new URL(combined ? 'https://api.torn.com/v2/user' : 'https://api.torn.com/v2/user/personalstats');
+    if (combined) url.searchParams.set('selections', 'personalstats,money,workstats');
+    url.searchParams.set('stat', STAT_NAMES.join(','));
+    if (timestamp !== null) url.searchParams.set('timestamp', String(Math.floor(timestamp / 1000)));
+    url.searchParams.set('comment', 'SLINK daily player stats');
+    return url.href;
+  }
+
+  function period(current, historic, days) {
+    return {
+      days,
+      xanax:delta(current.xantaken, historic.xantaken),
+      energyDrinks:delta(current.energydrinkused, historic.energydrinkused),
+      refills:delta(current.refills, historic.refills),
+      attacks:delta(current.attackswon, historic.attackswon),
+      respect:delta(current.respectforfaction, historic.respectforfaction),
+      retals:delta(current.retals, historic.retals),
+      activitySeconds:delta(current.timeplayed, historic.timeplayed),
+      networthChange:delta(current.networth, historic.networth)
+    };
+  }
+
+  function buildStats(currentResponse, history, refreshedAt) {
+    const current = statMap(currentResponse);
+    const money = currentResponse?.money || {};
+    const workstats = currentResponse?.workstats || {};
+    const oneDay = history[1] || {};
+    const twoDays = history[2] || {};
+    return {
+      refreshedAt,
+      tornDay:Math.floor(utcDayStart(refreshedAt) / DAY_MS),
+      note:'Torn historical personal stats update daily.',
+      periods:{
+        7:period(current, history[7] || {}, 7),
+        30:period(current, history[30] || {}, 30)
+      },
+      networth:{
+        current:finite(current.networth),
+        yesterday:delta(current.networth, oneDay.networth),
+        dayBeforeYesterday:delta(oneDay.networth, twoDays.networth),
+        sevenDays:delta(current.networth, history[7]?.networth),
+        thirtyDays:delta(current.networth, history[30]?.networth)
+      },
+      workstats:{
+        manualLabor:finite(workstats.manual_labor),
+        intelligence:finite(workstats.intelligence),
+        endurance:finite(workstats.endurance),
+        total:finite(workstats.total)
+      },
+      armoryBalance:finite(
+        money?.faction?.money ??
+        money?.faction_balance?.money ??
+        currentResponse?.factionBalance?.money ??
+        (typeof money?.faction === 'number' ? money.faction : null)
+      )
+    };
+  }
+
+
+  function isFresh(data, now = Date.now()) {
+    if (!data || !(data.refreshedAt > 0) || data.refreshedAt > now) return false;
+    const day = utcDayStart(now) / DAY_MS;
+    return data.tornDay === day || (data.tornDay === day - 1 && now < utcDayStart(now) + RESET_DELAY_MS);
+  }
+
+  async function load(request, now = Date.now()) {
+    const baseline = utcDayStart(now);
+    const [current, ...historic] = await Promise.all([
+      request(personalStatsUrl(null, true)),
+      ...PERIODS.map(days => request(personalStatsUrl(baseline - days * DAY_MS)))
+    ]);
+    if (!Array.isArray(current?.personalstats)) throw Error('Daily player stats unavailable.');
+    const history = Object.fromEntries(PERIODS.map((days,index)=>[days,statMap(historic[index])]));
+    return buildStats(current,history,now);
+  }
+
+  global.SLINK_PLAYER_DAILY = Object.freeze({load, isFresh, nextDailyRefresh});
+})(globalThis);
