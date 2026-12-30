@@ -95,7 +95,10 @@
     const level=numeric(row.querySelector('.level .value,.lvl:not(.ffscouter-cell),.level:not(.ffscouter-cell),[class*="level__"],[data-label="level"]')?.textContent.trim().match(/^(?:level\s*)?(\d+)$/i)?.[1]);
     const state=normalize((row.querySelector('.status .ellipsis')||row.querySelector('.status > :last-child')||row.querySelector('.status'))?.textContent);
     const activity=row.querySelector('[class*="userOnlineStatusIcon___"],[data-activity],[class*="userStatus"],.online,.idle,.offline,[title="Online" i],[title="Idle" i],[title="Offline" i],[aria-label="Online" i],[aria-label="Idle" i],[aria-label="Offline" i]');
-    const desc=[activity?.dataset.activity,activity?.getAttribute('alt'),activity?.title,activity?.closest('[aria-label]')?.getAttribute('aria-label'),activity?.getAttribute('class'),row.querySelector('#iconTray li')?.title].join(' ');
+    const statusLabel=row.querySelector('[class*="userStatusWrap"][aria-label]')?.getAttribute('aria-label');
+    const explicit=statusLabel?.match(/\bis (online|idle|offline)\s*$/i)?.[1]||
+      row.querySelector('path[fill*="userStatus"]')?.getAttribute('fill')?.match(/#userStatus(Online|Idle|Offline)\)/i)?.[1];
+    const desc=explicit||[activity?.dataset.activity,activity?.getAttribute('alt'),activity?.title,activity?.closest('[aria-label]')?.getAttribute('aria-label'),activity?.getAttribute('class'),row.querySelector('#iconTray li')?.title].join(' ');
     const icons=Array.from(row.querySelectorAll('.icons [title],.icons [aria-label],.user-icons [title],[data-icon][title]'),n=>normalize(n.title||n.getAttribute('aria-label')));
     const iconIds=new Set(Array.from(row.querySelectorAll('li[id^="icon"]'),n=>Number(/^icon(\d+)/.exec(n.id)?.[1])));
     const time=row.querySelector('.info-wrap .time'),last=time?.lastChild?.textContent||'';
@@ -123,7 +126,7 @@
       if(entry){tall=(entry.borderBoxSize?.[0]?.blockSize??entry.contentRect.height)>=450;back.hidden=shownCount<15||!tall;}
     }):null;
     const box=make('div');globalThis.SLINK_TORN_COMPONENTS?.card(box);
-    const controls=make('div');controls.style.cssText='display:flex;flex-wrap:wrap;align-items:center;gap:6px';
+    const controls=make('div');
     const search=make('input');search.type='search';search.placeholder='Name or player ID';search.maxLength=60;search.setAttribute('aria-label','Filter '+noun+' by name or ID');
     const role=make('select');role.setAttribute('aria-label','Faction role');
     const status=make('span');status.setAttribute('role','status');
@@ -141,9 +144,9 @@
     const revive=choose('revive','Revive availability',[['','Any revive status'],['yes','Revive available'],['no','Revive unavailable']]);
     const sort=choose('sort','Sort '+noun,[['','Torn order'],...Object.entries(listMetrics).flatMap(([id,v])=>[[id+'-desc',v+' ↓'],[id+'-asc',v+' ↑']])]);
     const ranges=Object.entries(listMetrics).map(([id,label])=>{
-      const group=make('span',label+' ');
+      const group=make('span');group.className='sl-range';group.append(make('b',label));
       for(const bound of ['min','max']){
-        const field=make('input');field.type='number';field.min='0';field.step='any';field.placeholder=bound;field.style.width='6em';field.setAttribute('aria-label',label+' '+bound);
+        const field=make('input');field.type='number';field.min='0';field.step='any';field.placeholder=bound;field.setAttribute('aria-label',label+' '+bound);
         const k=id+bound;field.value=numeric(saved[k])??'';field.addEventListener('input',schedule);fields[k]=field;group.append(field);
       }
       return group;
@@ -155,15 +158,46 @@
     const toggle=button('',()=>{active=!active;try{localStorage.setItem(key,JSON.stringify({...read(),active}));}catch{}configure();});
     const back=button('Back to filters',()=>{toggle.scrollIntoView({block:'center'});toggle.focus({preventScroll:true});});
     back.hidden=true;
-    const reset=button('Reset',()=>{search.value='';selected='';Object.values(fields).forEach(f=>f.value='');schedule();});
+    const reset=button('Reset',()=>{search.value='';selected='';checks.forEach(c=>c.checked=false);Object.values(fields).forEach(f=>f.value='');schedule();});
     const preset=button('Save preset',()=>{
-      try{localStorage.setItem(key,JSON.stringify({active,query:search.value,role:selected,...Object.fromEntries(Object.entries(fields).map(([k,f])=>[k,f.value]))}));status.textContent='Preset saved. '+status.textContent.replace(/^Preset saved\. /,'');}
+      try{localStorage.setItem(key,JSON.stringify({active,activities:picked(),query:search.value,role:selected,...Object.fromEntries(Object.entries(fields).map(([k,f])=>[k,f.value]))}));status.textContent='Preset saved. '+status.textContent.replace(/^Preset saved\. /,'');}
       catch{status.textContent='Could not save the preset on this device.';}
     });
     search.addEventListener('input',schedule);
     role.addEventListener('change',()=>{selected=role.value;schedule();});
     if(!faction)selected='';
-    controls.append(...(nativeControls?[]:[search,activity]),...(faction?[role]:[]),...(faction||abroad?[state]:[]),...(kind==='hospital'?[revive]:[]),sort,...ranges,...(faction||abroad||kind==='userlist'?[special]:[]),reset,preset,status);const header=make('div');header.className='slink-page-toolbar';header.append(make('strong',faction?'Faction member filters':'Player filters'),toggle);box.append(header,controls);controls.style.marginTop='6px';host.before(box);host.after(back);
+    const activityGroup=make('div');
+    activityGroup.className='sl-activity';
+    activityGroup.setAttribute('role','group');
+    activityGroup.setAttribute('aria-label','Player activity');
+    const checks=activities.map(value=>{
+      const label=make('label'),input=make('input');
+      input.type='checkbox';input.value=value;
+      input.checked=Array.isArray(saved.activities)&&saved.activities.includes(value);
+      input.onchange=schedule;label.append(input,' '+value);activityGroup.append(label);
+      return input;
+    });
+    const picked=()=>checks.filter(c=>c.checked).map(c=>c.value);
+    const layout=make('style');
+    layout.textContent=`
+      .sl-list-tools{display:grid;gap:7px 14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,163px),1fr));font-size:12px;align-items:end}
+      .sl-list-tools>*{min-width:0}
+      .sl-list-tools .sl-range{display:grid;grid-template-columns:1fr 1fr;gap:3px 5px}
+      .sl-list-tools .sl-range b{grid-column:1/-1;font-weight:600}
+      .sl-list-tools :is(select,input:not([type=checkbox]),button){font-size:12px;min-block-size:25px;padding:2px 5px;border-radius:4px}
+      .sl-list-tools :is(select,input:not([type=checkbox])){width:100%;min-width:0;box-sizing:border-box}
+      .sl-list-tools .sl-activity,.sl-list-tools footer{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;grid-column:1/-1}
+      .sl-list-tools .sl-activity label{display:inline-flex;align-items:center;gap:4px;min-height:26px;cursor:pointer}
+      .sl-list-tools .sl-activity input{width:14px;height:14px;margin:0}
+      .sl-list-tools [role=status]{margin-inline-start:auto}
+      @media(pointer:coarse){.sl-list-tools :is(select,input:not([type=checkbox]),button,.sl-activity label){min-block-size:34px}}
+    `;
+    controls.className='sl-list-tools';
+    const footer=make('footer');footer.append(reset,preset,status);
+    controls.append(...(nativeControls?[activityGroup]:[search,activity]),...(faction?[role]:[]),...(faction||abroad?[state]:[]),...(kind==='hospital'?[revive]:[]),sort,...ranges,...(faction||abroad||kind==='userlist'?[special]:[]),footer);
+    const header=make('div');header.className='slink-page-toolbar';header.append(make('strong',faction?'Faction member filters':'Player filters'),toggle);
+    box.append(layout,header,controls);controls.style.marginTop='6px';host.before(box);host.after(back);
+
     globalThis.SLINK_HELP?.nativeEntry(header,'page-tools.filters');
     if(faction)globalThis.SLINK_FACTION_CSV?.attach(box,{name:'Export visible members',file:'slink-faction-members.csv',produce:()=>host.isConnected?globalThis.SLINK_FACTION_CSV.native(host,false):''});
     function clear(){for(const row of previous)row.removeAttribute(marker);previous.clear();}
@@ -218,13 +252,14 @@
         role.replaceChildren(...options.map(value=>{const o=make('option',value||'All roles');o.value=value;return o;}));
       }
       role.value=selected;
+      const selectedActivity=picked();
       const query=nativeControls?'':normalize(search.value), idQuery=query.replace(/^\[|\]$/g,'');
       const virtual=body?.matches('[class*="virtual"],[data-virtualized="true"]');
       const next=new Set();
       const matches=[];
       for(const e of entries){
         const match=(!query||(/^\d+$/.test(idQuery)?e.id===idQuery:normalize(e.name).includes(query)))&&(!selected||selected===e.position)
-          &&(nativeControls||!activity.value||e.activity===activity.value)&&(!(faction||abroad)||!state.value||e.state===state.value)
+          &&(nativeControls?!selectedActivity.length||selectedActivity.includes(e.activity):!activity.value||e.activity===activity.value)&&(!(faction||abroad)||!state.value||e.state===state.value)
           &&(kind!=='hospital'||!revive.value||e.revive===revive.value)
           &&(!(faction||abroad||kind==='userlist')||specials.every(flag=>!fields[flag].value||(fields[flag].value==='yes')===e.flags.has(flag)))
           &&Object.entries(range).every(([k,[min,max]])=>[min,max].every(v=>v===null)||(e[k]!==null&&(min===null||e[k]>=min)&&(max===null||e[k]<=max)));
@@ -254,7 +289,7 @@
     function stop(){listObserver?.disconnect();resize?.disconnect();sizeBody=null;rowCache=new WeakMap();cancelAnimationFrame(frame);frame=0;generation++;requested='';intel={};exactStats={};back.hidden=true;clearSort();clear();}
     function configure(){
       stop();
-      controls.hidden=!active;controls.style.display=active?'flex':'none';
+      controls.hidden=!active;controls.style.display=active?'grid':'none';
       toggle.textContent=active?(faction?'Hide member filter':'Hide '+noun+' filter'):'Filter '+noun;toggle.setAttribute('aria-expanded',String(active));
       if(!active)return;
       if(!sheet.isConnected)document.head.append(sheet);
@@ -265,7 +300,7 @@
           rowCache.delete(node);if(!node.matches('li'))for(const row of node.querySelectorAll('li'))rowCache.delete(row);
         }
         schedule();
-      });listObserver.observe(host,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['href','class','title','alt','aria-label','data-activity','data-label','data-icon','id','disabled','aria-disabled','data-ff-value','data-est-value','data-battle-stats-estimate','data-ffscouter-col-display']});
+      });listObserver.observe(host,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['href','class','title','alt','aria-label','fill','data-activity','data-label','data-icon','id','disabled','aria-disabled','data-ff-value','data-est-value','data-battle-stats-estimate','data-ffscouter-col-display']});
       schedule();
     }
     configure();

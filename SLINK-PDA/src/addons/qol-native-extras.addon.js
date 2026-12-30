@@ -120,7 +120,8 @@
       const id=a?new URL(a.href).searchParams.get('ID'):null;
       let own=null;
       try{
-        if(g.SLINK_PDA_PLUGIN_API)own=String(g.SLINK_PDA_PLUGIN_API.factionOfficerIdentity?.()||'').split(':')[1];
+        if(g.SLINK_PAGE_HOST)own=g.SLINK_PAGE_HOST.factionId;
+        else if(g.SLINK_PDA_PLUGIN_API)own=String(g.SLINK_PDA_PLUGIN_API.factionOfficerIdentity?.()||'').split(':')[1];
         else{
           const session=await g.SLINK_EXTENSION?.core.storage.get('access.session.v1',null);
           if(session?.token&&session.expiresAt>Date.now())own=session.factionId;
@@ -150,7 +151,7 @@
     if(document.querySelector('.user-info-value a[href*="/factions.php"]'))return document.querySelector('.profile-left-wrapper');
   }
   function sync(){
-    scheduled=false;if(document.hidden)return;
+    scheduled=false;if(document.hidden||g.SLINK_PAGE_HOST?.signal?.aborted)return;
     const root=findRoot();
     if(mounted?.root!==root||!mounted?.box.isConnected){mounted?.dispose();mounted=root?(kind==='company'?mountCompany(root):kind==='profile'?mountProfile(root):mountList(root)):null;}
     else mounted?.update?.();
@@ -158,8 +159,10 @@
   function schedule(){if(!scheduled&&!document.hidden){scheduled=true;requestAnimationFrame(sync);}}
   function start(){
     new MutationObserver(schedule).observe(document.querySelector('#mainContainer')||document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['aria-hidden']});
-    window.addEventListener('hashchange',schedule);document.addEventListener('visibilitychange',schedule);schedule();
-    if(kind==='profile')window.addEventListener('focus',()=>mounted?.update(true));
+    const signal=g.SLINK_PAGE_HOST?.signal;
+    signal?.addEventListener('abort',()=>mounted?.dispose(),{once:true});
+    window.addEventListener('hashchange',schedule,{signal});document.addEventListener('visibilitychange',schedule,{signal});schedule();
+    if(kind==='profile')window.addEventListener('focus',()=>mounted?.update(true),{signal});
   }
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
 })(globalThis);
