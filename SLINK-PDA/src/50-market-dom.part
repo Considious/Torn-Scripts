@@ -1145,12 +1145,18 @@ function inlineBazaars(load) {
     item=0;
     rev++;
   }
+  function isMarket(){
+    const url=new URL(location.href);
+    return /^\/itemmarket\.php$/i.test(url.pathname) ||
+      (/^\/page\.php$/i.test(url.pathname) && (url.searchParams.get('sid')?.toLowerCase()==='itemmarket' ||
+        /^#\/?itemmarket(?:\/|$)/i.test(url.hash)));
+  }
   function sync(){
     let id=Number((location.search+'&'+location.hash).match(/(?:^|[?&#/])item_?id=(\d{1,6})(?:[&#/]|$)/i)?.[1] || 0);
     const list=document.querySelector('ul[class*="sellerList"],[data-testid="seller-list"]') || document.querySelector('[class*="sellerList___"]');
     const image=list?.querySelector('img[src*="/images/items/"]');
     if(!id && image) id=Number(image.src.match(/\/images\/items\/(\d{1,6})\//)?.[1]);
-    if(!/itemmarket/i.test(location.href) || document.querySelector('[class*="_bazaar-market_"]')) return remove();
+    if(!isMarket() || document.querySelector('[class*="_bazaar-market_"]')) return remove();
     // Torn can detach the entire list between renders. Keep its request and filters
     // until we see a different item, even if a response arrives while detached.
     if(!id || !list) {
@@ -1221,32 +1227,62 @@ function inlineBazaars(load) {
           deadline=setTimeout(()=>reject(Error('timeout')),22000);
         })]);
         if(rev!==generation) return;
-        if(result.denied) { box.hidden=true; return; }
+        if(result.denied){
+          data=null;
+          rail.replaceChildren();
+          get('small').textContent='';
+          get('summary').textContent='SLINK · Bazaars';
+          status.textContent='Seller lookup unavailable · tap Refresh';
+          button.disabled=false;
+          return;
+        }
         if(!Array.isArray(result.rows)) throw Error();
         data=result;
         get('summary').textContent='SLINK · '+(data.name||image?.alt||'Item #'+id)+' · Bazaars';
         get('small').textContent='Value '+money(data.value)+'   ·   Average '+money(data.average);
         paint();
       }catch(error){
-        if(rev===generation) status.textContent=error?.message==='timeout'?'Weaver timed out · tap Refresh':data?'Refresh failed · showing previous offers':'Weaver unavailable · check Market Watch access or retry';
+        if(rev===generation) status.textContent=error?.message==='timeout'?'Weaver timed out · tap Refresh':data?'Refresh failed · showing previous offers':'Weaver unavailable · tap Refresh to retry';
       }finally{
         clearTimeout(deadline);
-        if(rev===generation) timer=setTimeout(()=>{button.disabled=false;},3000);
+        if(rev===generation && button.disabled) timer=setTimeout(()=>{button.disabled=false;},3000);
       }
     }
     button.onclick=refresh;
     button.disabled=true;
     timer=setTimeout(refresh,Math.max(250,1000-(Date.now()-lastTry)));
   }
-  return {sync,remove};
+  // The seller strip belongs to the current Item Market page, independent of watch alerts.
+  function observe(activity){
+    if(!activity||location.hostname!=='www.torn.com'||window.top!==window.self)return;
+    let scheduled;
+    const observer=new MutationObserver(schedule);
+    function schedule(){
+      if(!scheduled && activity.eligible())scheduled=setTimeout(()=>{
+        scheduled=0;
+        if(activity.eligible())sync();
+      },100);
+    }
+    function reconcile(){
+      observer.disconnect();
+      clearTimeout(scheduled);scheduled=0;
+      if(!activity.eligible()||!isMarket()){remove();return;}
+      observer.observe(document.documentElement,{childList:true,subtree:true});
+      schedule();
+    }
+    activity.subscribe(reconcile);
+    for(const type of ['hashchange','popstate','pageshow'])window.addEventListener(type,reconcile);
+    reconcile();
+  }
+  return {sync,remove,observe};
 }
 
 async function pdaInlineOffers({itemId}={}) {
   if(!Number.isSafeInteger(itemId)||itemId<1||itemId>999999) throw Error('Invalid item');
-  if(!moduleIsActive('market') || !marketSettings().enabled || marketWatchLimit()<=0) return {denied:true};
+  if(!focusedTornPage()||!onItemMarketPage())throw Error('Inactive market');
   const snapshot=marketRuntime();
   try {
-    const body=await marketWeaverJson('https://weav3r.dev/api/marketplace/'+itemId+'?limit=100',snapshot);
+    const body=await marketWeaverJson('https://weav3r.dev/api/marketplace/'+itemId+'?limit=100',snapshot,itemId);
     const rows=weaverListings(body,itemId).filter(r=>[r.sellerId,r.quantity,r.price].every(n=>Number.isSafeInteger(n)&&n>0))
       .slice(0,100).map(r=>[r.sellerId,r.sellerName.slice(0,36),r.price,r.quantity,r.updatedAt]);
     return {rows,name:String(body.item_name||body.name||'').slice(0,64),value:Number(body.market_price),average:Number(body.bazaar_average)};
@@ -1256,21 +1292,24 @@ async function pdaInlineOffers({itemId}={}) {
     dataState.caches.market=latest; writeDataState();
   }
 }
-const inlineSellers=inlineBazaars(itemId=>pdaInlineOffers({itemId}));
+let inlineOfferQueue=Promise.resolve();
+inlineBazaars(itemId=>{
+  const task=inlineOfferQueue.then(()=>pdaInlineOffers({itemId}));
+  inlineOfferQueue=task.catch(()=>{});
+  return task;
+}).observe(global.SLINK_PDA_PAGE_ACTIVITY);
 function schedulePurchaseOpportunityFormatting(delay = 200) {
-if(!onPurchaseOpportunityPage() || !marketSettings().enabled) { inlineSellers.remove(); return; }
+if(!onPurchaseOpportunityPage() || !marketSettings().enabled) return;
 if (!focusedTornPage() || !onPurchaseOpportunityPage()) return;
 if (marketPurchaseState.bazaarOneDollarTimer) return;
 marketPurchaseState.bazaarOneDollarTimer = global.SLINK_PDA_PAGE_ACTIVITY.defer(() => {
 marketPurchaseState.bazaarOneDollarTimer = null;
-if(onPurchaseOpportunityPage() && marketSettings().enabled) inlineSellers.sync();
 formatBazaarOneDollarListings();
 formatItemMarketPurchaseOpportunities();
 syncHighlightedQuickPurchaseControls();
 }, delay);
 }
 function clearMarketPurchaseFormatting() {
-inlineSellers.remove();
 if (marketPurchaseState.bazaarOneDollarTimer) global.SLINK_PDA_PAGE_ACTIVITY.cancel(marketPurchaseState.bazaarOneDollarTimer);
 if (marketPurchaseState.quickPurchaseSyncTimer) global.SLINK_PDA_PAGE_ACTIVITY.cancel(marketPurchaseState.quickPurchaseSyncTimer);
 marketPurchaseState.bazaarOneDollarTimer = null;

@@ -51,7 +51,7 @@ async function marketEnsureCatalog(runtime, force = false) {
 runtime.catalog=await pdaSharedData().catalog({key:currentApiKey(),force,maxAgeMs:86_400_000,needPrices:false});
 return runtime.catalog;
 }
-async function marketWeaverJson(url, runtime) {
+async function marketWeaverJson(url, runtime, inlineItem=0) {
 let now = Date.now();
 const prior = runtime.weaver || {};
 const events = (Array.isArray(prior.events) ? prior.events : []).map(Number).filter(at => at > now - WEAVER_RATE_WINDOW_MS && at <= now + 5_000).sort((a, b) => a - b);
@@ -61,7 +61,9 @@ if (retryAt > now && retryAt - now <= WEAVER_MIN_REQUEST_SPACING_MS + 100) {
 await new Promise(resolve => global.setTimeout(resolve, retryAt - now)); now = Date.now();
 runtime.weaver.events = runtime.weaver.events.filter(at => at > now - WEAVER_RATE_WINDOW_MS);
 } else if (retryAt > now) { const external=Number(prior.cooldownUntil)===retryAt; const kind=external?runtime.weaver.cooldownReason:'minute'; const error = new Error(kind==='daily'?'Weaver daily request allowance has been reached. Consider disabling lower-priority Bazaar watches.':kind==='minute'?'Weaver per-minute request budget is capped. Remaining items are queued for the next cycle.':'Weaver request allowance has been reached; the service did not identify the reset period. Checks will retry after the current backoff.'); error.code = kind==='daily'?'SLINK_WEAVER_DAILY_LIMIT':kind==='minute'?'SLINK_WEAVER_RATE_LIMIT':'SLINK_WEAVER_LIMIT_UNKNOWN'; error.retryAfterMs = retryAt - now; throw error; }
-if(!url.includes('/api/dollar-bazaars/')){
+const publicItem=Number.isSafeInteger(inlineItem)&&inlineItem>0&&inlineItem<=999999&&
+  url==='https://weav3r.dev/api/marketplace/'+inlineItem+'?limit=100';
+if(!publicItem&&!url.includes('/api/dollar-bazaars/')){
 if(!marketSettings().enabled)throw new Error('Market Watch checks are paused.');
 if(marketWatchLimit()<=0)throw new Error('A current Market Watch permission is required.');
 }
