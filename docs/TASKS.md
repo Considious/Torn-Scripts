@@ -1,3 +1,7 @@
+# AND-73 · 2026-12-31
+
+Launcher 0.4.318. Owner approved persistent failed release and pending notice in runtime cache only. Verify physical rollback, opt-in reporting and dismissal offline. Player settings unchanged.
+
 # AND-65 · 2026-12-31
 
 PDA 0.4.317 supports the mobile descriptor when stable builds match. Runtime cache changes approved by owner for this loader only. Confirm two-object first load, previous runtime recovery after eviction, and reuse on physical devices. Storage protocol 3 and player data unchanged.

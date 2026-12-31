@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.317
+// @version      0.4.318
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -135,7 +135,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery','settingsFailure'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.317',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.318',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -272,7 +272,7 @@ function showFailure(error){
  if(typeof globalThis.CustomEvent==='function'&&globalThis.crypto?.randomUUID){
   const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400000?value:0;
   const snapshot=()=>({
-   version:'0.4.317',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
+   version:'0.4.318',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
     4*Number(!!diagnostic.outstandingOperationUnresolved)+8*Number(!!diagnostic.nativeBridgeAvailable)+
     16*Number(manifest)+32*Number(!!diagnostic.cachedRuntimeRecoveryAttempted)+
     64*Number(!!diagnostic.fallbackOrRetryAttempted)+128*Number(!!diagnostic.storageLockWaitMs),
@@ -1052,10 +1052,11 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.317';
+const DIST_LAUNCHER_VERSION='0.4.318';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
+let visibilityEpoch=0;
 let pageSuspended=false, deferredStart=false, deferredForce=false, foregroundWait, signalForeground, eventTabState;
 let distributionFetchBlocked=false;
 function launcherVisible(){
@@ -1087,6 +1088,7 @@ function distStart(){
    observeStartupCapability('foreground');
    watchStartupReadiness();
   }
+  if(wasVisible&&!visible)visibilityEpoch++;
   wasVisible=visible;
   return resumeLauncher();
  };
@@ -1566,7 +1568,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.317',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.318',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
 if(bootstrap.storageBackend==='read-only'&&!e.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT')){
  throw Object.assign(Error('Connect to download the SLINK recovery update.'),{startupPhase:'bootstrap',code:'SLINK_RECOVERY_UPDATE_REQUIRED'});
 }
@@ -1577,6 +1579,7 @@ await waitForForeground();collectBootstrap.recoveryActive=false;const t='globalT
 }\n})();`),await startupPhase('bridge-evaluate',()=>async function(source){'function'==typeof globalThis.PDA_evaluateJavascript?await globalThis.PDA_evaluateJavascript(source):await executeBrowserSource(source)}(sources.join('\n;\n')),8000),await startupPhase('runtime-readiness',()=>waitUntilReady(),20000);startupMark('ready');}
 let startupPhaseName='idle';
 async function startupPhase(name,run,timeoutMs){
+ const epoch=typeof visibilityEpoch==='number'?visibilityEpoch:0;
  startupPhaseName=name;const started=Date.now();let timer,unresolved=true;
  const operation=Promise.resolve().then(run);
  operation.then(()=>{unresolved=false;},()=>{unresolved=false;});
@@ -1589,6 +1592,8 @@ async function startupPhase(name,run,timeoutMs){
   if(queued)status.cancelQueued?.();
  },timeoutMs);})]);}
  catch(error){
+  if((name==='bridge-evaluate'&&error.name==='SyntaxError'||name==='runtime-readiness'&&!clearStartupFailureIfReady())&&launcherVisible()&&epoch===visibilityEpoch)
+   error.confirmedRuntimeDefect=true;
   error.startupPhase=name;error.code=error.code||'SLINK_STARTUP_'+name.toUpperCase().replace(/-/g,'_')+'_FAILED';
   const previous=globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__||{},status=name==='bootstrap'?collectBootstrap.status:null;
   const bridgeAvailable=!!nativeStorage();
@@ -1631,6 +1636,76 @@ const browserRuntimeCache='slink-pda-working-runtimes-v2';
 let workingCacheOpen;
 const workingCache=()=>workingCacheOpen||=globalThis.caches.open(browserRuntimeCache);
 const releasePattern=/^sha256-[a-f0-9]{64}$/;
+const noticeUrl=compiledManifestUrl+'?slink-recovery=1';
+async function readNotice(cache){
+ const stored=await cache.match(noticeUrl);
+ if(!stored)return null;
+ try{
+  const {failed,target,reason,at,pending}=JSON.parse(await stored.text());
+  if(typeof target==='string'&&releasePattern.test(target)&&typeof failed==='string'&&releasePattern.test(failed)&&['syntax','timeout','cache','download'].includes(reason)&&Number.isSafeInteger(at))
+   return {failed,target,reason,at,pending:pending===true};
+ }catch{}
+ return null;
+}
+async function saveNotice(event,clear=false){
+ await cacheOperation(async()=>{
+  const cache=await workingCache();
+  const write=async()=>{
+   if(clear){
+    const prior=await readNotice(cache);
+    if(prior?.at!==event.at||prior.failed!==event.failed)return;
+   }
+   await cache.put(noticeUrl,new Response(JSON.stringify({...event,pending:!clear})));
+  };
+  const locks=globalThis.navigator?.locks;
+  if(locks?.request)await locks.request('slink-pda-runtime-cache-v1',write);else await write();
+ });
+}
+function offerRecovery(event,bundle,index){
+ const restored=runtimeIdentity(bundle.manifest);
+ if(!event?.pending||event.target!==restored||restored===event.failed||!releasePattern.test(restored)||document.getElementById('slink-recovery-notice'))return;
+ const ua=globalThis.navigator?.userAgent||'';
+ const report=JSON.stringify({platform:'pda',reason:event.reason,failed:event.failed,restored,host:DIST_LAUNCHER_VERSION,
+  at:event.at,readyAt:Date.now(),engine:Number(/Chrome\/(\d{1,4})/.exec(ua)?.[1]||0),previous:!!index.previous,os:Number(/Android (\d{1,3})/.exec(ua)?.[1]||0)},null,2);
+ const card=document.createElement('section');
+ card.id='slink-recovery-notice';card.setAttribute('role','dialog');card.setAttribute('aria-label','SLINK recovered');
+ card.style.cssText='position:fixed;bottom:12px;left:3%;width:94%;max-width:420px;box-sizing:border-box;max-height:80vh;overflow:auto;background:#111820;color:white;border:1px solid #21c8de;padding:14px;border-radius:10px;z-index:2147483647;font:15px/1.4 sans-serif';
+ function add(tag,text){
+  const el=document.createElement(tag);el.textContent=text;card.appendChild(el);return el;
+ }
+ function action(label,fn){
+  const el=add('button',label);el.type='button';el.style.cssText='padding:10px;margin:4px;color:white;background:#16435a;border:1px solid #21c8de;border-radius:6px';
+  el.addEventListener('click',e=>{if(e.isTrusted)fn();});return el;
+ }
+ add('div','SLINK recovered. Version '+event.failed.slice(7,17)+' failed. Returned to the last working version '+restored.slice(7,17)+'.');
+ const status=add('div','Share diagnostics with SLINK for review? No account details, keys or page content are included.');
+ const close=action('Dismiss',()=>{card.remove();void saveNotice(event,true);});
+ const review=action('Review report',()=>{
+  review.remove();
+  const preview=add('pre',report);preview.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;color:white';
+  action('Copy report',async()=>{
+   try{await navigator.clipboard.writeText(report);status.textContent='Copied.';}catch{status.textContent='Select the report to copy it.';}
+  });
+  const send=action('Send report',async()=>{
+   if(send.disabled)return;
+   send.disabled=close.disabled=true;
+   status.textContent='Sending…';
+   try{
+    const result=await boundStartup((async()=>{
+     const response=await fetch('https://slinkcontributionworker.richard-johnson554.workers.dev/api/runtime-recovery/v1',{
+      method:'POST',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',headers:{'Content-Type':'application/json'},body:report});
+     if(response.status!==201)throw Error();
+     return (await response.json()).receipt;
+    })(),12000);
+    if(typeof result!=='string'||!/^[a-f0-9]{16}$/.test(result))throw Error();
+    status.textContent='Sent for review · '+result;send.remove();close.textContent='Done';
+    void saveNotice(event,true);
+   }catch{status.textContent='Delivery unconfirmed. Retry or copy the report.';send.disabled=false;}
+   finally{close.disabled=false;}
+  });
+ });
+ document.body.appendChild(card);
+}
 async function readRuntimeIndex(cache){
  const response=await cache.match(runtimeIndexUrl);
  if(!response)return {};
@@ -1765,9 +1840,16 @@ function loadRuntime(force=false){
  w=(async()=>{
   globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={startupAttemptId,launcherVersion:DIST_LAUNCHER_VERSION,distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',startupPhase:'cache-read'};
   const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
+  let notice=await cacheOperation(async()=>readNotice(await workingCache()));
+  const quarantine=notice&&['syntax','timeout'].includes(notice.reason);
+  if(quarantine)sessionSet(rejectedRevision,notice.failed);
   const recovering=Boolean(retryBundle);
   let cached=retryBundle||await findWorkingRuntime(index);
-  if(!force&&runtimeIdentity(cached?.manifest)===sessionGet(rejectedRevision))cached=null;
+  const rejected=quarantine?notice.failed:sessionGet(rejectedRevision);
+  if(!force&&rejected&&runtimeIdentity(cached?.manifest)===rejected){
+   cached=index.previous&&index.previous!==cached.manifest.releaseId?await cacheOperation(async()=>readWorkingRuntime(await workingCache(),index.previous),2000):null;
+   if(runtimeIdentity(cached?.manifest)===rejected)cached=null;
+  }
   let staged;
   try{
    const hint=JSON.parse(sessionGet(updateHint));
@@ -1775,7 +1857,7 @@ function loadRuntime(force=false){
   }catch{}
   const retry=sessionGet(g);
   const cacheCheck=cached?'verified':cacheUnavailable?'browser-cache-unavailable':index.active?'verification-failed':'unavailable';
-  let selected=cached,downloadError;
+  let selected=cached,downloadError,attempted;
   if(retry)sessionSet(g,'');
   // Older runtimes can write browser settings outside the launcher bridge.
   // Refresh them once, retaining their offline path for healthy native reads.
@@ -1785,7 +1867,8 @@ function loadRuntime(force=false){
    try{
     await waitForForeground();
     const manifest=!force&&staged||await readSourceManifest();
-    if(!force&&runtimeIdentity(manifest)===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
+    if(!force&&runtimeIdentity(manifest)===rejected)throw Error('The current SLINK release did not start on the last attempt.');
+    attempted=runtimeIdentity(manifest);
     selected=alreadyLoaded(manifest,cached)?cached:await fetchBundle(manifest,cached);
    }catch(error){
     if(error.code==='SLINK_STARTUP_DEFERRED'||!launcherVisible()){
@@ -1807,7 +1890,11 @@ function loadRuntime(force=false){
    }
    else if(cached&&runtimeIdentity(cached.manifest)!==runtimeIdentity(selected.manifest)){sessionSet(updateHint,'');sessionSet(updateCheck,String(Date.now()));}
    if(downloadError)distRecovery(downloadError,cached,cacheCheck,'failed',error);
-   if(cached&&runtimeIdentity(cached.manifest)!==runtimeIdentity(selected.manifest)&&error.confirmedRuntimeDefect===true){
+   if(error.confirmedRuntimeDefect===true&&cached===selected&&index.previous&&index.active===selected.manifest.releaseId&&!retry){
+    cached=await cacheOperation(async()=>readWorkingRuntime(await workingCache(),index.previous),2000);
+   }
+   if(cached&&runtimeIdentity(cached.manifest)!==runtimeIdentity(selected.manifest)&&error.confirmedRuntimeDefect===true&&!retry){
+    await saveNotice({failed:runtimeIdentity(selected.manifest),target:runtimeIdentity(cached.manifest),reason:error.startupPhase==='bridge-evaluate'?'syntax':'timeout',at:Date.now()});
     sessionSet(rejectedRevision,runtimeIdentity(selected.manifest));sessionSet(updateHint,'');sessionSet(g,'1');
     if(sessionGet(g)==='1'){globalThis.location.reload();return;}
    }
@@ -1816,6 +1903,18 @@ function loadRuntime(force=false){
   retryBundle=null;
   sessionSet(updateHint,'');
   if(force&&runtimeIdentity(selected.manifest)===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
+  if(force&&notice?.failed===runtimeIdentity(selected.manifest)){
+   await cacheOperation(async()=>(await workingCache()).delete(noticeUrl));
+   notice=null;
+  }
+  if(selected===cached){
+   const failed=downloadError&&attempted||index.previous&&index.previous===cached.manifest.releaseId&&index.active;
+   if(failed&&failed!==runtimeIdentity(cached.manifest)&&failed!==notice?.failed&&!quarantine){
+    notice={failed,target:runtimeIdentity(cached.manifest),reason:downloadError?'download':'cache',at:Date.now(),pending:true};
+    await saveNotice(notice);
+   }
+   try{offerRecovery(notice,cached,index);}catch{}
+  }
   if(downloadError){distRecovery(downloadError,cached,cacheCheck,'succeeded');return;}
   if(recovering||selected!==cached){
    sessionSet(updateCheck,String(Date.now()));

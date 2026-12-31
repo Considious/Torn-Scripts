@@ -148,3 +148,43 @@ test('warm startup checks for updates after execution and activates staged bytes
   assert.deepEqual(revisited.requests,[]);
   assert(revisited.executions[0].includes(second.manifest.revision));
 });
+
+test('failed candidate is quarantined across sessions and restored version offers opt-in diagnostics',async()=>{
+  const cacheRecords=new Map();await startLauncher(first,{cacheRecords});
+  let reloads=0;
+  await runUpdate(second,{cacheRecords,onEvaluate:()=>{throw new SyntaxError('private exception text');},onReload:()=>reloads++});
+  assert.equal(reloads,1);
+  const tab=await startLauncher(second,{cacheRecords,session:session(),failManifest:true});
+  assert.equal(tab.executions.length,1);
+  assert.equal(tab.session.get(sessionKey+':rejected'),second.manifest.revision);
+  const card=tab.context.document.getElementById('slink-recovery-notice');
+  assert.ok(card);
+  let sent;
+  tab.context.fetch=async(url,options)=>{sent=JSON.parse(options.body);return Response.json({receipt:'0123456789abcdef'},{status:201});};
+  const click=label=>card.children.find(el=>el.textContent===label).click({isTrusted:true});
+  click('Review report');
+  assert.equal(sent,undefined);
+  click('Send report');
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal(sent.failed,second.manifest.revision);
+  assert.equal(sent.restored,first.manifest.revision);
+  assert.doesNotMatch(JSON.stringify(sent),/private exception/);
+  const next=await startLauncher(second,{cacheRecords,session:session(),failManifest:true});
+  assert.ok(!next.context.document.getElementById('slink-recovery-notice'));
+  assert.equal(next.session.get(sessionKey+':rejected'),second.manifest.revision);
+});
+
+test('previously active code can fail on a later launch and recover offline without looping',async()=>{
+  const cacheRecords=new Map();await startLauncher(first,{cacheRecords});
+  await runUpdate(second,{cacheRecords});
+  let reloads=0;
+  const sessionState=session();
+  const options={cacheRecords,session:sessionState,failManifest:true,onReload:()=>reloads++};
+  await startLauncher(second,{...options,onEvaluate:()=>{throw new SyntaxError();}});
+  assert.equal(reloads,1);
+  const recovered=await startLauncher(second,options);
+  assert.equal(recovered.executions.length,1);
+  assert.ok(!recovered.executions[0].includes('/* candidate */'));
+  assert.ok(recovered.context.document.getElementById('slink-recovery-notice'));
+  assert.equal(reloads,1);
+});

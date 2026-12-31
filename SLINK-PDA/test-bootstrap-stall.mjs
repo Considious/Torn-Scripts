@@ -252,7 +252,7 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  let now=100_000,timerId=0,evaluateCalls=0,bundleSource;
  let bootstrapCalls=0;
  const context=vm.createContext({waitForForeground(){},compiledManifestUrl:'https://assets.test/pda/manifest.json',
-  a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
+  visibilityEpoch:0,launcherVisible:()=>true,a:'host',o:'error',r:'',compiledManifestUrl:'https://assets.test/pda/manifest.json',URL,document,
   console:{error(){}},startupMark(){},collectBootstrap:async()=>{bootstrapCalls++;return {};},nativeStorage:()=>null,
   Date:class extends Date{static now(){return now;}},
   setTimeout(callback,delay){
@@ -277,6 +277,7 @@ console.log('Native bridge calls serialize across WebViews sharing Web Locks.');
  lab.addEventListener('slink:lab:report:1',e=>{packet=e.detail;});
  const start=context.executeBundle(bundle).catch(error=>{
   assert.equal(error.code,'SLINK_STARTUP_RUNTIME_READINESS_FAILED');
+  assert.equal(error.confirmedRuntimeDefect,true);
   context.showFailure(error);
  });
  await timerReady.promise;
