@@ -1,3 +1,7 @@
+# CORE-03 · 2026-12-31 · Device verification pending
+
+Company, Racing, Museums, Abroad Stocks, Travel Safety, Events, Money & Property, Faction Officers and chat highlights now share their models across the extension, PDA and Android. The same fixtures run against all three copies. Host adapters retain mobile markup, account storage, request transport and lifecycle hooks. PDA revision 3920aa1282807. 171 tests passed. Check pause/resume, racing nickname edits and zero-minute travel warnings with existing settings. Launcher and storage unchanged.
+
 # PDA Test Lab integration
 
 Main from 3b7d8fc, launcher 0.4.312. Optional startup panel integration only. Existing storage code and runtime revision unchanged. Distribution, bootstrap, storage-startup and ACK checks passed. Verify the published launcher and a paired submission on a phone.

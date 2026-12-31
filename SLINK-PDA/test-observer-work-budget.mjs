@@ -9,6 +9,7 @@ const context={document,console,URL,CustomEvent:class{},MutationObserver:class{c
  SLINK_PDA_PAGE_ACTIVITY:activity,SLINK_CHAT_FF:{mount:()=>({sync(){}})},dispatchEvent(){},addEventListener(name,fn){listeners.set(name,fn);},location:{pathname:'/page.php'},setInterval(){},
  SLINK_PDA_PLUGIN_API:{settings:()=>settings,register:plugin=>plugin.start(),hasScope:()=>false,root:()=>null,cache:()=>({}),chatFairFight:async()=>[]}};
 context.globalThis=context;
+vm.runInNewContext(fs.readFileSync(new URL('./src/00-chat-highlights.part',import.meta.url),'utf8'),context);
 const chat=fs.readFileSync(new URL('./src/addons/chat.addon.js',import.meta.url),'utf8');
 vm.runInNewContext(chat.slice(chat.indexOf('(function registerSlinkPdaChat')),context);
 const irrelevant={target:{nodeType:1,closest:()=>null},addedNodes:[]};
@@ -21,6 +22,7 @@ const message={dataset:{},isConnected:true,matches:()=>false,querySelectorAll(){
 observers[0].fn([{target:{nodeType:1,closest:()=>message},addedNodes:[]}]);assert.equal(timers.size,1);
 for(const [id,fn]of timers){timers.delete(id);fn();}assert.equal(queries,1,'Changed message still receives a highlight pass');
 observers.length=0;listeners.clear();timers.clear();
+vm.runInNewContext(fs.readFileSync(new URL('./src/addons/events-model.js',import.meta.url),'utf8'),context);
 vm.runInNewContext(fs.readFileSync(new URL('./src/addons/events.addon.js',import.meta.url),'utf8'),context);
 assert.equal(observers[0].connected,false,'Basket observer must not watch attacks or other non-Items pages');
 context.location.pathname='/item.php';listeners.get('popstate')();assert.equal(observers[0].connected,true);

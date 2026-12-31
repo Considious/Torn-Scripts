@@ -1,0 +1,55 @@
+(function installChatHighlights(global){
+  'use strict';
+  const COLORS = Object.freeze([
+    ['yellow','#ffe066','#241f00'],['orange','#ff9f43','#2b1300'],['red','#ff6b6b','#2a0000'],
+    ['pink','#ff85c2','#2a0016'],['purple','#c792ea','#170025'],['blue','#74c0fc','#001c2e'],
+    ['cyan','#66d9e8','#002126'],['green','#8ce99a','#002607'],['lime','#c0eb75','#172500'],['white','#f1f3f5','#111']
+  ]);
+  const MESSAGE_SELECTOR = '[class*="message___"], [class*="messageContent___"], [class*="messageText___"], .msg';
+  function normalized(value) {
+    const rows = Array.isArray(value?.highlights) ? value.highlights : [];
+    return { highlights:rows.map((row,index)=>({
+      id:String(row?.id || `term-${Date.now()}-${index}`),
+      term:String(row?.term || '').trim().slice(0,80),
+      color:COLORS.some(([id])=>id===row?.color) ? row.color : 'yellow',
+      enabled:row?.enabled !== false
+    })).filter(row=>row.term) };
+  }
+  function color(id) { return COLORS.find(([key])=>key===id) || COLORS[0]; }
+  function regexEscape(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&'); }
+  function clearHighlights() {
+    const root=document.getElementById('chatRoot');if(!root)return;
+    root.querySelectorAll('mark[data-slink-chat-highlight]').forEach(mark => mark.replaceWith(document.createTextNode(mark.textContent || '')));
+    root.querySelectorAll(MESSAGE_SELECTOR).forEach(node => { delete node.dataset.slinkChatHighlighted; node.normalize(); });
+  }
+  function highlightNode(container,settings) {
+    if (!(container instanceof Element) || container.dataset.slinkChatHighlighted === 'true') return;
+    const active = settings.highlights.filter(row=>row.enabled && row.term);
+    if (!active.length) { container.dataset.slinkChatHighlighted='true'; return; }
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        if (!node.nodeValue?.trim() || node.parentElement?.closest('a,button,textarea,input,mark,[contenteditable="true"],style,script')) return NodeFilter.FILTER_REJECT;
+        return active.some(row=>new RegExp(regexEscape(row.term),'i').test(node.nodeValue)) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+      }
+    });
+    const nodes=[]; while(walker.nextNode()) nodes.push(walker.currentNode);
+    for(const node of nodes) {
+      const pattern = new RegExp(active.map(row=>`(${regexEscape(row.term)})`).join('|'),'gi');
+      const fragment=document.createDocumentFragment(); let last=0;
+      let found;
+      pattern.lastIndex=0;
+      while((found=pattern.exec(node.nodeValue))!==null){
+        if(found.index>last) fragment.append(document.createTextNode(node.nodeValue.slice(last,found.index)));
+        const row=active.find(candidate=>candidate.term.toLowerCase()===found[0].toLowerCase()) || active.find(candidate=>new RegExp(regexEscape(candidate.term),'i').test(found[0]));
+        const [,background,foreground]=color(row?.color);
+        const mark=document.createElement('mark'); mark.dataset.slinkChatHighlight='true'; mark.textContent=found[0]; mark.style.cssText=`background:${background};color:${foreground};padding:0 2px;border-radius:3px;font-weight:800`;
+        fragment.append(mark); last=found.index+found[0].length;
+        if(found[0].length===0) pattern.lastIndex++;
+      }
+      if(last<node.nodeValue.length) fragment.append(document.createTextNode(node.nodeValue.slice(last)));
+      node.replaceWith(fragment);
+    }
+    container.dataset.slinkChatHighlighted='true';
+  }
+  global.SLINK_CHAT_HIGHLIGHTS=Object.freeze({COLORS,MESSAGE_SELECTOR,normalized,color,clearHighlights,highlightNode});
+})(globalThis);

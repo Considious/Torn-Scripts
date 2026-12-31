@@ -3,7 +3,7 @@ import fs from 'node:fs';
 
 const coreSource = fs.readFileSync(new URL('./src/00-runtime-core.part', import.meta.url), 'utf8');
 const qualitySource = fs.readFileSync(new URL('./src/20-quality-of-life.part', import.meta.url), 'utf8');
-const source = coreSource + '\n' + qualitySource;
+const source = ['abroad-stocks','company','museum'].map(name=>fs.readFileSync(new URL('./src/00-'+name+'.part',import.meta.url),'utf8')).join('\n') + coreSource + '\n' + qualitySource;
 
 assert(source.includes('/api/public/v1/restocking-soon'), 'Abroad Stocks must use the provider forecast endpoint for published restock estimates.');
 assert(source.includes('estimatedRestockMinutes'), 'Abroad Stocks must normalize provider restock estimates.');

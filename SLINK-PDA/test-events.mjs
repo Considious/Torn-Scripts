@@ -29,6 +29,7 @@ const context = {
   }
 };
 context.globalThis = context;
+vm.runInNewContext(await readFile(new URL('./src/addons/events-model.js', import.meta.url), 'utf8'), context);
 vm.runInNewContext(await readFile(new URL('./src/addons/events.addon.js', import.meta.url), 'utf8'), context);
 assert.equal(plugin.id, 'events');
 assert.equal(plugin.scope, 'slink.qol.events');

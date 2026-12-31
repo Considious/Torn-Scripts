@@ -109,17 +109,11 @@ if (!shouldRenderPdaModule('racing')) return;
 const root = moduleRoot('racing');
 if (!root) return;
 if(dataState.settings.monitoring.racing===false){root.innerHTML=moduleMessage('Racing is paused. Resume it in Access.');return;}
-const settings = racingSettings();
-const definitions = racingBuildsForView(settings.view, settings);
-const completed = RACING_RECOMMENDED_BUILDS.filter(definition => settings.builds[definition.id].completed).length;
+const {settings,visible:definitions,completed}=globalThis.SLINK_RACING.panel(racingSettings());
 root.innerHTML = `<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Class A Racing Build Guide</h2><span class="muted">Build progress and nicknames stay on this device.</span></div><span class="badge ${completed === RACING_RECOMMENDED_BUILDS.length ? 'ready' : ''}">${completed}/${RACING_RECOMMENDED_BUILDS.length}</span></div>
 <div class="racing-toolbar"><div class="racing-filters" role="tablist" aria-label="Racing build status">${['needed','completed','all'].map(view => `<button type="button" data-racing-view="${view}" aria-selected="${String(settings.view === view)}">${view[0].toUpperCase() + view.slice(1)}</button>`).join('')}</div><span class="muted">${completed} builds complete</span></div>
 <div class="racing-assistant" data-racing-assistant></div>
-<div class="racing-list">${definitions.length ? definitions.map(definition => {
-const buildState = settings.builds[definition.id];
-const suggested = suggestRacingNickname(definition.tracks).value;
-const effective = effectiveRacingNickname(definition, settings);
-const validation = validateRacingNickname(effective);
+<div class="racing-list">${definitions.length ? definitions.map(({definition,buildState,suggested,effective,validation}) => {
 return `<article class="racing-card" data-racing-build="${escapeHtml(definition.id)}" data-completed="${String(buildState.completed)}">
 <header><div><h3>${escapeHtml(definition.car)}</h3><span>Class ${escapeHtml(definition.class)} · ${escapeHtml(definition.tracks.join(', '))}</span></div><span class="badge ${buildState.completed ? 'ready' : ''}">${buildState.completed ? 'COMPLETE' : 'NEEDED'}</span></header>
 <div class="racing-specs"><div><small>Turbo</small><strong>${escapeHtml(definition.build.turbo)}</strong></div><div><small>Transmission</small><strong>${escapeHtml(definition.build.transmission)}</strong></div><div><small>Gearbox</small><strong>${escapeHtml(definition.build.gearbox)}</strong></div><div><small>Tires</small><strong>${escapeHtml(definition.build.tires)}</strong></div></div>
@@ -132,21 +126,6 @@ renderRacingAssistant();
 const travelSafetyBypass = new WeakSet();
 const travelSafetyPending = new WeakSet();
 let travelSafetyModal = null;
-function travelSafetyFindTime(button) {
-let node = button?.parentElement || null;
-for (let depth = 0; node && depth < 9; depth += 1, node = node.parentElement) {
-const buttons = [...node.querySelectorAll('button[aria-label^="Travel to "]')];
-if (buttons.length !== 1 || buttons[0] !== button) continue;
-const times = [...node.querySelectorAll('time')].filter(time => travelSafetyParseDurationMs(time.getAttribute('datetime') || time.textContent) > 0);
-if (times.length) return times[0];
-}
-return null;
-}
-function travelSafetyOneWayMs(button) {
-const time = travelSafetyFindTime(button);
-if (!time) return 0;
-return travelSafetyParseDurationMs(time.getAttribute('datetime') || time.querySelector('[class*="srOnly"]')?.textContent || time.textContent);
-}
 function renderCompany() {
 if (!shouldRenderPdaModule('company')) return;
 const panel = moduleRoot('company');
@@ -179,8 +158,7 @@ root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-
 '<p>No company information is cached yet.</p><button type="button" data-action="refresh-company" ' + (current.busy ? 'disabled' : '') + '>' + (current.busy ? 'Checking…' : 'Refresh company') + '</button></article></div>';
 return;
 }
-const selfPenalty = snapshot.self?.addictionPenalty;
-const ranked = snapshot.director ? rankCompanyTrainCandidates(snapshot.employees) : [];
+const {selfPenalty,ranked} = globalThis.SLINK_COMPANY.panel(snapshot);
 root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-head"><div><h2>' + escapeHtml(snapshot.company.name || 'Current company') + '</h2><span class="muted">' + escapeHtml(snapshot.company.position || 'Employee') + ' · ' + (snapshot.company.rating ? snapshot.company.rating + '★' : 'rating unavailable') + '</span></div><button type="button" data-action="refresh-company" ' + (current.busy ? 'disabled' : '') + '>' + (current.busy ? 'Checking…' : 'Refresh') + '</button></div>' +
 (current.error ? moduleMessage(current.error, 'error') : '') + (current.notice ? moduleMessage(current.notice, 'ready') : '') +
 '<div class="stats company-stats"><div class="stat"><strong>' + (snapshot.company.jobPoints === null ? 'Unavailable' : number(snapshot.company.jobPoints)) + '</strong><span>Job points</span></div><div class="stat"><strong>' + number(snapshot.company.daysInCompany) + '</strong><span>Days in company</span></div><div class="stat"><strong>' + (selfPenalty === null ? 'Unavailable' : '-' + number(selfPenalty)) + '</strong><span>Your addiction penalty</span></div><div class="stat"><strong>' + relativeTime(current.data?.fetchedAt) + '</strong><span>Updated</span></div></div>' +
@@ -196,7 +174,7 @@ if(dataState.settings.monitoring.company===false)return moduleState.company.data
 const current = moduleState.company;
 if (current.busy) return current.data;
 const cached = dataState.caches.company;
-const ttl = companySettings().refreshMinutes * 60_000;
+const ttl = globalThis.SLINK_COMPANY.refreshMs(companySettings());
 if (!force && cached?.fetchedAt && Date.now() - Number(cached.fetchedAt) < ttl) {
 current.data = cached;
 renderCompany();
@@ -269,7 +247,7 @@ if(dataState.settings.monitoring.museums===false){root.innerHTML=moduleMessage('
 if(!hasScope(MUSEUM_SCOPE)){root.innerHTML=lockedModule(MUSEUM_SCOPE,'Museums');return}
 const current=moduleState.museums,status=current.data;
 if(!status?.sets?.length){root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Museum Sets</h2><span class="muted">Compare your inventory with every Museum exchange set.</span></div><button type="button" data-action="refresh-museums">'+(current.busy?'Checking…':'Refresh inventory')+'</button></div>'+(current.error?moduleMessage(current.error,'error'):'')+'<p>Refresh to load your inventory and Torn item catalog.</p></article></div>';return}
-root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Museum Sets</h2><span class="muted">'+status.summary.completed+'/'+status.summary.total+' complete · '+number(status.summary.redeemablePoints)+' redeemable points</span></div><button type="button" data-action="refresh-museums">'+(current.busy?'Checking…':'Refresh')+'</button></div>'+(current.error?moduleMessage(current.error,'error'):'')+(current.notice?moduleMessage(current.notice,'ready'):'')+'<p>Updated '+relativeTime(status.fetchedAt)+'. Torn inventory data is cached for one hour.</p></article>'+status.sets.map(set=>'<article class="card full museum-set"><details '+(set.complete?'':'open')+'><summary><strong>'+(set.complete?'Complete':'Needs items')+' · '+escapeHtml(set.name)+'</strong><span>'+number(set.points)+' points</span></summary><div class="museum-set-toolbar"><span class="muted">'+number(set.completeSets)+' complete set'+(set.completeSets===1?'':'s')+' in inventory</span>'+'</div><div class="museum-list">'+set.items.map(item=>'<article class="museum-item"><div class="museum-item-main"><strong>'+escapeHtml(item.name)+'</strong><div class="museum-item-stats"><span>Owned <b>'+number(item.owned)+'</b> / '+number(item.required)+'</span>'+(item.needed?'<span>Need <b>'+number(item.needed)+'</b></span>':'<span class="ready-text">Complete</span>')+(item.marketPrice?'<span>Market <b>$'+number(item.marketPrice)+'</b></span>':'')+'</div></div>'+(item.needed&&item.itemId?'<div class="museum-watch-controls"><label><span>Alert below price</span><input type="number" min="1" step="1" inputmode="numeric" aria-label="Alert price for '+escapeHtml(item.name)+'" data-museum-price="'+item.itemId+'" value="'+Math.max(1,item.marketPrice)+'"></label><button type="button" data-action="museum-add-market" '+(marketWatchLimit()>0?'':'disabled title="Market Watch permission required"')+' data-museum-item="'+item.itemId+'">Add to Market Watch</button></div>':'')+'</article>').join('')+'</div></details></article>').join('')+'</div>'
+root.innerHTML='<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Museum Sets</h2><span class="muted">'+status.summary.completed+'/'+status.summary.total+' complete · '+number(status.summary.redeemablePoints)+' redeemable points</span></div><button type="button" data-action="refresh-museums">'+(current.busy?'Checking…':'Refresh')+'</button></div>'+(current.error?moduleMessage(current.error,'error'):'')+(current.notice?moduleMessage(current.notice,'ready'):'')+'<p>Updated '+relativeTime(status.fetchedAt)+'. Torn inventory data is cached for one hour.</p></article>'+globalThis.SLINK_MUSEUM.panel(status).map(set=>'<article class="card full museum-set"><details '+(set.complete?'':'open')+'><summary><strong>'+set.label+' · '+escapeHtml(set.name)+'</strong><span>'+number(set.points)+' points</span></summary><div class="museum-set-toolbar"><span class="muted">'+number(set.completeSets)+' complete set'+(set.completeSets===1?'':'s')+' in inventory</span>'+'</div><div class="museum-list">'+set.items.map(item=>'<article class="museum-item"><div class="museum-item-main"><strong>'+escapeHtml(item.name)+'</strong><div class="museum-item-stats"><span>Owned <b>'+number(item.owned)+'</b> / '+number(item.required)+'</span>'+(item.needed?'<span>Need <b>'+number(item.needed)+'</b></span>':'<span class="ready-text">Complete</span>')+(item.marketPrice?'<span>Market <b>$'+number(item.marketPrice)+'</b></span>':'')+'</div></div>'+(item.canWatch?'<div class="museum-watch-controls"><label><span>Alert below price</span><input type="number" min="1" step="1" inputmode="numeric" aria-label="Alert price for '+escapeHtml(item.name)+'" data-museum-price="'+item.itemId+'" value="'+Math.max(1,item.marketPrice)+'"></label><button type="button" data-action="museum-add-market" '+(marketWatchLimit()>0?'':'disabled title="Market Watch permission required"')+' data-museum-item="'+item.itemId+'">Add to Market Watch</button></div>':'')+'</article>').join('')+'</div></details></article>').join('')+'</div>'
 }
 async function refreshMuseums(force=false){
 if(dataState.settings.monitoring.museums===false)return moduleState.museums.data;
@@ -282,7 +260,7 @@ await ensurePermissionSession(false);if(!hasScope(MUSEUM_SCOPE))throw new Error(
 if(dataState.settings.monitoring.museums===false)return current.data;
 const runtime=marketRuntime(),catalog=await marketEnsureCatalog(runtime,false),inventoryRows=[];const wanted=new Set(MUSEUM_SETS.flatMap(set=>set.items).map(item=>museumKey(museumName(item.name))));const categories=[...new Set((catalog.items||[]).filter(item=>wanted.has(museumKey(museumName(item.name)))).map(item=>String(item.type||'')).filter(Boolean))];if(!categories.length)throw new Error('The item catalog has no Museum inventory categories. Refresh the item catalog before retrying.');for(const category of categories){let offset=0;
 for(let page=0;page<20;page++){const body=await runMonitoredPdaRequest('museums',tornJson,'/v2/user/inventory?cat='+encodeURIComponent(category)+'&limit=250&offset='+offset,'SLINK PDA Museum assistant'),rows=Array.isArray(body?.inventory?.items)?body.inventory.items:[];inventoryRows.push(...rows);const total=Math.max(0,Number(body?._metadata?.total)||0);if(rows.length<250||(total&&offset+rows.length>=total))break;offset+=rows.length}}
-const status=museumBuildStatus(inventoryRows,catalog.items||[]);current.data=dataState.caches.museums={fetchedAt:Date.now(),...status};dataState.caches.market=runtime;writeDataState();return current.data
+const status=globalThis.SLINK_MUSEUM.buildStatus({items:inventoryRows},catalog.items||[]);current.data=dataState.caches.museums={fetchedAt:Date.now(),...status};dataState.caches.market=runtime;writeDataState();return current.data
 }catch(error){current.error=errorMessage(error);throw error}finally{current.busy=false;renderMuseums()}
 }
 function renderTravelSafety() {
@@ -293,7 +271,7 @@ const allowed = true;
 root.innerHTML = '<div class="grid"><article class="card wide"><div class="card-head"><div><h2>Organized Crime Travel Safety</h2><span class="muted">Uses Torn’s displayed flight time and your current OC ready time.</span></div><span class="badge ' + (allowed ? 'ready' : '') + '">' + (allowed ? 'ACTIVE' : 'LOCKED') + '</span></div>' +
 (current.error ? '<div class="error">' + escapeHtml(current.error) + '</div>' : '') +
 '<p>Round trips use the displayed one-way duration twice, plus a 10% return buffer. Unsafe Travel clicks open a warning but can still be deliberately overridden.</p>' +
-(current.crime ? '<p><strong>Current organized crime ready:</strong> ' + escapeHtml(travelSafetyFormatTct(current.crime.readyAt)) + '</p>' : '<p class="muted">No upcoming organized crime is currently cached.</p>') +
+'<p>'+escapeHtml(globalThis.SLINK_TRAVEL_SAFETY.crimeLabel(current.crime))+'</p>' +
 '<button type="button" data-action="refresh-travel-safety" ' + (!allowed || current.busy ? 'disabled' : '') + '>' + (current.busy ? 'Checking…' : 'Refresh crime time') + '</button></article></div>';
 }
 async function refreshTravelSafety(force = false) {
@@ -366,7 +344,7 @@ event.stopImmediatePropagation();
 travelSafetyPending.add(button);
 try {
 const status = await refreshTravelSafety(false);
-const assessment = travelSafetyAssessment(oneWayMs, status?.crime);
+const assessment = globalThis.SLINK_TRAVEL_SAFETY.assessTrip({oneWayMs,crime:status?.crime});
 if (assessment.blocked) {
 const destination = String(button.getAttribute('aria-label') || '').replace(/^Travel\s+to\s+/i, '') || 'This destination';
 showTravelSafetyConflict(button, destination, assessment);
@@ -393,23 +371,9 @@ const PROVIDER_ORDER = ['yata','prometheus','tornIntel'];
 const PROVIDER_STATUS_ORDER = [...PROVIDER_ORDER,'droqs'];
 const TRAVEL_LABELS = Object.freeze({standard:'Standard',airstrip:'Private Island airstrip',business:'Business Class',private:'Private (WLT benefit)'});
 function settings() {
-const input = dataState.settings.abroadStocks || {};
-const explicit=input.travelMethodExplicit===true;
-const detectedDefault=input.travelDefault==='airstrip'?'airstrip':'standard';
-const normalized = {
-travelMethod:explicit&&Object.hasOwn(ABROAD_STOCKS.TRAVEL_MULTIPLIERS,input.travelMethod)?input.travelMethod:detectedDefault,
-travelMethodExplicit:explicit,
-travelDefault:detectedDefault,
-arrivalBufferMinutes:Math.min(30, Math.max(0, Number(input.arrivalBufferMinutes) || 3)),
-alertLeadMinutes:Math.min(180, Math.max(0, Number(input.alertLeadMinutes) || 10)),
-alertsEnabled:input.alertsEnabled !== false,
-soundEnabled:input.soundEnabled === true,
-landingRecommendationEnabled:input.landingRecommendationEnabled !== false,
-tornIntelKey:String(input.tornIntelKey || '').trim().slice(0, 256),
-useDroqs:input.useDroqs !== false
-};
-dataState.settings.abroadStocks = normalized;
-return normalized;
+  const normalized=ABROAD_STOCKS.normalizeSettings(dataState.settings.abroadStocks);
+  dataState.settings.abroadStocks=normalized;
+  return normalized;
 }
 function runtime() {
 const value = dataState.caches.abroadStocks;
@@ -495,7 +459,8 @@ return payload || {};
 }
 async function requestProvider(providerId, currentSettings) {
 if(dataState.settings.monitoring['abroad-stocks']===false)throw Error('Abroad Stocks is paused.');
-const definition = ABROAD_STOCKS.PROVIDERS[providerId];
+// PDA uses the provider's forecast transport for enrichment.
+const definition = providerId==='droqs' ? ABROAD_STOCKS.forecast : ABROAD_STOCKS.PROVIDERS[providerId];
 if (providerId === 'tornIntel') {
 try {
 const payload = await requestTornIntelPageContext(definition.url);
@@ -516,32 +481,7 @@ throw failure;
 const payload = await requestJson(definition.url);
 return ABROAD_STOCKS.normalizeProvider(providerId, payload, Date.now());
 }
-function updateHistory(currentHistory, snapshots) {
-const history = currentHistory && typeof currentHistory === 'object' ? { ...currentHistory } : {};
-for (const [providerId, providerRows] of Object.entries(snapshots || {})) {
-if (ABROAD_STOCKS.PROVIDERS[providerId]?.enrichment) continue;
-for (const row of Array.isArray(providerRows) ? providerRows : []) {
-const mapKey = ABROAD_STOCKS.itemKey(row);
-const entry = history[mapKey] && typeof history[mapKey] === 'object'
-? { ...history[mapKey], providers:{ ...(history[mapKey].providers || {}) }, restocks:[...(history[mapKey].restocks || [])] }
-: { providers:{}, restocks:[] };
-const previous = entry.providers[providerId];
-const updatedAt = Number(row.updatedAt) || Date.now();
-const quantity = Number.isFinite(Number(row.quantity)) ? Number(row.quantity) : null;
-if (previous && quantity !== null && previous.quantity !== null && updatedAt > Number(previous.updatedAt || 0) && quantity > Number(previous.quantity)) {
-if (!entry.restocks.some(value => Math.abs(Number(value) - updatedAt) < 5 * 60_000)) entry.restocks.push(updatedAt);
-}
-if (Number(row.lastRestockAt) > 0 && !entry.restocks.some(value => Math.abs(Number(value) - Number(row.lastRestockAt)) < 5 * 60_000)) entry.restocks.push(Number(row.lastRestockAt));
-entry.restocks = [...new Set(entry.restocks.map(Number).filter(Number.isFinite))].sort((a,b) => a-b).slice(-8);
-entry.providers[providerId] = { quantity, updatedAt };
-entry.updatedAt = Date.now();
-history[mapKey] = entry;
-}
-}
-return Object.fromEntries(Object.entries(history)
-.sort((left,right) => Number(right[1]?.updatedAt || 0) - Number(left[1]?.updatedAt || 0))
-.slice(0, 750));
-}
+const updateHistory = ABROAD_STOCKS.updateHistory;
 function status() {
 const current = runtime();
 const currentSettings = settings();
@@ -586,23 +526,7 @@ market.catalog=catalog;
 dataState.caches.market=market;
 return Object.fromEntries((catalog.items||[]).filter(item=>Number(item.id)>0&&Number(item.marketPrice)>0).map(item=>[Number(item.id),Number(item.marketPrice)]));
 }
-function bestLandingRecommendation(rows,prices,travel,now=Date.now()){
-const candidates=[];
-for(const row of rows||[]){
-if(String(row.countryCode||'').toUpperCase()!==String(travel.countryCode||'').toUpperCase())continue;
-const marketPrice=Number(prices?.[Number(row.itemId)])||0;
-if(!marketPrice)continue;
-const sources=['yata','prometheus','tornIntel'].map(providerId=>({providerId,...(row.sources?.[providerId]||{})}))
-.filter(source=>Number(source.quantity)>0&&Number(source.cost)>0)
-.sort((left,right)=>Number(right.updatedAt||0)-Number(left.updatedAt||0));
-const source=sources[0];if(!source)continue;
-const cost=Number(source.cost),profit=marketPrice-cost,roi=profit/cost;
-if(!(profit>0)||!(roi>0))continue;
-candidates.push({itemId:Number(row.itemId)||null,itemName:String(row.itemName||'item'),countryCode:travel.countryCode,countryName:travel.countryName,arrivalAt:travel.arrivalAt,source:source.providerId,quantity:Number(source.quantity),cost,marketPrice,profit,roi,createdAt:now});
-}
-candidates.sort((left,right)=>right.roi-left.roi||right.profit-left.profit||right.quantity-left.quantity);
-return candidates[0]||null;
-}
+const bestLandingRecommendation = ABROAD_STOCKS.bestLandingRecommendation;
 async function refresh(force = false) {
 if(dataState.settings.monitoring['abroad-stocks']===false)return status();
 const current = runtime();
@@ -691,61 +615,8 @@ if(Number(current.snoozes[id]||0)<=now){const roi=Math.round(Number(recommendati
 }
 return rows;
 }
-function stockFilters(saved={}) {
-  return {sort:['buy','sell'].includes(saved.sort)?saved.sort:'',
-    item:String(saved.item||''),country:String(saved.country||''),
-    categoriesSelected:Array.isArray(saved.categoriesSelected)?saved.categoriesSelected.filter(value=>typeof value==='string'):[]};
-}
-function filterModel(rows, view, catalog) {
-  const types=new Map((catalog?.items||[]).map(item=>[Number(item.id),item.type||item.category]));
-  const itemKey=row=>row.itemId?'id:'+row.itemId:'name:'+String(row.itemName).toLowerCase();
-  const category=row=>{
-    const type=String(/^contraband$/i.test(row.itemType)?'Contraband':types.get(Number(row.itemId))||row.itemType||'');
-    return /^(primary|secondary|melee|temporary|weapon|weapons|uncategorized weapons)$/i.test(type)?'Weapons':
-      /^(armour|armor)$/i.test(type)?'Armor':/^(other|misc|miscellaneous|uncategorized)$/i.test(type)?'':type;
-  };
-  const categories=[...new Set(rows.filter(row=>(!view.country||String(row.countryCode)===view.country)&&(!view.item||itemKey(row)===view.item)).map(category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
-  const available=rows.filter(row=>!view.categoriesSelected.length||view.categoriesSelected.includes(category(row)));
-  const mapOptions=(input,key,label)=>[...new Map(input.map(row=>[key(row),label(row)])).entries()].sort((a,b)=>a[1].localeCompare(b[1]));
-  const countries=mapOptions(available.filter(row=>!view.item||itemKey(row)===view.item),row=>String(row.countryCode),row=>row.countryName);
-  const items=mapOptions(available.filter(row=>!view.country||String(row.countryCode)===view.country),itemKey,row=>row.itemName);
-  const matches=available.filter(row=>(!view.country||String(row.countryCode)===view.country)&&(!view.item||itemKey(row)===view.item));
-  if(view.sort){
-    const prices=new Map(matches.map(row=>[row.key,Object.entries(row.sources||{})
-      .filter(([provider,source])=>provider!=='droqs'&&source.cost!=null&&Number.isFinite(Number(source.cost)))
-      .sort((a,b)=>Number(b[1].updatedAt)-Number(a[1].updatedAt))[0]?.[1].cost]));
-    matches.sort((a,b)=>{
-      const first=prices.get(a.key),second=prices.get(b.key);
-      if(first==null||second==null)return Number(first==null)-Number(second==null);
-      return view.sort==='buy'?first-second:second-first;
-    });
-  }
-  const visible=new Set(matches.map(row=>row.key));
-  return {countries,items,categories,visible};
-}
-function stockFilterOptions(model,view){
-  function options(entries,selected,all){
-    const display=[['',all],...entries];
-    if(selected&&!entries.some(([key])=>key===selected))display.push([selected,'Selection unavailable']);
-    return display.map(([key,label])=>'<option value="'+escapeHtml(key)+'"'+(key===selected?' selected':'')+'>'+escapeHtml(label)+'</option>').join('');
-  }
-  const categories=[...new Set([...model.categories,...view.categoriesSelected])];
-  return '<label>Country<select data-stock-country>'+options(model.countries,view.country,'All countries')+'</select></label>'+
-    '<label>Item<select data-stock-item>'+options(model.items,view.item,'All items')+'</select></label>'+
-    '<details><summary>Categories'+(view.categoriesSelected.length?' ('+view.categoriesSelected.length+')':'')+'</summary><div class="slink-abroad-category-list">'+
-    categories.map(category=>'<label><input type="checkbox" data-stock-category="'+escapeHtml(category)+'"'+(view.categoriesSelected.includes(category)?' checked':'')+'> '+escapeHtml(category)+'</label>') .join('')+'</div></details>'+
-    '<label>Sort <select data-stock-sort>'+options([['buy','Lowest buy price'],['sell','Highest sell price']],view.sort,'Country and item')+'</select></label>';
-}
-function changeStockFilter(view,target){
-  if(target.matches('[data-stock-country]'))view.country=target.value;
-  else if(target.matches('[data-stock-item]'))view.item=target.value;
-  else if(target.matches('[data-stock-sort]'))view.sort=target.value;
-  else if(target.matches('[data-stock-category]')){
-    const category=target.dataset.stockCategory;
-    view.categoriesSelected=target.checked?[...new Set([...view.categoriesSelected,category])]:view.categoriesSelected.filter(value=>value!==category);
-  }else return false;
-  return true;
-}
+const {stockFilters,filterModel,changeStockFilter}=ABROAD_STOCKS;
+const stockFilterOptions=(model,view)=>ABROAD_STOCKS.stockFilterOptions(model,view,escapeHtml);
 
 const viewKey='slink.abroad-stocks.view.v1';
 let savedView;

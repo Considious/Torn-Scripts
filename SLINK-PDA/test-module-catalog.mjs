@@ -66,3 +66,32 @@ test('plugin observers follow grant and pause changes exactly once',async()=>{
  granted=false; sync(); sync();
  assert.deepEqual(calls,['start','stop','start','stop']);
 });
+
+test('panel dispatch respects grants, pause, shared flights and market permission recovery',async()=>{
+ const {extractFunction}=await import('./test-support/runtime.mjs');
+ const {runInContext}=await import('node:vm');
+ let name='racing',allowed=false;
+ const calls=[];
+ const ctx=moduleFixture({dashboardOpen:true,pdaDomActive:()=>true,activeModuleName:()=>name,
+   hasScope:()=>allowed,applyPermissionGates:()=>calls.push('blocked'),
+   moduleState:{alerts:{busy:true},market:{busy:false,refreshPermissions:true}},
+   dataState:{settings:{monitoring:{racing:false}}},
+   renderRacing:()=>calls.push('render'),scheduleRacingScan:()=>calls.push('scan'),
+   refreshAlerts:()=>calls.push('alerts'),touchModuleActivity:()=>{},
+   renderMarket:()=>calls.push('market'),refreshMarketPermissions:()=>calls.push('permissions')});
+ runInContext(extractFunction('loadActiveModule','src/90-shell-bootstrap.part'),ctx);
+ await ctx.loadActiveModule();
+ allowed=true;
+ await ctx.loadActiveModule(true);
+ ctx.dataState.settings.monitoring.racing=true;
+ await ctx.loadActiveModule();
+ name='crimes';
+ await ctx.loadActiveModule();
+ ctx.moduleState.alerts.busy=false;
+ await ctx.loadActiveModule();
+ name='market';
+ await ctx.loadActiveModule();
+ ctx.dashboardOpen=false;
+ await ctx.loadActiveModule();
+ assert.deepEqual(calls,['blocked','render','render','scan','alerts','market','permissions']);
+});

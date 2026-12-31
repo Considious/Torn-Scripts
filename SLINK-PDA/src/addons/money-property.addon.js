@@ -5,91 +5,15 @@ if (!api) throw new Error('SLINK PDA plugin API is unavailable.');
 const ID = 'moneyProperty';
 const enabled=()=>api.moduleMonitoringEnabled?.(ID)!==false;
 let heartbeat=null;
-const SCOPE = 'slink.qol.money-property';
-const CACHE_MS = 15 * 60_000;
-const CATALOG_MS = 7 * 86_400_000;
-
-const BANK_RATE_CACHE_MS = 60 * 60_000;
-const BANK_AMOUNT_LIMIT = 2_000_000_000;
-const BANK_TERMS = Object.freeze([{days:7,label:'1 week'},{days:14,label:'2 weeks'},{days:30,label:'1 month'},{days:60,label:'2 months'},{days:90,label:'3 months'}]);
-function bankMeritLevel(userMerits, meritCatalog) {
-  const merits=userMerits?.merits ?? userMerits;
-  if(!merits || typeof merits!=='object')return null;
-  const named=Object.entries(merits).find(([name])=>/bank[ _-]*interest|nothing for nothing/i.test(name));
-  if(named){const n=Number(named[1]?.level ?? named[1]);return Number.isFinite(n)?Math.max(0,Math.min(10,n)):null;}
-  const upgrades=Array.isArray(merits.upgrades)?merits.upgrades:Array.isArray(merits)?merits:null;
-  if(!upgrades)return null;
-  const definitions=Array.isArray(meritCatalog?.merits)?meritCatalog.merits:[];
-  const definition=definitions.find(row=>/bank.*interest|nothing for nothing/i.test(String(row.name||'')+' '+String(row.description||'')));
-  const entry=upgrades.find(row=>/bank.*interest|nothing for nothing/i.test(String(row.name||'')) || (definition && Number(row.id)===Number(definition.id)));
-  if(!entry)return definition?0:null;
-  const level=Number(entry.level);
-  return Number.isFinite(level)?Math.max(0,Math.min(10,level)):null;
-}
-function bankStockBonus(userStocks, tornStocks) {
-  const catalog=Array.isArray(tornStocks?.stocks)?tornStocks.stocks:Object.values(tornStocks?.stocks||{});
-  const definition=catalog.find(stock=>/^(TCI|TCB)$/i.test(stock.acronym||'') || /bank.*interest/i.test(stock.bonus?.description||''));
-  if(!definition || !Array.isArray(userStocks?.stocks))return {active:null,label:'Bank stock benefit unavailable'};
-  const holding=userStocks.stocks.find(stock=>Number(stock.id)===Number(definition.id));
-  const label=String(definition.acronym||'TCI');
-  if(!holding)return {active:false,label:label+' not owned'};
-  const required=Number(definition.bonus?.requirement);
-  const shares=Number(holding.shares ?? holding.total_shares);
-  if(Number.isFinite(required) && Number.isFinite(shares) && shares<required)return {active:false,label:label+' below benefit threshold'};
-  if(typeof holding.bonus?.available==='boolean')return {active:holding.bonus.available,label:label+(holding.bonus.available?' active · +10% interest':' held · benefit not active yet')};
-  return {active:null,label:label+' benefit activation unavailable'};
-}
-function bankRateRows(body) {
-  const bank=body?.bank;
-  if(!Array.isArray(bank))return [];
-  return bank.filter(row=>BANK_TERMS.some(term=>term.days===Number(row.days)) && row.rate!==null && row.rate!=='' && Number.isFinite(Number(row.rate)) && Number(row.rate)>=0)
-    .map(row=>({days:Number(row.days),baseApr:Number(row.rate)}));
-}
-function bankComparison(input, amount) {
-  const principal=Number(amount);
-  if(!Number.isFinite(principal)||principal<0||principal>BANK_AMOUNT_LIMIT)return {error:'Enter an amount from $0 to $2,000,000,000.',rows:[]};
-  const meritLevel=bankMeritLevel(input?.userMerits,input?.meritCatalog);
-  const stock=bankStockBonus(input?.userStocks,input?.tornStocks);
-  if(meritLevel===null||stock.active===null)return {error:'Your bank interest bonuses could not be verified. Refresh to load your merits and stock benefit.',rows:[],meritLevel,stock};
-  const multiplier=(1+meritLevel*.05)*(stock.active?1.1:1);
-  const rates=bankRateRows(input?.rates);
-  const comparisons=BANK_TERMS.map(term=>{
-    const rate=rates.find(row=>row.days===term.days);
-    if(!rate)return {...term,available:false};
-    // Torn's rate is the base APR for THIS term, expressed as a percent.
-    // Use each term independently; 30/60/90 days are Torn's fixed month terms.
-    const effectiveApr=rate.baseApr*multiplier;
-    const roi=effectiveApr/100*term.days/365;
-    const profit=Math.floor(principal*roi);
-    return {...term,available:true,baseApr:rate.baseApr,effectiveApr,roi,profit,total:principal+profit,perDay:profit/term.days,dailyRoi:roi/term.days};
-  });
-  const best=comparisons.filter(row=>row.available).sort((a,b)=>b.dailyRoi-a.dailyRoi||a.days-b.days)[0]?.days ?? null;
-  return {amount:principal,meritLevel,stock,rows:comparisons,best,error:rates.length?'':'Bank rates are unavailable. Refresh to try again.'};
-}
-const URLS = Object.freeze({
-bank:'https://www.torn.com/city.php#/p=bank',
-loan:'https://www.torn.com/loan.php',
-property:'https://www.torn.com/properties.php',
-stocks:'https://www.torn.com/page.php?sid=stocks',
-items:'https://www.torn.com/item.php'
-});
-const defaults = Object.freeze({
-enabled:true, bankLeadHours:2, rentalLeadDays:3, cashierLeadHours:24,
-upkeepThreshold:1000000, loanReminder:true, soundEnabled:false, stockAlerts:{}, bankAmount:2000000000
-});
+const model=global.SLINK_MONEY_PROPERTY;
+const {SCOPE,CACHE_MS,CATALOG_MS,BANK_RATE_CACHE_MS,BANK_AMOUNT_LIMIT,
+ bankMeritLevel,bankStockBonus,bankComparison,bankRateRows,integer}=model;
+const URLS={bank:model.BANK_URL,loan:model.LOAN_URL,property:model.PROPERTY_URL,
+ stocks:model.STOCKS_URL,items:'https://www.torn.com/item.php'};
 let stockOrder='monthlyRoi';
 let busy = false;
 let error = '';
 
-function finite(value) { const parsed = Number(value); return Number.isFinite(parsed) ? parsed : null; }
-function integer(value) { const parsed = finite(value); return parsed === null ? 0 : Math.max(0, Math.trunc(parsed)); }
-function rows(value) { return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []; }
-function firstFinite(...values) { for (const value of values) { const parsed = finite(value); if (parsed !== null) return parsed; } return null; }
-function timestampMs(value) {
-const parsed = finite(value);
-if (parsed === null || parsed <= 0) return 0;
-return parsed < 10000000000 ? Math.trunc(parsed * 1000) : Math.trunc(parsed);
-}
 function money(value) {
 const amount=integer(value);
 if(amount<1000000)return '$'+amount.toLocaleString();
@@ -105,103 +29,20 @@ if (hours < 48) return hours + 'h';
 return Math.ceil(hours / 24) + 'd';
 }
 function settings() {
-const value = api.settings(ID, defaults);
-const bounded = (key, fallback, min, max) => {
-const parsed = Number(value[key]);
-return Number.isFinite(parsed) ? Math.min(max, Math.max(min, parsed)) : fallback;
-};
-value.enabled = value.enabled !== false;
-value.bankLeadHours = bounded('bankLeadHours', 2, 0, 168);
-value.rentalLeadDays = bounded('rentalLeadDays', 3, 0, 30);
-value.cashierLeadHours = bounded('cashierLeadHours', 24, 0, 168);
-value.upkeepThreshold = Math.max(0, integer(value.upkeepThreshold ?? 1000000));
-value.loanReminder = value.loanReminder !== false;
-value.soundEnabled = value.soundEnabled === true;
-value.stockAlerts = value.stockAlerts && typeof value.stockAlerts === 'object' ? value.stockAlerts : {};
-return value;
+  const value=api.settings(ID,{});
+  return Object.assign(value,model.normalizeSettings(value));
 }
 function cache() {
 const value=api.cache(ID,{schema:2,fetchedAt:0,status:null,itemCatalogAt:0,itemCatalog:[]});
 if(value.schema!==2){value.schema=2;value.fetchedAt=0;value.status=null;value.itemCatalogAt=0;value.itemCatalog=[]}
 return value;
 }
-function normalizeBank(moneyData = {}, now = Date.now()) {
-const raw = moneyData.city_bank || moneyData.cityBank || moneyData.bank || {};
-const amount = integer(raw.amount ?? raw.invested ?? raw.balance);
-const timeLeft = firstFinite(raw.time_left, raw.timeLeft, raw.seconds_remaining, raw.remaining);
-const maturedAt = timestampMs(raw.until ?? raw.matures_at ?? raw.maturity ?? raw.end_time ?? raw.ends_at) || (timeLeft !== null ? now + Math.max(0,timeLeft) * 1000 : 0);
-return {amount, interest:integer(raw.interest ?? raw.profit ?? raw.return_amount), maturedAt, matured:amount > 0 && ((timeLeft !== null && timeLeft <= 0) || (maturedAt > 0 && maturedAt <= now))};
+function buildStatus(input, now) {
+  const {settings:ignored,...status}=model.buildStatus(input,settings(),now);
+  return status;
 }
-function normalizeChecks(moneyData = {}, now = Date.now()) {
-return rows(moneyData.cashier_checks || moneyData.cashiers_checks || moneyData.cashierChecks || moneyData.checks).map((entry,index) => {
-const expiresAt = timestampMs(entry?.expires_at ?? entry?.expiration ?? entry?.valid_until ?? entry?.end_time);
-return {id:String(entry?.id ?? index),amount:integer(entry?.amount ?? entry?.value),expiresAt,expired:expiresAt > 0 && expiresAt <= now};
-}).filter(entry => entry.amount > 0 || entry.expiresAt > 0);
-}
-function normalizeProperties(payload = {}, now = Date.now()) {
-return rows(payload.properties ?? payload).map((entry,index) => {
-const rental = entry?.rental || entry?.rented || {};
-const lease = entry?.lease_extension ?? entry?.leaseExtension ?? null;
-const daysLeft = firstFinite(rental?.days_left,rental?.daysLeft,entry?.days_left,entry?.rental_period_remaining);
-const rentalEndsAt = timestampMs(rental?.expires_at ?? rental?.end_date ?? rental?.until ?? entry?.rental_ends_at) || (daysLeft !== null ? now + Math.max(0,daysLeft) * 86400000 : 0);
-const status=String(entry?.status||''),upkeep=entry?.upkeep&&typeof entry.upkeep==='object'?entry.upkeep:null;
-const upkeepPerDay=upkeep?integer(upkeep.property)+integer(upkeep.staff):integer(entry?.upkeep??entry?.upkeep_per_day);
-const upkeepOwedRaw=firstFinite(entry?.upkeep_owed,entry?.upkeep_due,entry?.owed?.upkeep);
-const modifications=rows(entry?.modifications).map(value=>String(value||'').trim()).filter(Boolean);
-return {
-id:integer(entry?.id ?? entry?.property_id) || index + 1,
-name:String(entry?.property?.name ?? entry?.name ?? entry?.property ?? 'Property'),
-status,
-current:entry?.current === true || entry?.active === true || /^(?:in_use|rented|occupied)$/i.test(status),
-rentalEndsAt,
-upkeepPerDay,
-upkeepOwed:upkeepOwedRaw===null?null:integer(upkeepOwedRaw),
-modifications,
-hasAirstrip:modifications.some(value=>/airstrip/i.test(value)),
-leaseExtension:lease && typeof lease === 'object' ? {status:String(lease.status || 'pending').toLowerCase(),cost:integer(lease.cost),period:integer(lease.period)} : null
-};
-});
-}
-function achievementNames(user = {}) {
-return [...rows(user.honors),...rows(user.medals),...rows(user.merits),...rows(user.achievements)]
-.map(entry => String(entry?.name ?? entry?.title ?? entry?.description ?? '')).filter(Boolean);
-}
-const {stockRows} = global.SLINK_STOCKS_MODEL;
-function buildStatus(input = {}, now = Date.now()) {
-const user = input.user || {};
-const moneyData = user.money || user;
-const funds = global.SLINK_STOCKS_MODEL.balances(user);
-const cashOnHand = integer(funds.cash), factionCash = integer(funds.factionCash);
-const vaultCash = integer(moneyData.vault?.amount ?? moneyData.vault);
-const properties = normalizeProperties(user.properties || {},now);
-const currentPropertyPayload=user.currentProperty||input.currentProperty||null;
-const currentProperty=currentPropertyPayload?normalizeProperties([currentPropertyPayload.property||currentPropertyPayload],now)[0]||null:null;
-const names = achievementNames(user);
-const loanRaw = moneyData.duke_loan ?? moneyData.dukeLoan ?? moneyData.loan ?? moneyData.duke ?? {};
-const loan = typeof loanRaw === 'number' ? {amount:integer(loanRaw),dueAt:0} : {amount:integer(loanRaw?.amount ?? loanRaw?.balance ?? loanRaw?.owed ?? loanRaw?.debt),dueAt:timestampMs(loanRaw?.due_at ?? loanRaw?.expires_at ?? loanRaw?.end_time)};
-const availableCash = cashOnHand+factionCash;
-return {at:now,money:{cashOnHand,factionCash,vaultCash,availableCash},bank:normalizeBank(moneyData,now),cashierChecks:normalizeChecks(moneyData,now),properties,currentProperty:currentProperty||properties.find(entry=>entry.current)||properties.find(entry=>/^(?:in_use|rented)$/i.test(entry.status))||properties[0]||null,loan,loanSharkEarned:names.length?names.some(name=>/loan shark/i.test(name)):null,stocks:stockRows(user.stocks || {},input.tornStocks || {},input.itemCatalog || [],availableCash)};
-}
-function buildAlerts(status = {}, now = Date.now()) {
-const config = settings();
-if (!config.enabled) return [];
-const result = [];
-const push = (id,title,detail,links) => result.push({id:'money-property:'+id,title,detail,links});
-const bank = status.bank || {};
-if (bank.matured) push('bank-matured','Bank investment is ready','Your completed bank investment is still waiting to be collected.',[['Bank',URLS.bank]]);
-else if (bank.amount > 0 && bank.maturedAt > now && bank.maturedAt-now <= config.bankLeadHours*3600000) push('bank-soon','Bank investment matures soon','Your bank investment is approaching maturity.',[['Bank',URLS.bank]]);
-for (const check of status.cashierChecks || []) {
-if (!check.expiresAt || check.expiresAt-now > config.cashierLeadHours*3600000) continue;
-push('cashier:'+check.id,check.expired?'Cashier check expired':'Cashier check expires soon',(check.amount?money(check.amount)+' · ':'')+(check.expired?'Review it now.':'Collect or use it before it expires.'),[['Items',URLS.items]]);
-}
-const property = status.currentProperty;
-if (property?.rentalEndsAt && property.rentalEndsAt-now <= config.rentalLeadDays*86400000) push('rental',property.rentalEndsAt<=now?'Property rental expired':'Property rental expires soon',property.name,[['Property',URLS.property]]);
-if (Number.isFinite(property?.upkeepOwed) && property.upkeepOwed >= config.upkeepThreshold && config.upkeepThreshold > 0) push('upkeep','Property upkeep needs attention',money(property.upkeepOwed)+' is currently owed.',[['Property',URLS.property]]);
-if (property?.leaseExtension && !['accepted','declined'].includes(property.leaseExtension.status)) push('lease-extension','Rental extension offer waiting',property.name+' has a pending lease-extension offer.',[['Property',URLS.property]]);
-if (status.loan?.amount > 0) push('duke-loan','Duke loan is outstanding',money(status.loan.amount)+' is currently owed.',[['Duke',URLS.loan]]);
-else if (config.loanReminder && status.loanSharkEarned === false) push('loan-shark','Loan Shark merit is still available','You have no Duke loan and have not earned Loan Shark yet.',[['Duke',URLS.loan]]);
-for (const stock of status.stocks || []) if (config.stockAlerts[stock.alertKey] === true && stock.affordable) push('stock:'+stock.alertKey,(stock.acronym||stock.name)+' next benefit is affordable','Cash on hand plus faction armory cash can cover '+money(stock.incrementalCost)+'.',[['Stocks',URLS.stocks]]);
-return result;
+function buildAlerts(status, now) {
+  return model.buildAlerts(status,settings(),now);
 }
 function summaryCard(label,value,detail='') { return '<article class="card"><span class="muted">'+api.escapeHtml(label)+'</span><h2>'+api.escapeHtml(value)+'</h2>'+(detail?'<p>'+api.escapeHtml(detail)+'</p>':'')+'</article>'; }
 function bankResultsHtml(amount) {

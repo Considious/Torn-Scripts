@@ -2,6 +2,8 @@
 
 ## Installation and runtime updates
 
+2026-12-31 · CORE-03 · Company, Racing, Museums, Abroad Stocks, Travel Safety, Events, Money & Property, Faction Officers and chat highlights now share their models across the extension, PDA and Android. The same fixtures run against all three copies. Host adapters retain mobile markup, account storage, request transport and lifecycle hooks. The launcher picks up this revision through the existing update route.
+
 PDA installs and updates the launcher, runtime, and add-ons from Cloudflare.
 **Copy report** checks the configured Cloudflare manifest. Builds use the
 source repository on the server.

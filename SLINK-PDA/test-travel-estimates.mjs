@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const pda=import.meta.url.endsWith('/test-travel-estimates.mjs');
-let source=fs.readFileSync(new URL(pda?'./src/00-runtime-core.part':'../src/core/abroad-stocks.js',import.meta.url),'utf8');
-if(pda){const start=source.indexOf('const ABROAD_STOCKS = (() => {'),end=source.indexOf('\n})();',start);assert(start>=0&&end>start);source=source.slice(start,end+6)+'\nthis.abroad=ABROAD_STOCKS;';}
+const source=fs.readFileSync(new URL(pda?'./src/00-abroad-stocks.part':'../src/core/abroad-stocks.js',import.meta.url),'utf8');
 const api={core:{},define(group,name,value){this[group][name]=value;}};
 const context=vm.createContext({SLINK_EXTENSION:api,Intl,Date});
 vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
 context.finite = context.SLINK_CORE.values.finite;
 vm.runInContext(source,context);
-const abroad=pda?context.abroad:api.core.abroadStocks;
+const abroad=pda?context.SLINK_ABROAD_STOCKS:api.core.abroadStocks;
 // Official Torn Wiki without-book table, verified 2026-10-26. No arbitrary rounding formula.
 const rows=[['mex',24,17,12,7],['cay',33,23,17,10],['can',39,27,19,12],['haw',127,89,63,38],['uni',151,106,75,45],['arg',158,111,79,47],['swi',166,116,83,50],['jap',213,149,107,64],['chi',229,160,114,69],['uae',257,180,128,77],['sou',282,197,141,85]];
 for(const [code,...times]of rows)for(const [i,method]of ['standard','airstrip','private','business'].entries()){

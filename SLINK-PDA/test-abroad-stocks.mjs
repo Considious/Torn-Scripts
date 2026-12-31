@@ -4,19 +4,10 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(path.join(root, 'src/00-runtime-core.part'), 'utf8');
-const start = source.indexOf('const ABROAD_STOCKS = (() => {');
-const close = source.indexOf('\n})();', start);
-if (start < 0 || close < 0) throw new Error('Abroad Stocks core block was not found.');
-const snippet = source.slice(start, close + '\n})();'.length) + '\nglobalThis.__ABROAD_STOCKS__ = ABROAD_STOCKS;';
-const context = { globalThis:null, Intl, Date };
-vm.createContext(context);
-context.globalThis = context;
-vm.runInContext(fs.readFileSync(new URL('./src/00-core-values.part',import.meta.url),'utf8'),context);
-context.finite = context.SLINK_CORE.values.finite;
-
-vm.runInNewContext(snippet, context, { filename:'src/00-runtime-core.part#abroad-stocks' });
-const abroad = context.__ABROAD_STOCKS__;
+const source=fs.readFileSync(path.join(root,'src/00-abroad-stocks.part'),'utf8');
+const context=vm.createContext({Intl,Date});
+vm.runInContext(source,context);
+const abroad=context.SLINK_ABROAD_STOCKS;
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const fetchedAt = Date.now();
 
@@ -46,10 +37,7 @@ console.log('PDA Abroad Stocks validation passed.');
 
 // Exercise the filter model from the production view.
 {
-  const filterSource = fs.readFileSync(path.join(root, 'src/20-quality-of-life.part'), 'utf8');
-  const filterStart = filterSource.indexOf('function stockFilters(');
-  const filterEnd = filterSource.indexOf('function stockFilterOptions(', filterStart);
-  const {stockFilters,filterModel}=vm.runInNewContext(filterSource.slice(filterStart,filterEnd)+'\n({stockFilters,filterModel});');
+  const {stockFilters,filterModel}=abroad;
   const rows=[
     {key:'mex:1',countryCode:'mex',countryName:'Mexico',itemId:1,itemName:'Item A',itemType:'Melee'},
     {key:'can:1',countryCode:'can',countryName:'Canada',itemId:1,itemName:'Item A',itemType:'Melee'},

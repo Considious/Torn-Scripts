@@ -17,11 +17,12 @@ assert(source.includes("OFFICIAL_RACE_TRACK_SELECTOR:'.enlisted-btn-wrap'"), 'Su
 assert(source.includes("OFFICIAL_RACE_CAR_NAME_SELECTOR:'[class^=\"model-car-name-\"]"), 'Supplied car-name selector is missing.');
 assert(source.includes('new MutationObserver(() =>'), 'PDA DOM observer is missing.');
 
-const coreStart = source.indexOf('const RACING_MAX_NICKNAME_LENGTH');
+const coreStart = source.indexOf('const {RECOMMENDED_BUILDS:RACING_RECOMMENDED_BUILDS');
 const coreEnd = source.indexOf('const TORN_PRIORITY_LIMITS', coreStart);
 assert(coreStart >= 0 && coreEnd > coreStart, 'Racing model boundaries are missing.');
 const context = {};
 vm.createContext(context);
+vm.runInContext(fs.readFileSync(new URL('./src/00-racing.part',import.meta.url),'utf8'),context);
 vm.runInContext(source.slice(coreStart, coreEnd) + '\nthis.racing={RACING_RECOMMENDED_BUILDS,RACING_DOM,suggestRacingNickname,validateRacingNickname,normalizeRacingState,racingRecommendationForTrack,matchVisibleRacingCar,parseOfficialRacingTrack};', context);
 const racing = context.racing;
 assert(racing.RACING_RECOMMENDED_BUILDS.length === 10, 'Expected all ten Class A build definitions.');

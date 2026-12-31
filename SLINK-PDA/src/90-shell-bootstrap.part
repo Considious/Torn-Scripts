@@ -35,7 +35,7 @@ if (!dashboardOpen || !pdaDomActive()) return;
 const name=activeModuleName(), plugin=pdaPlugins.get(name);
 if (!canAccessModule(name)) return;
 if (plugin) { plugin.render?.(); return; }
-pdaPanels.get(name)?.();
+pdaPanels.get(name)?.render();
 if (name === 'access') {
 mountPdaAccessLayout();
 renderThemeChoices();
@@ -59,18 +59,20 @@ if (moduleMonitoringEnabled(name)) await plugin.refresh?.(force);
 } catch (error) { console.warn('[SLINK PDA] Plugin refresh:', name, error); }
 return;
 }
-if (['leveling', 'war', 'mugging', 'market'].includes(name)) touchModuleActivity(name);
-if (name === 'access') { renderAccess(); if (!dataState.terms?.fetchedAt) await loadTerms(false); return; }
-if (name === 'bounties') touchBounties();
-if (name === 'targetList') { renderTargetList(); return; }
-if(name==='market'&&moduleState.market.refreshPermissions&&!moduleState.market.busy){renderMarket();await refreshMarketPermissions();return;}
-if (name === 'racing') { renderRacing(); scheduleRacingScan(0); return; }
-if (name === 'company') { renderCompany(); await refreshCompany(force).catch(() => undefined); return; }
-if (name === 'museums') { renderMuseums(); await refreshMuseums(force).catch(() => undefined); return; }
-if (name === 'abroadStocks') { PDA_ABROAD.touch(); PDA_ABROAD.render(); await PDA_ABROAD.refresh(force); return; }
-if (name === 'mugging') { renderMugging(); if (force) await refreshMugging(true); return; }
-const loaders = { leveling:refreshLeveling, bounties:refreshBounties, war:refreshWar, stats:refreshStats, alerts:refreshAlerts,crimes:refreshAlerts, market:refreshMarket, merits:refreshMerits, dollarBazaars:refreshDollarBazaars };
-if (Object.hasOwn(loaders,name) && !moduleState[name==='crimes'?'alerts':name].busy) await loaders[name](force);
+const panel=pdaPanels.get(name);
+if (!panel) return;
+const id=canonicalModule(name);
+if (moduleCatalog.monitor(id)?.mode==='panel' && moduleCatalog.panelPaused(id,moduleMonitoringEnabled(name))) {
+  panel.render();
+  return;
+}
+panel.touch?.();
+if (panel.load) {
+  if (!moduleState[panel.slot || name].busy) await panel.load(force);
+} else {
+  panel.render();
+  await panel.refresh?.(force);
+}
 }
 function renderAllModules() {
 syncPdaMuggingScores();
@@ -147,7 +149,7 @@ if (dataState.settings.monitoring.leveling!==false && moduleIsActive('leveling')
 if (bountyActive() && !moduleState.bounties.busy) void refreshBounties(false);
 if (dataState.settings.mugging.enabled && hasScope('slink.mugging')) void runMuggingContribution(false);
 if (dataState.settings.monitoring['abroad-stocks']!==false && hasScope(ABROAD_STOCKS_SCOPE)) void PDA_ABROAD.refresh(false);
-if (dataState.settings.monitoring.company!==false && hasScope(COMPANY_SCOPE) && !moduleState.company.busy && (!dataState.caches.company?.fetchedAt || Date.now() - Number(dataState.caches.company.fetchedAt) >= companySettings().refreshMinutes * 60_000)) void refreshCompany(false).catch(() => undefined);
+if (dataState.settings.monitoring.company!==false && hasScope(COMPANY_SCOPE) && !moduleState.company.busy && (!dataState.caches.company?.fetchedAt || Date.now() - Number(dataState.caches.company.fetchedAt) >= globalThis.SLINK_COMPANY.refreshMs(companySettings()))) void refreshCompany(false).catch(() => undefined);
 if (dashboardOpen && pdaDomActive()) void loadActiveModule(false);
 }, 30_000);
 }
@@ -2028,61 +2030,26 @@ if(module==='kal'){
 const monitor=moduleCatalog.monitors.find(m=>m.key===module);
 if(!monitor)return;
 if(monitor.mode!=='service')dataState.settings.monitoring[module]=enabled;
-if(['faction-officers','travel-run','chat'].includes(module)){
-if(module==='travel-run')global.dispatchEvent(new CustomEvent('slink:travel-run-monitoring'));
-else{
- const plugin=pdaPlugins.get(pdaModule(module));
- if(plugin){syncPluginAccess(plugin);if(canAccessModule(plugin.id))plugin.render?.();}
- if(module==='faction-officers'){
-   renderAlerts();
-   dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
- }
+if(monitor.mode!=='service'){
+  if(module==='travel-run')global.dispatchEvent(new CustomEvent('slink:travel-run-monitoring'));
+  if(module==='racing')scheduleRacingScan(0);
+  const resetAlerts=['faction-officers','company','money-property','target-list','abroad-stocks','war','alerts'].includes(module);
+  const rendered=new Set();
+  for(const id of monitor.ids){
+    const name=pdaModule(id), plugin=pdaPlugins.get(name), panel=pdaPanels.get(name);
+    if(plugin){syncPluginAccess(plugin);if(canAccessModule(name))plugin.render?.();}
+    if(!panel || rendered.has(panel.slot || name))continue;
+    rendered.add(panel.slot || name);
+    panel.render(true);
+  }
+  if(resetAlerts){
+    if(!rendered.has('alerts'))renderAlerts();
+    // Changing a switch must not replay cached notifications.
+    dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
+  }
+  await savePdaChanges();
+  return;
 }
-await savePdaChanges();
-return;
-}
-if(['bounties','racing','company','museums','money-property','events'].includes(module)){
-const plugin=pdaPlugins.get(pdaModule(module));
-if(plugin){syncPluginAccess(plugin);if(canAccessModule(plugin.id))plugin.render?.();}
-if(module==='racing'){scheduleRacingScan(0);renderRacing();}
-if(module==='bounties')renderBounties();
-if(module==='company')renderCompany();
-if(module==='museums')renderMuseums();
-if(module==='company'||module==='money-property'){
-  renderAlerts();
-  dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
-}
-await savePdaChanges();
-return;
-}
-if(['target-list','player-stats','abroad-stocks'].includes(module)){
-if(module==='target-list')renderTargetList();
-if(module==='player-stats')renderStats();
-if(module==='abroad-stocks')PDA_ABROAD.render();
-if(module!=='player-stats'){
-  renderAlerts();
-  dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
-}
-await savePdaChanges();
-return;
-}
-if(['war','leveling','alerts'].includes(module)){
-if(module==='war')renderWar(true);
-if(module==='leveling')renderLeveling();
-if(module!=='leveling'){
-  renderAlerts();
-  // Reset the rendered notification baseline without replaying cached alerts.
-  dataState.caches.alertNotificationIds=alertRows(moduleState.alerts.data||dataState.caches.alerts).map(alert=>alert.id);
-}
-await savePdaChanges();
-return;
-}
-if(module==='merits'||module==='dollarBazaars'){
-await savePdaChanges();
-if(module==='merits')renderMerits();else renderDollarBazaars();
-return;
-}
-if(monitor.mode!=='service'){await savePdaChanges();return;}
 if(module==='market'){
 marketSettings().enabled=enabled;
 if(!enabled)clearMarketPurchaseFormatting();

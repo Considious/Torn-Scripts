@@ -1293,7 +1293,8 @@
 (function registerSlinkPdaChat(global){
 'use strict';
 const api=global.SLINK_PDA_PLUGIN_API;if(!api)return;
-const ID='chat',COLORS=[['yellow','#ffe066','#241f00'],['orange','#ff9f43','#2b1300'],['red','#ff6b6b','#2a0000'],['pink','#ff85c2','#2a0016'],['purple','#c792ea','#170025'],['blue','#74c0fc','#001c2e'],['cyan','#66d9e8','#002126'],['green','#8ce99a','#002607'],['lime','#c0eb75','#172500'],['white','#f1f3f5','#111']],SELECTOR='[class*="message___"],[class*="messageContent___"],[class*="messageText___"],.msg';
+const ID='chat';
+const {COLORS,MESSAGE_SELECTOR:SELECTOR,normalized,color:palette,clearHighlights:clear,highlightNode}=global.SLINK_CHAT_HIGHLIGHTS;
 let observer=null,timer=null;
 const highlightScopes=new Set();
 function syncHighlights(){observer?.disconnect();global.SLINK_PDA_PAGE_ACTIVITY.cancel(timer);timer=null;const root=document.getElementById('chatRoot');if(masterEnabled()&&global.SLINK_PDA_PAGE_ACTIVITY.eligible()&&observer&&root)observer.observe(root,{childList:true,subtree:true});}
@@ -1301,10 +1302,13 @@ global.SLINK_PDA_PAGE_ACTIVITY.subscribe(()=>{syncHighlights();if(global.SLINK_P
 global.addEventListener('slink-chat-root',()=>{syncHighlights();schedule();});
 const masterEnabled=()=>api.moduleMonitoringEnabled?.(ID)!==false;
 function config(){const value=api.settings(ID,{});value.highlights=Array.isArray(value.highlights)?value.highlights:[];return value;}
-function rx(value){return String(value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}
-function palette(id){return COLORS.find(row=>row[0]===id)||COLORS[0];}
-function clear(){document.querySelectorAll('mark[data-slink-chat-highlight]').forEach(mark=>mark.replaceWith(document.createTextNode(mark.textContent||'')));document.querySelectorAll(SELECTOR).forEach(node=>{delete node.dataset.slinkChatHighlighted;node.normalize();});}
-function scanContent(scope=document.getElementById('chatRoot')){if(!masterEnabled()||!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;const active=config().highlights.filter(row=>row.enabled!==false&&String(row.term||'').trim());if(!active.length)return;if(!scope)return;[...(scope.matches?.(SELECTOR)?[scope]:[]),...scope.querySelectorAll(SELECTOR)].forEach(container=>{if(container.dataset.slinkChatHighlighted==='true')return;const walker=document.createTreeWalker(container,NodeFilter.SHOW_TEXT,{acceptNode(node){if(!node.nodeValue?.trim()||node.parentElement?.closest('a,button,textarea,input,mark,[contenteditable="true"],style,script'))return NodeFilter.FILTER_REJECT;return active.some(row=>new RegExp(rx(row.term),'i').test(node.nodeValue))?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT;}}),nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);for(const node of nodes){const pattern=new RegExp(active.map(row=>'('+rx(row.term)+')').join('|'),'gi'),fragment=document.createDocumentFragment();let last=0,found;while((found=pattern.exec(node.nodeValue))!==null){if(found.index>last)fragment.append(document.createTextNode(node.nodeValue.slice(last,found.index)));const row=active.find(candidate=>new RegExp(rx(candidate.term),'i').test(found[0])),colors=palette(row?.color),mark=document.createElement('mark');mark.dataset.slinkChatHighlight='true';mark.textContent=found[0];mark.style.cssText='background:'+colors[1]+';color:'+colors[2]+';padding:0 2px;border-radius:3px;font-weight:800';fragment.append(mark);last=found.index+found[0].length;if(!found[0].length)pattern.lastIndex++;}if(last<node.nodeValue.length)fragment.append(document.createTextNode(node.nodeValue.slice(last)));node.replaceWith(fragment);}container.dataset.slinkChatHighlighted='true';});}
+function scanContent(scope=document.getElementById('chatRoot')){
+  if(!scope||!masterEnabled()||!global.SLINK_PDA_PAGE_ACTIVITY.eligible())return;
+  const settings=normalized(config());
+  if(!settings.highlights.some(row=>row.enabled))return;
+  if(scope.matches?.(SELECTOR))highlightNode(scope,settings);
+  scope.querySelectorAll(SELECTOR).forEach(node=>highlightNode(node,settings));
+}
 function scan(scope=document.getElementById('chatRoot')){observer?.disconnect();try{scanContent(scope);}finally{const root=document.getElementById('chatRoot');if(observer&&root&&global.SLINK_PDA_PAGE_ACTIVITY.eligible())observer.observe(root,{childList:true,subtree:true});}}
 function highlightMutations(mutations){
 if(!global.SLINK_PDA_PAGE_ACTIVITY.eligible()||!config().highlights.some(row=>row.enabled!==false&&String(row.term||'').trim()))return;

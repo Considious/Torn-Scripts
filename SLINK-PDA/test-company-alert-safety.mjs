@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { extractFunction } from './test-support/runtime.mjs';
+import { extractFunction,read } from './test-support/runtime.mjs';
 const snapshot={self:null,director:false,userId:7,employees:[]};
 const settings={enabled:true,addictionThreshold:2,directorThreshold:10};
 const context=vm.createContext({Date,COMPANY_SCOPE:'slink.qol.company',hasScope:()=>true,
  dataState:{caches:{company:{snapshot}},settings:{alerts:{snoozedUntil:{}},monitoring:{company:true}}},companySettings:()=>settings});
+vm.runInContext(read('src/00-company.part'),context);
 vm.runInContext(extractFunction('companyAlertRows','src/00-runtime-core.part'),context);
 assert.equal(context.companyAlertRows().length,0,'A missing self employee must not crash the combined alert list');
 snapshot.director=true;snapshot.employees=[{id:8,name:'Employee',addictionPenalty:15}];

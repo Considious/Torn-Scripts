@@ -1,0 +1,491 @@
+(function installAbroadStocksCore(global) {
+  'use strict';
+
+  const SLINK = global.SLINK_EXTENSION;
+
+  const PROVIDERS = Object.freeze({
+    yata:Object.freeze({ id:'yata', label:'YATA', url:'https://yata.yt/api/v1/travel/export/' }),
+    prometheus:Object.freeze({ id:'prometheus', label:'Prometheus', url:'https://prombot.co.uk:8443/api/travel' }),
+    tornIntel:Object.freeze({ id:'tornIntel', label:'Torn Intel', url:'https://torn-intel.com/api/v1/foreign-stock/travel-table' }),
+    droqs:Object.freeze({ id:'droqs', label:'DroqsDB', url:'https://droqsdb.com/api/public/v1/export', enrichment:true })
+  });
+
+  // Torn Wiki Travel, without book, verified 2026-10-26. Exact displayed times avoid multiplier rounding errors.
+  // https://wiki.torn.com/wiki/Travel — Private is WLT; Business Class is the faster ticket option.
+  const COUNTRIES = Object.freeze([
+    ["arg","Argentina",158,111,79,47],
+    ["can","Canada",39,27,19,12],
+    ["cay","Cayman Islands",33,23,17,10],
+    ["chi","China",229,160,114,69],
+    ["haw","Hawaii",127,89,63,38],
+    ["jap","Japan",213,149,107,64],
+    ["mex","Mexico",24,17,12,7],
+    ["sou","South Africa",282,197,141,85],
+    ["swi","Switzerland",166,116,83,50],
+    ["uae","UAE",257,180,128,77],
+    ["uni","United Kingdom",151,106,75,45]
+  ].map(([code,name,minutes,airstrip,privateMinutes,business]) => Object.freeze({
+    code,name,minutes,travelTimes:Object.freeze({standard:minutes,airstrip,private:privateMinutes,business})
+  })));
+  const TRAVEL_MULTIPLIERS = Object.freeze({ standard:1, airstrip:0.7, business:0.3, private:0.5 });
+  const countryByCode = new Map(COUNTRIES.map(country => [country.code, country]));
+  const countryByName = new Map(COUNTRIES.map(country => [key(country.name), country]));
+
+  function key(value) {
+    return String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase();
+  }
+
+  function finite(value) {
+    if (value === null || value === undefined || value === '') return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : null;
+  }
+
+  function timestamp(value, fallback = 0) {
+    if (value === null || value === undefined || value === '') return Math.max(0, Number(fallback) || 0);
+    if (typeof value === 'string' && !/^\d+(?:\.\d+)?$/.test(value.trim())) {
+      const parsed = Date.parse(value);
+      return Number.isFinite(parsed) ? parsed : Math.max(0, Number(fallback) || 0);
+    }
+    const number = finite(value);
+    if (number === null || number <= 0) return Math.max(0, Number(fallback) || 0);
+    return number < 10_000_000_000 ? Math.round(number * 1000) : Math.round(number);
+  }
+
+  function countryRecord(value) {
+    const normalized = key(value);
+    if (!normalized) return null;
+    const compact = normalized.replace(/[^a-z]/g, '');
+    return countryByCode.get(compact.slice(0, 3))
+      || countryByName.get(normalized)
+      || COUNTRIES.find(country => key(country.name).startsWith(normalized) || normalized.startsWith(key(country.name)))
+      || null;
+  }
+
+  function objectRecord(value) {
+    return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  }
+
+  function rows(value) {
+    if (Array.isArray(value)) return value;
+    if (objectRecord(value)) return Object.values(value);
+    return [];
+  }
+
+  function providerCountryRecord(value, fallback = '') {
+    const input = objectRecord(value) ? value : {};
+    const nested = objectRecord(input.country) ? input.country : {};
+    const codeCandidates = [
+      input.countryCode, input.country_code, input.yataCode, input.yata_code,
+      input.code, input.iata, nested.countryCode, nested.country_code,
+      nested.yataCode, nested.yata_code, nested.code, nested.iata, fallback
+    ];
+    const nameCandidates = [
+      input.countryName, input.country_name,
+      nested.name, nested.countryName, nested.country_name,
+      input.stocks || input.items || input.inventory || input.data ? input.name : '',
+      typeof input.country === 'string' ? input.country : ''
+    ];
+    for (const candidate of [...codeCandidates, ...nameCandidates]) {
+      const known = countryRecord(candidate);
+      if (known) return known;
+    }
+    const rawName = nameCandidates.map(value => String(value ?? '').trim()).find(Boolean) || '';
+    const rawCode = codeCandidates.map(value => String(value ?? '').trim()).find(value => /^[a-z0-9_-]{2,12}$/i.test(value)) || '';
+    const compactCode = key(rawCode).replace(/[^a-z0-9]/g, '');
+    const derivedCode = key(rawName).replace(/[^a-z0-9]/g, '').slice(0, 3);
+    const code = compactCode || derivedCode;
+    if (!code) return null;
+    return {
+      code,
+      name:rawName || rawCode.toUpperCase(),
+      minutes:null
+    };
+  }
+
+  function hasItemContainer(value) {
+    return objectRecord(value) && ['stocks','items','inventory','data'].some(name => Array.isArray(value[name]) || objectRecord(value[name]));
+  }
+
+  function keyedCountryRows(value) {
+    if (!objectRecord(value)) return [];
+    const wrapperKeys = new Set(['stocks','items','inventory','countries','data','result','timestamp','generatedAt','generated_at','updatedAt','updated_at']);
+    return Object.entries(value)
+      .filter(([country, record]) => !wrapperKeys.has(country) && (Array.isArray(record) || hasItemContainer(record)))
+      .map(([country, record]) => Array.isArray(record)
+        ? { country, stocks:record }
+        : { country, ...record });
+  }
+
+  function itemRows(value) {
+    if (Array.isArray(value)) return value;
+    if (!objectRecord(value)) return [];
+    return Object.entries(value).map(([fallbackId, item]) => {
+      if (!objectRecord(item)) return { id:fallbackId, quantity:item };
+      if (item.id !== undefined || item.itemId !== undefined || item.item_id !== undefined) return item;
+      return /^\d+$/.test(fallbackId) ? { id:Number(fallbackId), ...item } : item;
+    });
+  }
+
+  function flatCountryRows(value) {
+    if (!Array.isArray(value)) return [];
+    const grouped = new Map();
+    for (const item of value) {
+      const country = providerCountryRecord(item);
+      if (!country) continue;
+      const current = grouped.get(country.code) || { country:country.code, name:country.name, stocks:[] };
+      current.stocks.push(item);
+      grouped.set(country.code, current);
+    }
+    return [...grouped.values()];
+  }
+
+  function sourceCountries(payload) {
+    const stocks = payload?.stocks || payload?.data?.stocks || payload?.result?.stocks;
+    const stockRows = keyedCountryRows(stocks);
+    if (stockRows.length) return stockRows;
+
+    const countryCandidates = [
+      payload?.countries, payload?.data?.countries, payload?.result?.countries,
+      payload?.data, payload?.result
+    ];
+    for (const candidate of countryCandidates) {
+      if (Array.isArray(candidate) && candidate.some(hasItemContainer)) return candidate;
+      const keyed = keyedCountryRows(candidate);
+      if (keyed.length) return keyed;
+    }
+
+    const flatCandidates = [
+      payload?.items, payload?.inventory, payload?.data?.items, payload?.data?.inventory,
+      payload?.result?.items, payload?.result?.inventory,
+      ...countryCandidates.filter(Array.isArray)
+    ];
+    for (const candidate of flatCandidates) {
+      const grouped = flatCountryRows(candidate);
+      if (grouped.length) return grouped;
+    }
+    return [];
+  }
+
+  function itemTimestamp(item, names, fallback = 0) {
+    for (const name of names) {
+      if (item?.[name] !== undefined && item?.[name] !== null) {
+        const direct = timestamp(item[name]);
+        if (direct) return direct;
+      }
+    }
+    return timestamp(fallback);
+  }
+
+  function normalizeProvider(providerId, payload, fetchedAt = Date.now()) {
+    const provider = PROVIDERS[providerId];
+    if (!provider) throw new Error('Unknown abroad-stock provider.');
+    const normalized = [];
+    for (const countryInput of sourceCountries(payload || {})) {
+      const country = providerCountryRecord(countryInput, countryInput?.country);
+      if (!country) continue;
+      const updatedAt = timestamp(
+        countryInput?.update ?? countryInput?.updatedAt ?? countryInput?.updated_at
+          ?? countryInput?.lastUpdated ?? countryInput?.last_updated ?? countryInput?.timestamp,
+        payload?.timestamp ?? payload?.generatedAt ?? payload?.generated_at ?? fetchedAt
+      );
+      const source = countryInput?.stocks ?? countryInput?.items ?? countryInput?.inventory ?? countryInput?.data;
+      for (const item of itemRows(source)) {
+        const nestedItem = objectRecord(item?.item) ? item.item : {};
+        const name = String(
+          item?.name ?? item?.itemName ?? item?.item_name ?? nestedItem?.name
+            ?? (typeof item?.item === 'string' ? item.item : '')
+        ).trim();
+        const id = Math.max(0, Math.trunc(finite(
+          item?.id ?? item?.itemId ?? item?.item_id ?? nestedItem?.id ?? nestedItem?.itemId
+        ) || 0));
+        if (!id && !name) continue;
+        const quantity = finite(
+          item?.quantity ?? item?.stock ?? item?.current ?? item?.currentStock
+            ?? item?.current_stock ?? item?.amount ?? item?.available
+        );
+        const cost = finite(
+          item?.cost ?? item?.buyPrice ?? item?.buy_price ?? item?.price
+            ?? item?.foreignPrice ?? item?.foreign_price
+        );
+        let nextRestockAt = itemTimestamp(item, [
+          'nextRestock','next_restock','nextRestockAt','next_restock_at',
+          'estimatedRestockAt','estimated_restock_at','estimatedRestockTime',
+          'restockAt','restock_at'
+        ]);
+        const estimatedMinutes = finite(item?.estimatedRestockMinutes ?? item?.estimated_restock_minutes ?? item?.restockMinutes);
+        if (!nextRestockAt && estimatedMinutes !== null && estimatedMinutes >= 0) {
+          nextRestockAt = timestamp(payload?.generatedAt ?? payload?.generated_at, fetchedAt) + estimatedMinutes * 60_000;
+        }
+        normalized.push({
+          provider:providerId,
+          countryCode:country.code,
+          countryName:country.name,
+          itemId:id || null,
+          itemName:name || ('Item ' + id),
+          itemType:String(item?.category ?? item?.type ?? nestedItem?.category ?? nestedItem?.type ?? '').trim(),
+          quantity:quantity === null ? null : Math.max(0, Math.trunc(quantity)),
+          cost:cost === null ? null : Math.max(0, Math.round(cost)),
+          updatedAt:itemTimestamp(item, [
+            'stockUpdatedAt','stock_updated_at','updatedAt','updated_at','lastUpdated','last_updated','timestamp'
+          ], updatedAt),
+          lastRestockAt:itemTimestamp(item, [
+            'lastRestock','last_restock','lastRestockAt','last_restock_at','previousRestockAt','previous_restock_at'
+          ]),
+          nextRestockAt,
+          predictionSource:nextRestockAt ? provider.label : ''
+        });
+      }
+    }
+    return normalized;
+  }
+
+  function itemKey(row) {
+    return String(row.countryCode) + ':' + (row.itemId || key(row.itemName));
+  }
+
+  function median(values) {
+    const sorted = values.filter(Number.isFinite).sort((a,b) => a-b);
+    if (!sorted.length) return 0;
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2 ? sorted[middle] : Math.round((sorted[middle - 1] + sorted[middle]) / 2);
+  }
+
+  function historyPrediction(historyEntry) {
+    const events = [...new Set(rows(historyEntry?.restocks).map(Number).filter(value => Number.isFinite(value) && value > 0))].sort((a,b) => a-b);
+    if (!events.length) return { lastRestockAt:0, nextRestockAt:0, samples:0 };
+    const intervals = events.slice(1).map((value,index) => value - events[index]).filter(value => value >= 10 * 60_000 && value <= 14 * 24 * 60 * 60_000);
+    const interval = median(intervals.slice(-6));
+    return {
+      lastRestockAt:events.at(-1),
+      nextRestockAt:interval ? events.at(-1) + interval : 0,
+      samples:intervals.length
+    };
+  }
+
+  function mergeSnapshots(snapshots = {}, history = {}) {
+    const merged = new Map();
+    for (const [providerId, providerRows] of Object.entries(snapshots || {})) {
+      if (!PROVIDERS[providerId]) continue;
+      for (const source of rows(providerRows)) {
+        const mapKey = itemKey(source);
+        const current = merged.get(mapKey) || {
+          key:mapKey,
+          countryCode:source.countryCode,
+          countryName:source.countryName,
+          itemId:source.itemId,
+          itemName:source.itemName,
+          itemType:source.itemType||'',
+          sources:{},
+          lastRestockAt:0,
+          nextRestockAt:0,
+          predictionSource:'',
+          predictionSamples:0
+        };
+        if(!current.itemType&&source.itemType)current.itemType=source.itemType;
+        current.sources[providerId] = {
+          quantity:source.quantity,
+          cost:source.cost,
+          updatedAt:source.updatedAt
+        };
+        if (Number(source.lastRestockAt) > Number(current.lastRestockAt)) current.lastRestockAt = Number(source.lastRestockAt);
+        if (Number(source.nextRestockAt) > Date.now() && (!current.nextRestockAt || Number(source.nextRestockAt) < current.nextRestockAt)) {
+          current.nextRestockAt = Number(source.nextRestockAt);
+          current.predictionSource = source.predictionSource || PROVIDERS[providerId].label;
+        }
+        merged.set(mapKey, current);
+      }
+    }
+    for (const row of merged.values()) {
+      const prediction = historyPrediction(history[row.key]);
+      if (prediction.lastRestockAt > row.lastRestockAt) row.lastRestockAt = prediction.lastRestockAt;
+      if (!row.nextRestockAt && prediction.samples >= 2 && prediction.nextRestockAt > Date.now()) {
+        row.nextRestockAt = prediction.nextRestockAt;
+        row.predictionSource = 'SLINK observed history';
+        row.predictionSamples = prediction.samples;
+      }
+    }
+    return [...merged.values()].filter(row=>Object.keys(row.sources).some(id=>!PROVIDERS[id]?.enrichment)).sort((left,right) => left.countryName.localeCompare(right.countryName) || left.itemName.localeCompare(right.itemName));
+  }
+
+  function travelMinutes(countryCode, method = 'standard', bufferMinutes = 0) {
+    const country = countryByCode.get(String(countryCode || '').toLowerCase());
+    if (!country) return null;
+    return (country.travelTimes[method] ?? country.travelTimes.standard) + Math.max(0, Number(bufferMinutes) || 0);
+  }
+
+  function departureAt(row, settings = {}) {
+    const next = Number(row?.nextRestockAt) || 0;
+    const minutes = travelMinutes(row?.countryCode, settings.travelMethod, settings.arrivalBufferMinutes);
+    return next && minutes !== null ? next - minutes * 60_000 : 0;
+  }
+
+  function formatTct(value) {
+    const time = Number(value);
+    if (!time) return '';
+    return new Intl.DateTimeFormat('en-GB', {
+      timeZone:'UTC', hour:'2-digit', minute:'2-digit', second:'2-digit', hour12:false
+    }).format(new Date(time)) + ' TCT';
+  }
+
+  function normalizeSettings(input = {}) {
+    const explicit = input?.travelMethodExplicit === true;
+    const detectedDefault = input?.travelDefault === 'airstrip' ? 'airstrip' : 'standard';
+    const minutes = (value, maximum, fallback) => value === null || value === undefined || String(value).trim() === '' || !Number.isFinite(Number(value))
+      ? fallback : Math.min(maximum, Math.max(0, Number(value)));
+    return {
+      travelMethod:explicit && Object.hasOwn(TRAVEL_MULTIPLIERS, input?.travelMethod) ? input.travelMethod : detectedDefault,
+      travelMethodExplicit:explicit,
+      travelDefault:detectedDefault,
+      arrivalBufferMinutes:minutes(input?.arrivalBufferMinutes, 30, 3),
+      alertLeadMinutes:minutes(input?.alertLeadMinutes, 180, 10),
+      alertsEnabled:input?.alertsEnabled !== false,
+      soundEnabled:input?.soundEnabled === true,
+      landingRecommendationEnabled:input?.landingRecommendationEnabled !== false,
+      tornIntelKey:String(input?.tornIntelKey || '').trim().slice(0, 256),
+      useDroqs:input?.useDroqs !== false
+    };
+  }
+
+  function updateHistory(currentHistory, snapshots) {
+    const history = currentHistory && typeof currentHistory === 'object' ? { ...currentHistory } : {};
+    for (const [providerId, providerRows] of Object.entries(snapshots || {})) {
+      if (PROVIDERS[providerId]?.enrichment) continue;
+      for (const row of Array.isArray(providerRows) ? providerRows : []) {
+        const mapKey = itemKey(row);
+        const entry = history[mapKey] && typeof history[mapKey] === 'object'
+          ? { ...history[mapKey], providers:{ ...(history[mapKey].providers || {}) }, restocks:[...(history[mapKey].restocks || [])] }
+          : { providers:{}, restocks:[] };
+        const previous = entry.providers[providerId];
+        const updatedAt = Number(row.updatedAt) || Date.now();
+        const quantity = Number.isFinite(Number(row.quantity)) ? Number(row.quantity) : null;
+        if (previous && quantity !== null && previous.quantity !== null
+          && updatedAt > Number(previous.updatedAt || 0) && quantity > Number(previous.quantity)) {
+          const eventAt = updatedAt;
+          if (!entry.restocks.some(value => Math.abs(Number(value) - eventAt) < 5 * 60_000)) entry.restocks.push(eventAt);
+        }
+        if (Number(row.lastRestockAt) > 0 && !entry.restocks.some(value => Math.abs(Number(value) - Number(row.lastRestockAt)) < 5 * 60_000)) {
+          entry.restocks.push(Number(row.lastRestockAt));
+        }
+        entry.restocks = [...new Set(entry.restocks.map(Number).filter(Number.isFinite))].sort((a,b) => a-b).slice(-8);
+        entry.providers[providerId] = { quantity, updatedAt };
+        entry.updatedAt = Date.now();
+        history[mapKey] = entry;
+      }
+    }
+    const recent = Object.entries(history)
+      .sort((left,right) => Number(right[1]?.updatedAt || 0) - Number(left[1]?.updatedAt || 0))
+      .slice(0, 750);
+    return Object.fromEntries(recent);
+  }
+
+  function bestLandingRecommendation(rows, marketPrices, travel, now = Date.now()) {
+    const candidates = [];
+    for (const row of rows || []) {
+      if (String(row.countryCode || '').toUpperCase() !== String(travel.countryCode || '').toUpperCase()) continue;
+      const marketPrice = Number(marketPrices?.[Number(row.itemId)]) || 0;
+      if (!marketPrice) continue;
+      const available = ['yata','prometheus','tornIntel'].map(providerId => ({ providerId, ...(row.sources?.[providerId] || {}) }))
+        .filter(source => Number(source.quantity) > 0 && Number(source.cost) > 0)
+        .sort((left,right) => Number(right.updatedAt || 0) - Number(left.updatedAt || 0));
+      const source = available[0];
+      if (!source) continue;
+      const cost = Number(source.cost);
+      const profit = marketPrice - cost;
+      const roi = profit / cost;
+      if (!(profit > 0) || !(roi > 0)) continue;
+      candidates.push({
+        itemId:Number(row.itemId) || null,
+        itemName:String(row.itemName || 'item'),
+        countryCode:travel.countryCode,
+        countryName:travel.countryName,
+        arrivalAt:travel.arrivalAt,
+        source:source.providerId,
+        quantity:Number(source.quantity),
+        cost,
+        marketPrice,
+        profit,
+        roi,
+        createdAt:now
+      });
+    }
+    candidates.sort((left,right) => right.roi - left.roi || right.profit - left.profit || right.quantity - left.quantity);
+    return candidates[0] || null;
+  }
+
+  function stockFilters(saved={}) {
+    return {sort:['buy','sell'].includes(saved.sort)?saved.sort:'',
+      item:String(saved.item||''),country:String(saved.country||''),
+      categoriesSelected:Array.isArray(saved.categoriesSelected)?saved.categoriesSelected.filter(value=>typeof value==='string'):[]};
+  }
+  function filterModel(rows, view, catalog) {
+    const types=new Map((catalog?.items||[]).map(item=>[Number(item.id),item.type||item.category]));
+    const itemKey=row=>row.itemId?'id:'+row.itemId:'name:'+String(row.itemName).toLowerCase();
+    const category=row=>{
+      const type=String(/^contraband$/i.test(row.itemType)?'Contraband':types.get(Number(row.itemId))||row.itemType||'');
+      return /^(primary|secondary|melee|temporary|weapon|weapons|uncategorized weapons)$/i.test(type)?'Weapons':
+        /^(armour|armor)$/i.test(type)?'Armor':/^(other|misc|miscellaneous|uncategorized)$/i.test(type)?'':type;
+    };
+    const categories=[...new Set(rows.filter(row=>(!view.country||String(row.countryCode)===view.country)&&(!view.item||itemKey(row)===view.item)).map(category).filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+    const available=rows.filter(row=>!view.categoriesSelected.length||view.categoriesSelected.includes(category(row)));
+    const mapOptions=(input,key,label)=>[...new Map(input.map(row=>[key(row),label(row)])).entries()].sort((a,b)=>a[1].localeCompare(b[1]));
+    const countries=mapOptions(available.filter(row=>!view.item||itemKey(row)===view.item),row=>String(row.countryCode),row=>row.countryName);
+    const items=mapOptions(available.filter(row=>!view.country||String(row.countryCode)===view.country),itemKey,row=>row.itemName);
+    const matches=available.filter(row=>(!view.country||String(row.countryCode)===view.country)&&(!view.item||itemKey(row)===view.item));
+    if(view.sort){
+      const prices=new Map(matches.map(row=>[row.key,Object.entries(row.sources||{})
+        .filter(([provider,source])=>provider!=='droqs'&&source.cost!=null&&Number.isFinite(Number(source.cost)))
+        .sort((a,b)=>Number(b[1].updatedAt)-Number(a[1].updatedAt))[0]?.[1].cost]));
+      matches.sort((a,b)=>{
+        const first=prices.get(a.key),second=prices.get(b.key);
+        if(first==null||second==null)return Number(first==null)-Number(second==null);
+        return view.sort==='buy'?first-second:second-first;
+      });
+    }
+    const visible=new Set(matches.map(row=>row.key));
+    return {countries,items,categories,visible};
+  }
+  function stockFilterOptions(model,view,escapeHtml){
+    function options(entries,selected,all){
+      const display=[['',all],...entries];
+      if(selected&&!entries.some(([key])=>key===selected))display.push([selected,'Selection unavailable']);
+      return display.map(([key,label])=>'<option value="'+escapeHtml(key)+'"'+(key===selected?' selected':'')+'>'+escapeHtml(label)+'</option>').join('');
+    }
+    const categories=[...new Set([...model.categories,...view.categoriesSelected])];
+    return '<label>Country<select data-stock-country>'+options(model.countries,view.country,'All countries')+'</select></label>'+
+      '<label>Item<select data-stock-item>'+options(model.items,view.item,'All items')+'</select></label>'+
+      '<details><summary>Categories'+(view.categoriesSelected.length?' ('+view.categoriesSelected.length+')':'')+'</summary><div class="slink-abroad-category-list">'+
+      categories.map(category=>'<label><input type="checkbox" data-stock-category="'+escapeHtml(category)+'"'+(view.categoriesSelected.includes(category)?' checked':'')+'> '+escapeHtml(category)+'</label>') .join('')+'</div></details>'+
+      '<label>Sort <select data-stock-sort>'+options([['buy','Lowest buy price'],['sell','Highest sell price']],view.sort,'Country and item')+'</select></label>';
+  }
+  function changeStockFilter(view,target){
+    if(target.matches('[data-stock-country]'))view.country=target.value;
+    else if(target.matches('[data-stock-item]'))view.item=target.value;
+    else if(target.matches('[data-stock-sort]'))view.sort=target.value;
+    else if(target.matches('[data-stock-category]')){
+      const category=target.dataset.stockCategory;
+      view.categoriesSelected=target.checked?[...new Set([...view.categoriesSelected,category])]:view.categoriesSelected.filter(value=>value!==category);
+    }else return false;
+    return true;
+  }
+
+
+  global.SLINK_ABROAD_STOCKS = Object.freeze({
+    forecast:Object.freeze({label:'DroqsDB forecast',url:'https://droqsdb.com/api/public/v1/restocking-soon'}),
+    normalizeSettings, updateHistory, bestLandingRecommendation,
+    stockFilters, filterModel, stockFilterOptions, changeStockFilter,
+    COUNTRIES,
+    PROVIDERS,
+    TRAVEL_MULTIPLIERS,
+    countryRecord,
+    departureAt,
+    formatTct,
+    historyPrediction,
+    itemKey,
+    mergeSnapshots,
+    normalizeProvider,
+    timestamp,
+    travelMinutes
+  });
+  SLINK?.define?.('core', 'abroadStocks', global.SLINK_ABROAD_STOCKS);
+})(globalThis);

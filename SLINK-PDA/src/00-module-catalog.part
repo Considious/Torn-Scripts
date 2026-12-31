@@ -63,9 +63,13 @@
       return change && read(change.oldValue) !== read(change.newValue);
     });
   }
+  // Service and internal switches leave manual panel controls available.
+  function panelPaused(id, monitoring) {
+    return byId.get(id)?.mode === 'panel' && monitoring === false;
+  }
   function paused(id, storage) {
     const m = byId.get(id);
-    return m?.mode === 'panel' ? storage.get(m.storageKey,true).then(value => value === false) : false;
+    return m?.mode === 'panel' ? storage.get(m.storageKey,true).then(value => panelPaused(id,value)) : false;
   }
   async function status(storage) {
     return Object.fromEntries(await Promise.all(monitors.map(async m => {
@@ -90,5 +94,5 @@
   const navigationGroups = Object.freeze(Object.keys(groups).filter(group=>group!=='other'));
   const fallbackOrder = Object.freeze([...entries.values()].filter(entry=>entry.defaultShowInTorn).map(entry=>entry.id));
   global.SLINK_MODULE_CATALOG = Object.freeze({groups, navigationGroups, fallbackOrder, entries:Object.freeze([...entries.values()]),
-    get:id => entries.get(id), monitors, monitor:id => byId.get(id), enabled, changedMonitors, paused, status, normalizeMonitoring, allows, registration});
+    get:id => entries.get(id), monitors, monitor:id => byId.get(id), enabled, changedMonitors, panelPaused, paused, status, normalizeMonitoring, allows, registration});
 })(globalThis);

@@ -34,7 +34,7 @@ const choice={dataset:{themeChoice:'saved-theme'},querySelector:()=>swatch,getAt
 const gallery={set innerHTML(html){assert.match(html,/saved-theme/);galleryHtml=html;galleryPaints++;},querySelectorAll:()=>[choice],after:()=>{mountContrast=true;}};
 const viewState={page:'access',theme:'saved-theme',minimizedMode:'bar',launcherOpacity:65,themePanelOpacity:74,themeItemOpacity:53};
 const effects={};
-const view=vm.createContext({canAccessModule:moduleFixture().canAccessModule,pdaPanels:new Map([['access',()=>view.renderAccess()]]),
+const view=vm.createContext({canAccessModule:moduleFixture().canAccessModule,pdaPanels:new Map([['access',{render:()=>view.renderAccess()}]]),
   attachPdaHelp(){},pdaHelp:null,dashboardOpen:false,pdaDomActive:()=>true,state:viewState,pdaPlugins:new Map(),overlay,
   shadow:{querySelector(selector){
     if(selector==='[data-page-panel="access"]')return panel;

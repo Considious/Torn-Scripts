@@ -3,60 +3,16 @@
 const api = global.SLINK_PDA_PLUGIN_API;
 if (!api) throw new Error('SLINK PDA plugin API is unavailable.');
 const ID = 'events';
-const SCOPE = 'slink.qol.events';
-const CACHE_MS = 6 * 60 * 60_000;
-const CALENDAR_URL = 'https://www.torn.com/calendar.php';
-const GUIDE_URL = 'https://www.torn.com/forums.php?p=threads&f=61&t=16192843&b=0&a=0';
+const {SCOPE,CACHE_MS,CALENDAR_URL,HALLOWEEN_GUIDE_URL:GUIDE_URL,HALLOWEEN_GUIDE_EVENT,
+ HALLOWEEN_UPGRADE_ORDER:UPGRADE_ORDER,HALLOWEEN_SKIPPED_UPGRADES:SKIPPED,HALLOWEEN_RELICS:RELICS,
+ eventRows,mergeCalendars,timestampMs,selectEvent,halloweenBasketRank:basketRank,
+ halloweenRecommendations:recommendations,isHalloweenEvent:isHalloween}=global.SLINK_EVENTS;
 const OVERLAY_ID = 'slink-pda-halloween-upgrade-guide';
 const STYLE_ID = 'slink-pda-halloween-upgrade-guide-style';
-const HALLOWEEN_GUIDE_EVENT=Object.freeze({id:'guide:halloween',name:'Halloween',startAt:0,endAt:0,description:'Preparation guide available year-round.',personalized:false,state:'unscheduled',guideOnly:true});
-const BASKET_RANKS = Object.freeze(['Spooky','Creepy','Freaky','Frightful','Haunting','Shocking','Terrifying','Horrifying','Petrifying','Nightmarish','Apocalyptic']);
-const UPGRADE_ORDER = Object.freeze([
-{step:1,upgradeId:1,name:'I See Dead People',cost:3},
-{step:2,upgradeId:2,name:"Here's Johnny",cost:5},
-{step:3,upgradeId:3,name:'Doubler',cost:25},
-{step:4,upgradeId:4,name:'Tripler',cost:50},
-{step:5,upgradeId:5,name:'Quadrupler',cost:75},
-{step:6,upgradeId:13,name:'Cat in Hell',cost:13},
-{step:7,upgradeId:6,name:'Quintupler',cost:100},
-{step:8,upgradeId:23,name:'Shadow of Doubt',cost:1000,note:'Awards 1,100 treats and advances basket progress.'},
-{step:9,upgradeId:19,name:'Multipack',cost:180},
-{step:10,upgradeId:20,name:'Deal with the Devil',cost:320},
-{step:11,upgradeId:18,name:'Dark Power',cost:285},
-{step:12,upgradeId:15,name:'Freebie',cost:120},
-{step:13,upgradeId:9,name:'Bloody Mary',cost:15},
-{step:14,upgradeId:10,name:'Nice Chianti',cost:30},
-{step:15,upgradeId:11,name:'Nightcrawler',cost:45},
-{step:16,upgradeId:12,name:"It's Alive",cost:90},
-{step:17,upgradeId:17,name:'Cashback',cost:230},
-{step:18,upgradeId:7,name:'Candyman',cost:5},
-{step:19,upgradeId:8,name:'Sweet Release',cost:10},
-{step:20,upgradeId:16,name:'Cold Sweat',cost:170,optional:true,note:'The guide marks this final step as optional.'}
-].map(entry=>Object.freeze(entry)));
-const SKIPPED = Object.freeze(['Save Your Tears',"Mortal Coil (except M'aol path)","Inflation (except M'aol path)","Summon Him (except M'aol path)"]);
-const RELICS = Object.freeze([
-{name:"M'aol Tentacle",effect:'Doubles energy and nerve capacity and regeneration.'},
-{name:'Nol Cloachra',effect:'Consumables can be used without being consumed.'},
-{name:'Ladso Eye',effect:'Allows books to be read repeatedly.'},
-{name:'Asmol Knuckle',effect:'Provides a passive +100% damage bonus.'},
-{name:'Sylo Tooth',effect:'Provides +25% additive critical-hit chance.'},
-{name:'Dyno Sac',effect:'Removes negative drug effects, including addiction.'}
-]);
 const enabled=()=>api.moduleMonitoringEnabled?.(ID)!==false;
 let heartbeat=null,unsubscribe=null;
 let busy=false,error='',observer=null,scanTimer=null,lastSignature='';
 
-function rows(value){if(Array.isArray(value))return value.map((entry,index)=>({key:String(index),value:entry}));if(value&&typeof value==='object')return Object.entries(value).map(([key,entry])=>({key,value:entry}));return[]}
-function timestampMs(value){if(value===null||value===undefined||value==='')return 0;const numeric=Number(value);if(Number.isFinite(numeric)&&numeric>0)return numeric<10000000000?Math.trunc(numeric*1000):Math.trunc(numeric);const parsed=Date.parse(String(value));return Number.isFinite(parsed)?parsed:0}
-function plainText(value){return String(value||'').replace(/<[^>]*>/g,' ').replace(/&nbsp;/gi,' ').replace(/&amp;/gi,'&').replace(/\s+/g,' ').trim()}
-function eventRows(payload={}){const source=payload.calendar??payload.events??payload.competitions??payload;
-    if(source && !Array.isArray(source) && typeof source==='object' && ('events' in source || 'competitions' in source)){
-      return ['events','competitions'].flatMap(group=>eventRows({calendar:source[group]||[]}).map(event=>({...event,id:group+':'+event.id})));
-    }
-    if(source && !Array.isArray(source) && typeof source==='object' && Object.keys(source).length===1 && 'start_time' in source)return [];
-    return rows(source).map(({key,value})=>{if(value===null||value===undefined)return null;const item=typeof value==='object'?value:{start:value},name=plainText(item.name??item.title??item.event??item.description??key);if(!name)return null;return{id:String(item.id??item.event_id??item.slug??item.title??item.name??key??name).trim()||name,name,startAt:timestampMs(item.start??item.start_time??item.starts_at??item.from??item.timestamp??item.time),endAt:timestampMs(item.end??item.end_time??item.ends_at??item.to),description:plainText(item.description??item.details??item.text??''),personalized:false,fixedStartTime:item.fixed_start_time!==false}}).filter(Boolean)}
-function identity(event){return String(event.id||event.name||'').toLowerCase().replace(/[^a-z0-9]+/g,'')}
-function mergeCalendars(tornPayload={},userPayload={},now=Date.now()){const globalEvents=eventRows(tornPayload),personalEvents=eventRows(userPayload),personal=new Map;for(const event of personalEvents){personal.set(identity(event),event);personal.set(event.name.toLowerCase(),event)}const source=globalEvents.length?globalEvents:personalEvents;const events=source.map(event=>{const override=personal.get(identity(event))||personal.get(event.name.toLowerCase()),clock=String(userPayload?.calendar?.start_time||'').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/),offset=clock&&Number(clock[1])<24&&Number(clock[2])<60&&Number(clock[3]||0)<60?(Number(clock[1])*3600+Number(clock[2])*60+Number(clock[3]||0))*1000:null,personalClock=event.fixedStartTime===false&&offset!==null,shift=value=>value?Math.floor(value/86400000)*86400000+offset:0,startAt=override?.startAt||(personalClock?shift(event.startAt):event.startAt),endAt=override?.endAt||(personalClock?shift(event.endAt):event.endAt),state=startAt&&startAt<=now&&(!endAt||endAt>now)?'active':startAt>now?'upcoming':endAt&&endAt<=now?'past':'unscheduled';return{...event,startAt,endAt,description:event.description||override?.description||'',personalized:Boolean(override?.startAt)||personalClock,state}}).sort((left,right)=>{const rank={active:0,upcoming:1,unscheduled:2,past:3};return(rank[left.state]??9)-(rank[right.state]??9)||(left.startAt||Number.MAX_SAFE_INTEGER)-(right.startAt||Number.MAX_SAFE_INTEGER)||left.name.localeCompare(right.name)});if(!events.some(event=>isHalloween(event)))events.push({...HALLOWEEN_GUIDE_EVENT});const next=events.find(event=>!event.guideOnly&&event.state==='active')||events.find(event=>!event.guideOnly&&event.state==='upcoming')||events.find(event=>!event.guideOnly)||events[0]||null;return{schemaVersion:2,at:now,events,nextId:next?.id||'',next}}
 let selectedId='';
 let christmas=null,christmasQueue=Promise.resolve();
 function christmasOwner(){
@@ -125,12 +81,9 @@ function mountChristmas(root){
 function settings(){return api.settings(ID,{})}
 function guideCalendar(){const halloween={...HALLOWEEN_GUIDE_EVENT};return{at:Date.now(),events:[halloween],nextId:halloween.id,next:halloween}}
 function cache(){const current=api.cache(ID,{fetchedAt:0,calendar:null});if(!current.calendar?.events?.length)current.calendar=guideCalendar();return current}
-function selectedEvent(calendar){const id=String(selectedId||'');return calendar?.events?.find(event=>event.id===id)||calendar?.events?.find(event=>event.id===calendar.nextId)||calendar?.events?.[0]||null}
+function selectedEvent(calendar){return selectEvent(calendar,selectedId);}
 function dateTime(timestamp){if(!Number(timestamp))return'Schedule not published';return new Intl.DateTimeFormat(undefined,{timeZone:'UTC',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(Number(timestamp)))+' TCT'}
 function countdown(timestamp){const ms=Number(timestamp)-Date.now();if(!Number(timestamp)||ms<=0)return'';const days=Math.floor(ms/86400000),hours=Math.floor((ms%86400000)/3600000),minutes=Math.ceil((ms%3600000)/60000);return days?days+'d '+hours+'h':hours?hours+'h '+minutes+'m':minutes+'m'}
-function isHalloween(event){return/halloween|halloweek|trick\s*or\s*treat/i.test(String(event?.name||event?.id||''))}
-function basketRank(value){const text=plainText(value);if(!/Halloween Basket/i.test(text))return'';return BASKET_RANKS.find(rank=>new RegExp('(?:^|\\W)'+rank+'(?:$|\\W)','i').test(text))||''}
-function recommendations(records=[],limit=3){const states=new Map;for(const record of records){const upgradeId=Number(record?.upgradeId??record?.id);if(Number.isInteger(upgradeId)&&upgradeId>0)states.set(upgradeId,{unlocked:record?.unlocked===true,disabled:record?.disabled===true})}const remaining=UPGRADE_ORDER.filter(upgrade=>!states.get(upgrade.upgradeId)?.unlocked);return{complete:remaining.length===0,completedCount:UPGRADE_ORDER.length-remaining.length,total:UPGRADE_ORDER.length,recommendations:remaining.slice(0,Math.max(1,Number(limit)||3)).map((upgrade,index)=>({...upgrade,disabled:states.get(upgrade.upgradeId)?.disabled===true,current:index===0}))}}
 let activeBasket=null;
 let helperHidden=false;
 function basketVisible(element){
