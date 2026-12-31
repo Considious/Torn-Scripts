@@ -1,3 +1,7 @@
+# AND-31 · Fair Fight seller badges · 2026-12-31
+
+PDA 700f27abf58b uses the existing Fair Fight provider and in-memory cache. The chat switch still controls chat only. Verify seller identity, unavailable scores and the backup marker after switching items. No storage or launcher change.
+
 # AND-31 / AND-37 · Weaver controls · 2026-12-31
 
 Swipe or drag the Item Market seller strip. Use × to hide a seller across items for 5 minutes, 1 hour, 3 hours or 12 hours. Quality of Life → Page Tools lets you change the default, ask each time or restore hidden sellers. Auto-refresh of your own Weaver bazaar is off by default. Choose 10 or 30 minutes, 1, 3 or 12 hours, or daily at 00:00 TCT. While SLINK is active the first eligible check after a missed interval sends only your player ID. Manual refresh is also available on Bazaar Add and Manage. Each installation waits at least 10 minutes between attempts, including failures. Approved per-player Page Tools preferences only. Launcher and storage implementation unchanged. Verify the provider response and settings after a phone restart.

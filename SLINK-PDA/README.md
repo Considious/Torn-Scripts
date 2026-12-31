@@ -2,6 +2,8 @@
 
 ## Installation and runtime updates
 
+2026-12-31 · Item Market shows available Fair Fight scores on Weaver seller cards. Backup estimates carry a dagger. No Market Watch tier is required.
+
 2026-12-31 · Swipe or drag the Item Market seller strip. Use × to hide a seller across items for 5 minutes, 1 hour, 3 hours or 12 hours. Quality of Life → Page Tools lets you change the default, ask each time or restore hidden sellers. Auto-refresh of your own Weaver bazaar is off by default. Choose 10 or 30 minutes, 1, 3 or 12 hours, or daily at 00:00 TCT. While SLINK is active the first eligible check after a missed interval sends only your player ID. Manual refresh is also available on Bazaar Add and Manage. Each installation waits at least 10 minutes between attempts, including failures.
 
 2026-12-31 · CORE-03 · Company, Racing, Museums, Abroad Stocks, Travel Safety, Events, Money & Property, Faction Officers and chat highlights now share their models across the extension, PDA and Android. The same fixtures run against all three copies. Host adapters retain mobile markup, account storage, request transport and lifecycle hooks. The launcher picks up this revision through the existing update route.

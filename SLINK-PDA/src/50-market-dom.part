@@ -1242,6 +1242,8 @@ function inlineBazaars(load) {
       article button{position:absolute;right:1px;top:1px;min-height:24px;width:24px;padding:0;font-size:16px;border:0;background:transparent}
       article button:hover{background:#405262}
       b{padding-right:20px}
+      .meta{display:flex;align-items:center;justify-content:space-between;gap:2px}
+      .ff{font:600 10px/1.5 system-ui;border-radius:5px;color:white;padding:0 4px;white-space:nowrap}
       input[type=range]{width:100%;accent-color:#76d3ed;min-height:18px;padding:0;cursor:grab;touch-action:pan-y}
       dialog{background:#172935;color:inherit;border:1px solid #53798a;border-radius:6px;max-width:min(300px,78vw);font:13px/1.5 system-ui}
       dialog::backdrop{background:#0009}dialog button{margin:5px 3px 5px 0;padding:6px}
@@ -1315,7 +1317,16 @@ function inlineBazaars(load) {
         name.textContent=row.sellerName;
         const mins=Math.max(0,Math.floor((Date.now()-row.updatedAt)/60000));
         age.textContent=!row.updatedAt?'Age unknown':mins<1?'Just now':mins<60?mins+' min ago':Math.floor(mins/60)+' h ago';
-        card.append(name,money(row.price)+' × '+num(row.quantity),age);
+        const meta=document.createElement('span'),score=data.badges?.[row.sellerId];
+        meta.className='meta';meta.append(age);
+        if(score?.text){
+          const badge=document.createElement('span');
+          badge.className='ff';badge.textContent='FF '+score.text;
+          badge.title=score.title;badge.setAttribute('aria-label',score.title);
+          badge.style.backgroundColor=score.color;
+          meta.append(badge);
+        }
+        card.append(name,money(row.price)+' × '+num(row.quantity),meta);
         const wrapper=document.createElement('article'),close=document.createElement('button');
         close.type='button'; close.textContent='×';
         close.setAttribute('aria-label','Hide '+row.sellerName);
@@ -1406,7 +1417,9 @@ async function pdaInlineOffers({itemId}={}) {
     const body=await marketWeaverJson('https://weav3r.dev/api/marketplace/'+itemId+'?limit=100',snapshot,itemId);
     const rows=weaverListings(body,itemId).filter(r=>[r.sellerId,r.quantity,r.price].every(n=>Number.isSafeInteger(n)&&n>0))
       .slice(0,100).map(r=>[r.sellerId,r.sellerName.slice(0,36),r.price,r.quantity,r.updatedAt]);
-    return {rows,name:String(body.item_name||body.name||'').slice(0,64),value:Number(body.market_price),average:Number(body.bazaar_average)};
+    const badges=await (typeof pdaFairFightLookup==='function' && focusedTornPage()
+      ? global.SLINK_CHAT_FF.sellerBadges(rows,pdaFairFightLookup) : {});
+    return {rows,badges,name:String(body.item_name||body.name||'').slice(0,64),value:Number(body.market_price),average:Number(body.bazaar_average)};
   } finally {
     const latest=marketRuntime();
     latest.weaver=snapshot.weaver;

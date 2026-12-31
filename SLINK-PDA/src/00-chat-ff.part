@@ -16,8 +16,8 @@
  }
  function createLookup({state,request,intelligence,backup,now=Date.now}){
   const cache=new Map(),pending=new Map();let signature='';
-  return async function lookup(values){
-   const ids=[...new Set(values.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,200),s=await state();
+  return async function lookup(values,surface){
+   const ids=[...new Set(values.map(Number).filter(id=>Number.isSafeInteger(id)&&id>0))].slice(0,200),s=await state(surface);
    if(!s.allowed)return [];
    const context=s.context||{},identity=String(s.key||'')+'|'+context.observerId+'|'+context.ownStatsAt;
    if(identity!==signature){cache.clear();signature=identity;}
@@ -40,6 +40,31 @@
    if(signature!==identity)return [];
    return ids.map(id=>cache.get(id)?.row).filter(Boolean);
   };
+ }
+ function badgeFields(row){
+   const value=positive(row.ff),age=row.at?Math.max(0,Math.floor((Date.now()-row.at)/3600000))+'h old':'age unknown';
+   const text=(value===null?'N/A':value.toFixed(2))+(row.backup?' †':'');
+   const color=value===null?'#555b66':value<2?'#25623f':value<=3?'#775b12':'#a52b42';
+   const title=(value===null?'Fair Fight unavailable':'Fair Fight '+value.toFixed(2))+' · '+row.source+(row.backup?' · '+age:'');
+   return {text,color,title};
+ }
+ // Keep the mobile boundary limited to visible badge fields. Never forward keys,
+ // raw intelligence, or the viewer's stats. A slow provider cannot stall Weaver.
+ async function sellerBadges(rows,lookup,limit=2000){
+  if(!rows.length||!lookup)return {};
+  let timer;
+  try{
+   const ids=new Set(rows.map(row=>row[0]));
+   const scores=await Promise.race([lookup([...ids],'bazaar'),new Promise(resolve=>{
+    timer=setTimeout(()=>resolve([]),limit);
+   })]);
+   const result={};
+   for(const row of scores){
+    if(!ids.has(row.id)||!positive(row.ff))continue;
+    result[row.id]=badgeFields(row);
+   }
+   return result;
+  }catch{return {};}finally{clearTimeout(timer);}
  }
  function mentionId(anchor){
   try{const u=new URL(anchor.getAttribute('href'),'https://www.torn.com/');
@@ -104,11 +129,11 @@
   function schedule(){if(!active()||timer!==null)return;timer=global.setTimeout(()=>{timer=null;void flush();},Math.max(100,5000-(Date.now()-lastLookup)));}
   function paint(anchor,entry,row,isInline=false){
    entry.row=row;remembered.set(entry.id,row);while(remembered.size>300)remembered.delete(remembered.keys().next().value);
-   const value=positive(row.ff),age=row.at?Math.max(0,Math.floor((Date.now()-row.at)/3600000))+'h old':'age unknown';
-   entry.badge.textContent=(value===null?'N/A':value.toFixed(2))+(row.backup?' †':'');
-   entry.badge.style.backgroundColor=value===null?'#555b66':value<2?'#25623f':value<=3?'#775b12':'#a52b42';
-   entry.badge.title=(value===null?'Fair Fight unavailable':'Fair Fight '+value.toFixed(2))+' · '+row.source+(row.backup?' · '+age:'');
-   entry.badge.setAttribute('aria-label',entry.badge.title);entry.badge.hidden=false;
+   const fields=badgeFields(row);
+   entry.badge.textContent=fields.text;
+   entry.badge.style.backgroundColor=fields.color;
+   entry.badge.title=fields.title;
+   entry.badge.setAttribute('aria-label',fields.title);entry.badge.hidden=false;
    if(!isInline&&(entry.badge.parentElement!==anchor.parentElement||entry.badge.nextElementSibling!==anchor))anchor.before(entry.badge);entry.at=Date.now();
   }
   async function flush(){
@@ -191,6 +216,7 @@
   const unsubscribe=activity.subscribe(sync);sync();
   const controller={sync,stop(){stopped=true;unsubscribe?.();sync();}};document.__slinkChatFfController=controller;return controller;
  }
- global.SLINK_CHAT_FF=Object.freeze({playerId,mentionId,textMentions,fromRow,fromIntelligence,createLookup,mount});
+ global.SLINK_CHAT_FF=Object.freeze({playerId,mentionId,textMentions,fromRow,fromIntelligence,createLookup,sellerBadges,mount});
 })(globalThis);
+
 
