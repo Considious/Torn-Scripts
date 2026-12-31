@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.SLINK_BROWSER_PACKAGE||'playwright');
 const base=new URL('../',import.meta.url),manifest=JSON.parse(fs.readFileSync(new URL('source-manifest.json',base),'utf8'));
-const runtime=manifest.fragments.map(p=>fs.readFileSync(new URL(p,base),'utf8')).join('');
+let parts;
+if(process.env.SLINK_MOBILE_DIR){
+ const root=process.env.SLINK_MOBILE_DIR;
+ const meta=JSON.parse(JSON.parse(fs.readFileSync(root+'/latest.json')).payload).split;
+ const [core,adapter]=[meta.core,meta.pda].map(ref=>JSON.parse(fs.readFileSync(root+'/shared/'+ref.sha256+'.json')));
+ parts=adapter.map(recipe=>recipe.map(part=>typeof part==='string'?part:core[part]).join(''));
+}
+const runtime=parts?.[0]??manifest.fragments.map(p=>fs.readFileSync(new URL(p,base),'utf8')).join('');
 const browser=await launchFixtureBrowser(chromium, {executablePath:process.env.SLINK_BROWSER_EXECUTABLE||'C:/Program Files/Google/Chrome/Application/chrome.exe',headless:true});
 try{
 const page=await browser.newPage({viewport:{width:420,height:820},isMobile:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -19,7 +26,8 @@ window.__SLINK_PDA_STORAGE_BRIDGE__={protocol:1,document,channel:'fixture-save'}
 let writes=Promise.resolve();document.addEventListener('fixture-save',event=>{const payload=JSON.parse(event.detail);writes=writes.then(()=>{let value;if(payload.key==='slink-pda-dashboard:targets:v1'){const current=fixtureStore.get(payload.key)||{ops:[]};value={ops:[...current.ops,...(payload.value.ops||[]).filter(op=>!current.ops.some(old=>old.id===op.id))]};fixtureStore.set(payload.key,value);}else fixtureStore.set(payload.key,structuredClone(payload.value));document.dispatchEvent(new CustomEvent('fixture-save:ack',{detail:JSON.stringify({id:payload.id,ok:true,backend:'pda',value})}));});});
 });
 await page.addScriptTag({content:runtime});
-for(const addon of manifest.startupAddons)await page.addScriptTag({content:fs.readFileSync(new URL(addon.source,base),'utf8')});
+if(parts){for(const content of parts.slice(1))await page.addScriptTag({content});}
+else for(const addon of manifest.startupAddons)await page.addScriptTag({content:fs.readFileSync(new URL(addon.source,base),'utf8')});
 const host=page.locator('#slink-pda-dashboard-host'),targets=host.locator('[data-module-root="targetList"]'),alerts=host.locator('[data-module-root="alerts"]');
 assert.equal(await targets.locator('*').count(),0);assert.equal(await alerts.locator('*').count(),0,'Minimized Alerts must not construct its GUI');
 assert.equal(await host.locator('[data-module-root="access"] *').count(),0);

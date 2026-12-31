@@ -1,3 +1,7 @@
+# AND-65 · 2026-12-31
+
+PDA 0.4.317 supports the mobile descriptor when stable builds match. Runtime cache changes approved by owner for this loader only. Confirm two-object first load, previous runtime recovery after eviction, and reuse on physical devices. Storage protocol 3 and player data unchanged.
+
 # NEWS-01 · 2026-12-31
 
 Source 6c0f81930b69 uses the shared ticker filter. Only the current session retains PDA headline IDs and mute choice. No launcher or storage changes. Check a live newspaper link and notification after a silent initial load. MKT-09 depends on the central grants.

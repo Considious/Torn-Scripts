@@ -69,11 +69,21 @@ test('slower WebView cannot publish across an intervening successful update',asy
   try{await runUpdate(second,{cacheRecords:records});}finally{release();}
   await slow;
   assert.equal(index(records).active,second.manifest.releaseId);
-  assert.equal(index(records).previous,undefined);
-  assert.ok(![...records.keys()].some(key=>key.endsWith('slink-code='+first.manifest.releaseId)));
+  assert.equal(index(records).previous,first.manifest.releaseId);
+  assert.ok([...records.keys()].some(key=>key.endsWith('slink-code='+first.manifest.releaseId)));
   const offline=await startLauncher(second,{cacheRecords:records,session:session(),failManifest:true});
   assert.equal(offline.requests.length,0);
   assert(offline.executions[0].includes(second.manifest.revision));
+});
+test('offline startup rechecks the previous working runtime after cache corruption',async()=>{
+  const records=new Map();
+  await startLauncher(first,{cacheRecords:records});
+  await runUpdate(second,{cacheRecords:records});
+  records.set(indexKey,JSON.stringify({...index(records),entry:null}));
+  records.set(origin+'/pda/manifest.json?slink-code='+second.manifest.releaseId,'damaged');
+  const offline=await startLauncher(second,{cacheRecords:records,session:session(),failManifest:true});
+  assert.equal(offline.requests.length,0);
+  assert(offline.executions[0].includes(first.manifest.revision));
 });
 test('eviction uses bounded foreground downloads and cache failure stops cache attempts',async()=>{
   const retained=await startLauncher(first);

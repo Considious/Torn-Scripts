@@ -4,6 +4,10 @@ On Torn’s Stocks page, load stock data to compare selling one holding to fund 
 
 Efficiency checks Torn’s news ticker for newspaper announcements during alert refresh. The first successful check is silent. The on/off switch in Alert settings lasts for the current PDA session.
 
+## 0.4.317 · Shared mobile runtime
+
+The updated launcher checks the signed shared core and PDA adapter, reuses verified downloads and retains a previously working release for recovery. Older launchers keep receiving compiled bundles. This update changes the runtime cache only. Settings and player credentials stay in place.
+
 ## Installation and runtime updates
 
 2026-12-31 · Item Market shows available Fair Fight scores on Weaver seller cards. Backup estimates carry a dagger. No Market Watch tier is required.

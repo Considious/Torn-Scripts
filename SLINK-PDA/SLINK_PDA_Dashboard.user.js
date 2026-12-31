@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         SLINK PDA Dashboard
 // @namespace    Considious [3853023]
-// @version      0.4.316
+// @version      0.4.317
 // @description  Mobile-first SLINK dashboard for Torn PDA with Combat, Efficiency, Quality of Life, and shared permissions.
 // @author       Considious [3853023]
 // @updateURL    https://assets.sharedliveintelligencenetwork.app/pda/dashboard.user.js
@@ -135,7 +135,7 @@ function showFailure(error){
   'cachedRuntimeRecoveryResult','cachedRuntimeRecoveryFailure','distributionRecovery','settingsFailure'];
  const diagnostic={
   code:'SLINK_RUNTIME_LOAD', failedAt:new Date().toISOString(),
-  launcherVersion:'0.4.316',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
+  launcherVersion:'0.4.317',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',
   distributionManifest:{hostname:new URL(compiledManifestUrl).hostname,pathname:new URL(compiledManifestUrl).pathname},
   ...(typeof distSnapshot==='function'?distSnapshot():{})
  };
@@ -272,7 +272,7 @@ function showFailure(error){
  if(typeof globalThis.CustomEvent==='function'&&globalThis.crypto?.randomUUID){
   const number=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400000?value:0;
   const snapshot=()=>({
-   version:'0.4.316',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
+   version:'0.4.317',flags:Number(missingInterface)+2*Number(!!diagnostic.settingsFailure)+
     4*Number(!!diagnostic.outstandingOperationUnresolved)+8*Number(!!diagnostic.nativeBridgeAvailable)+
     16*Number(manifest)+32*Number(!!diagnostic.cachedRuntimeRecoveryAttempted)+
     64*Number(!!diagnostic.fallbackOrRetryAttempted)+128*Number(!!diagnostic.storageLockWaitMs),
@@ -1052,7 +1052,7 @@ const DIST_CACHE_NAME='slink-pda-distribution-v1';
 const DIST_MAX_CACHE_ENTRIES=32;
 const DIST_CACHE_TIMEOUT_MS=750;
 const distStalledNative=new Set();
-const DIST_LAUNCHER_VERSION='0.4.316';
+const DIST_LAUNCHER_VERSION='0.4.317';
 const distInFlight=new Map();
 const manifestInFlight=new Map();
 let distReadyPromise,distReadyState='unavailable',distResumed=false,distLastPolicyViolation=-Infinity;
@@ -1395,9 +1395,63 @@ function cachedDistributionParts(cached,runtimeCount){
  }
  return [...parts,source.slice(offset),...cached.addonSources];
 }
+// AND-65. The signed descriptor binds the compiled PDA revision to both
+// immutable objects. Only the runtime cache is involved in this handoff.
+async function mobileDescriptor(manifest){
+ const {payload,signature}=manifest.mobile;
+ if(typeof payload!=='string'||payload.length>16384||typeof signature!=='string'||signature.length>128)
+  throw Error('Invalid mobile release envelope');
+ const bytes=text=>Uint8Array.from(atob(text),c=>c.charCodeAt(0));
+ const key=await globalThis.crypto.subtle.importKey('spki',bytes('MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEMc7VJ1tbtgpuqNbM0hBeRDnSrUaaWdWftzVuog8y8hBlCTknQgPOuvzuR5xjPx7Z9OTvyCB9D226jQwOd6UkPg=='),
+  {name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+ if(!await globalThis.crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,bytes(signature),new TextEncoder().encode(payload)))
+  throw Error('Untrusted mobile release');
+ const {split,revision,channel,bridge}=JSON.parse(payload);
+ if(channel!=='slink-android-debug-v1'||bridge!==1||split?.schema!==1||!Number.isSafeInteger(revision)||revision<1||
+    split.compiled!==manifest.revision||split.protocol!==manifest.storageProtocol||!runtimeDigestPattern.test(split.pdaFiles))
+  throw Error('Incompatible mobile release');
+ for(const ref of [split.core,split.pda]){
+  if(!runtimeDigestPattern.test(ref?.sha256)||!Number.isSafeInteger(ref.bytes)||ref.bytes<1||ref.bytes>4194304)
+   throw Error('Invalid mobile object');
+ }
+ return {split,revision};
+}
+async function mobileBundle(manifest,descriptor,parts){
+ if(!Array.isArray(parts)||parts.length<2||parts.length>256||parts.some(s=>typeof s!=='string'))throw Error('Invalid mobile parts');
+ const signature=await stageDigest(parts.join('\n;\n'));
+ if(signature!==descriptor.split.pdaFiles)throw Error('Mobile assembly failed verification');
+ const [runtimeSource,...addonSources]=parts;
+ const bundle={schema:1,manifest,storageProtocol:manifest.storageProtocol,revision:manifest.revision,
+  clientVersion:manifest.clientVersion,signature,runtimeSource,addonSources,mobileRevision:descriptor.revision,savedAt:Date.now()};
+ if(!validBundle(bundle))throw Error('Incomplete mobile runtime');
+ return bundle;
+}
+async function fetchMobile(manifest,cached){
+ const descriptor=await mobileDescriptor(manifest);
+ const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()));
+ if(descriptor.revision<Math.max(index?.floor||0,cached?.mobileRevision||0))throw Error('Older mobile release');
+ const read=async ref=>{
+  const path=ref.sha256+'.json';
+  const url=new URL('/android/shared/'+path,compiledManifestUrl);
+  return JSON.parse(await distDownload(url.href,{...ref,path}));
+ };
+ const [core,recipes]=await Promise.all([read(descriptor.split.core),read(descriptor.split.pda)]);
+ if(!Array.isArray(core)||!Array.isArray(recipes)||recipes.length>256)throw Error('Invalid mobile recipe');
+ let remaining=12582912;
+ const parts=recipes.map(recipe=>{
+  if(!Array.isArray(recipe)||recipe.length>4096)throw Error('Invalid mobile entry');
+  return recipe.map(slot=>{
+   const text=Number.isSafeInteger(slot)?core[slot]:slot;
+   if(typeof text!=='string'||(remaining-=text.length)<0)throw Error('Invalid mobile part');
+   return text;
+  }).join('');
+ });
+ return mobileBundle(manifest,descriptor,parts);
+}
 async function fetchBundle(manifest,cached){
  if(!globalThis.crypto?.subtle)throw Error('SLINK cannot verify distribution files because SHA-256 is unavailable.');
  manifest=manifest||await readSourceManifest();
+ if(manifest.mobile)return fetchMobile(manifest,cached);
  const releaseRoot=new URL('releases/'+manifest.releaseId+'/',compiledManifestUrl);
  const sources=new Array(manifest.bundles.length);
  const runtimeCount=manifest.bundles.filter(bundle=>bundle.kind==='runtime').length;
@@ -1512,7 +1566,7 @@ async function executeBrowserSource(source){
   try{Promise.resolve(add('script',{textContent:code})).then(element=>{node=element;if(!node)finish(Error('The userscript manager could not insert the SLINK runtime. [SLINK_BROWSER_EXECUTION_UNAVAILABLE]'));else node.remove?.();},finish);}catch(error){finish(error);}
  });
 }
-async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.316',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
+async function executeBundle(e){globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__={...globalThis.__SLINK_PDA_STARTUP_DIAGNOSTIC__,launcherVersion:'0.4.317',distributionChannel:compiledManifestUrl.includes('/preview/')?'preview':'main',revision:e.revision};const t=document.getElementById(a),runtimeReady='true'===t?.dataset?.slinkReady;if(clearStartupFailureIfReady())return;t&&(t.dataset.slinkAddonsReady='false');const sources=['globalThis.__SLINK_PDA_ADDONS_READY__=false;'];if(!runtimeReady){startupMark('storage-start');const bootstrap=await startupPhase('bootstrap',()=>collectBootstrap(),8000);startupMark('storage-end');
 if(bootstrap.storageBackend==='read-only'&&!e.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT')){
  throw Object.assign(Error('Connect to download the SLINK recovery update.'),{startupPhase:'bootstrap',code:'SLINK_RECOVERY_UPDATE_REQUIRED'});
 }
@@ -1584,12 +1638,17 @@ async function readRuntimeIndex(cache){
  let value;
  try{value=JSON.parse(text);}catch{return {};}
  const index=Object.fromEntries(['active','previous'].filter(key=>releasePattern.test(value?.[key])).map(key=>[key,value[key]]));
+ if(Number.isSafeInteger(value?.floor))index.floor=value.floor;
  if(index.active&&value?.entry?.releaseId===index.active)index.entry=value.entry;
  return index;
 }
 async function verifyWorkingRuntime(entry,release){
  let manifest;
  try{manifest=parseDistributionManifest(JSON.stringify(entry?.manifest));}catch{return null;}
+ if(manifest.mobile){
+  if(manifest.releaseId!==release||entry.releaseId!==release||entry.revision!==manifest.revision)return null;
+  try{return await mobileBundle(manifest,await mobileDescriptor(manifest),entry.parts);}catch{return null;}
+ }
  if(manifest.releaseId!==release||entry.releaseId!==release||entry.revision!==manifest.revision||
     !Array.isArray(entry.parts)||entry.parts.length!==manifest.bundles.length)return null;
  const encoder=new TextEncoder(),runtime=[],addons=[];
@@ -1631,14 +1690,21 @@ async function publishWorkingRuntime(bundle,observed){
  const lock=globalThis.navigator?.locks;
  if(cacheUnavailable||!globalThis.caches)return;
  const manifest=bundle.manifest,release=manifest.releaseId;
- const parts=cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
+ const parts=bundle.mobileRevision?[bundle.runtimeSource,...bundle.addonSources]:cachedDistributionParts(bundle,manifest.bundles.filter(part=>part.kind==='runtime').length);
  const entry={releaseId:release,revision:manifest.revision,manifest,parts};
+ const floor=Math.max(observed.floor||0,bundle.mobileRevision||0);
+ if(bundle.mobileRevision&&bundle.mobileRevision<floor)return;
  if(!lock?.request){
   // Publish the complete verified entry atomically on WebViews without Web Locks.
   await cacheOperation(async()=>{
    const cache=await workingCache(),current=await readRuntimeIndex(cache);
    if(cacheUnavailable||!launcherVisible()||current.active!==observed.active||!await verifyWorkingRuntime(entry,release))return;
-   await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release,entry})));
+   if(current.floor>floor)return;
+   if(current.entry&&current.active!==release&&await verifyWorkingRuntime(current.entry,current.active))
+    await cache.put(runtimeBodyUrl(current.active),new Response(JSON.stringify(current.entry)));
+   const previous=current.active&&current.active!==release&&await readWorkingRuntime(cache,current.active)?current.active:current.previous;
+   await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release,entry,previous,floor})));
+   if(current.previous&&current.previous!==previous&&current.previous!==release)await cache.delete(runtimeBodyUrl(current.previous));
    const saved=await readRuntimeIndex(cache);
    await verifyWorkingRuntime(saved.entry,release);
   },2500);
@@ -1653,16 +1719,27 @@ async function publishWorkingRuntime(bundle,observed){
   if(cacheUnavailable)return;
   await cache.put(runtimeBodyUrl(release),new Response(JSON.stringify(entry)));
   if(cacheUnavailable||!await readWorkingRuntime(cache,release)||cacheUnavailable)return;
-  await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release})));
+  if(current.floor>floor)return;
+  if(current.entry&&current.active!==release&&await verifyWorkingRuntime(current.entry,current.active))
+   await cache.put(runtimeBodyUrl(current.active),new Response(JSON.stringify(current.entry)));
+  const previous=current.active&&current.active!==release&&await readWorkingRuntime(cache,current.active)?current.active:current.previous;
+  await cache.put(runtimeIndexUrl,new Response(JSON.stringify({active:release,previous,floor})));
   if((await readRuntimeIndex(cache)).active!==release)return;
   const retained=runtimeBodyUrl(release);
   const prefix=runtimeBodyUrl('');
   for(const request of await cache.keys()){
-   if(request.url.startsWith(prefix)&&releasePattern.test(request.url.slice(prefix.length))&&request.url!==retained){
+   if(request.url.startsWith(prefix)&&releasePattern.test(request.url.slice(prefix.length))&&request.url!==retained&&request.url!==runtimeBodyUrl(previous)){
     await cache.delete(request.url);
    }
   }
  }),2500);
+}
+// A format upgrade can have the same compiled revision as its fallback.
+function runtimeIdentity(manifest){
+ return manifest?.mobile?manifest.releaseId:manifest?.revision;
+}
+function alreadyLoaded(manifest,bundle){
+ return manifest.revision===bundle?.revision&&(!manifest.mobile||!!bundle.mobileRevision);
 }
 async function stageUpdate(current){
  const now=Date.now();
@@ -1670,7 +1747,7 @@ async function stageUpdate(current){
  sessionSet(updateCheck,String(now));
  try{
   const manifest=await readSourceManifest(4000);
-  if(!launcherVisible()||manifest.revision===current.revision||manifest.revision===sessionGet(rejectedRevision))return;
+  if(!launcherVisible()||alreadyLoaded(manifest,current)||runtimeIdentity(manifest)===sessionGet(rejectedRevision))return;
   if(!cacheUnavailable&&globalThis.caches)await fetchBundle(manifest,current);
   sessionSet(updateHint,JSON.stringify({from:current.revision,manifest}));
  }catch(error){distRecovery(error,current,'verified','already-running');}
@@ -1690,7 +1767,7 @@ function loadRuntime(force=false){
   const index=await cacheOperation(async()=>readRuntimeIndex(await workingCache()))||{};
   const recovering=Boolean(retryBundle);
   let cached=retryBundle||await findWorkingRuntime(index);
-  if(!force&&cached?.revision===sessionGet(rejectedRevision))cached=null;
+  if(!force&&runtimeIdentity(cached?.manifest)===sessionGet(rejectedRevision))cached=null;
   let staged;
   try{
    const hint=JSON.parse(sessionGet(updateHint));
@@ -1704,12 +1781,12 @@ function loadRuntime(force=false){
   // Refresh them once, retaining their offline path for healthy native reads.
   const needsGuard=cached&&!cached.runtimeSource.includes('SLINK_READ_ONLY_SNAPSHOT');
   if(needsGuard)staged=null;
-  if(!retryBundle&&(!cached||needsGuard||!retry&&(force||staged&&staged.revision!==cached.revision))){
+  if(!retryBundle&&(!cached||needsGuard||!retry&&(force||staged&&!alreadyLoaded(staged,cached)))){
    try{
     await waitForForeground();
     const manifest=!force&&staged||await readSourceManifest();
-    if(!force&&manifest.revision===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
-    selected=manifest.revision===cached?.revision?cached:await fetchBundle(manifest,cached);
+    if(!force&&runtimeIdentity(manifest)===sessionGet(rejectedRevision))throw Error('The current SLINK release did not start on the last attempt.');
+    selected=alreadyLoaded(manifest,cached)?cached:await fetchBundle(manifest,cached);
    }catch(error){
     if(error.code==='SLINK_STARTUP_DEFERRED'||!launcherVisible()){
      deferredStart=true;deferredForce||=force;
@@ -1728,17 +1805,17 @@ function loadRuntime(force=false){
     observeStartupCapability('bootstrap-failed');
     retryBundle=selected;
    }
-   else if(cached&&cached.revision!==selected.revision){sessionSet(updateHint,'');sessionSet(updateCheck,String(Date.now()));}
+   else if(cached&&runtimeIdentity(cached.manifest)!==runtimeIdentity(selected.manifest)){sessionSet(updateHint,'');sessionSet(updateCheck,String(Date.now()));}
    if(downloadError)distRecovery(downloadError,cached,cacheCheck,'failed',error);
-   if(cached&&cached.revision!==selected.revision&&error.confirmedRuntimeDefect===true){
-    sessionSet(rejectedRevision,selected.revision);sessionSet(updateHint,'');sessionSet(g,'1');
+   if(cached&&runtimeIdentity(cached.manifest)!==runtimeIdentity(selected.manifest)&&error.confirmedRuntimeDefect===true){
+    sessionSet(rejectedRevision,runtimeIdentity(selected.manifest));sessionSet(updateHint,'');sessionSet(g,'1');
     if(sessionGet(g)==='1'){globalThis.location.reload();return;}
    }
    return showFailure(error);
   }
   retryBundle=null;
   sessionSet(updateHint,'');
-  if(force&&selected.revision===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
+  if(force&&runtimeIdentity(selected.manifest)===sessionGet(rejectedRevision))sessionSet(rejectedRevision,'');
   if(downloadError){distRecovery(downloadError,cached,cacheCheck,'succeeded');return;}
   if(recovering||selected!==cached){
    sessionSet(updateCheck,String(Date.now()));
