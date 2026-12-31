@@ -450,6 +450,7 @@ function alertRows(snapshot) {
   const fresh = Number(snapshot?.at) > 0 && now - snapshot.at <= 15 * 60_000;
   const rows = engine.buildAlerts(fresh ? {
     data:snapshot.body, fetchedAt:snapshot.at, tradeEvents:snapshot.tradeEvents,
+    newspaper:alertRows.newsMuted ? null : alertRows.news,
     cityItemsBought:snapshot.cityBought, cityItemsAtReset:0, stockCatalog:snapshot.stockCatalog,
     cityShops:snapshot.cityShops, crimeUniques:cache,
     cluster:{status:cache.shopliftingStatus, subcrimes:cache.shopliftingSubcrimes, crimes:cache.user?.[4]}
@@ -569,7 +570,11 @@ showFallbackSystemAlert(alert, title, text, href);
 }
 function reconcileAlertNotifications(snapshot) {
 const active = alertRows(snapshot);
-const {activeIds:currentIds,added}=globalThis.SLINK_EFFICIENCY.notificationChanges(active,dataState.caches.alertNotificationIds);
+const news=active.filter(row=>row.id==='newspaper');
+const changes=globalThis.SLINK_EFFICIENCY.notificationChanges(news,alertRows.newsIds || []);
+alertRows.newsIds=changes.activeIds;
+changes.added.forEach(showSystemAlert);
+const {activeIds:currentIds,added}=globalThis.SLINK_EFFICIENCY.notificationChanges(active.filter(row=>row.id!=='newspaper'),dataState.caches.alertNotificationIds);
 added.filter(alert=>alert.id!=='prayer').forEach(showSystemAlert);
 const prayer=active.find(alert=>alert.id==='prayer');
 if(prayer&&dataState.settings.alerts.lastPrayerKey!==prayer.notificationKey){
@@ -622,7 +627,8 @@ const enabledCount = definitions.filter(definition => enabled[definition.id]).le
 const groups = [...new Set(definitions.map(definition => definition.group))];
 return `<details class="alert-settings" data-ui-key="alerts.settings" ${state.panels?.['alerts.settings'] ? 'open' : ''}><summary>Alert settings · ${enabledCount}/${definitions.length} enabled</summary>
 <p>Disabled alerts are removed from both the PDA alert list and phone notification flow.</p>
-<div class="alert-settings-actions"><button type="button" data-action="alerts-enable-all">Enable all</button><button type="button" data-action="alerts-disable-all">Disable all</button></div>
+<button type="button" role="switch" aria-checked="${!alertRows.newsMuted}" data-action="news-session">Newspaper announcements · ${alertRows.newsMuted?'Off':'On'} this session</button>
+<div class="alert-settings-actions"><button type="button" data-action="alerts-enable-all" >Enable all</button><button type="button" data-action="alerts-disable-all">Disable all</button></div>
 <div class="alert-settings-groups">${groups.map(group => `<fieldset><legend>${escapeHtml(group)}</legend>${definitions.filter(definition=>definition.group===group).map(definition=>`<label><input class="slink-switch" role="switch" type="checkbox" data-ui-autosave="true" data-alert-type="${escapeHtml(definition.id)}" ${enabled[definition.id]?'checked':''}><span>${escapeHtml(definition.label)}</span></label>`).join('')}</fieldset>`).join('')}</div>
 </details>`;
 }
@@ -669,7 +675,7 @@ for (const alert of alerts) {
   card.setAttribute('data-halloween-kind', globalThis.SLINK_HALLOWEEN_THEME?.alertKind(alert.id)||'');
   card.dataset.naughtyRefill=alert.id==='energyRefill'?'energy':alert.id==='nerveRefill'?'nerve':'';
   card.dataset.naughtyAlert=globalThis.SLINK_CHRISTMAS_THEME?.alertKind(alert.id)||'';
-  actions.insertAdjacentHTML('beforeend',`${alert.id==='prayer'?'<button type="button" data-action="snooze-alert" data-alert-id="prayer" data-prayed>Prayed</button>':''}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}${globalThis.SLINK_EFFICIENCY.SNOOZES.map(([label,ms])=>`<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="${ms/60000}">${label}</button>`).join('')}`);
+  actions.insertAdjacentHTML('beforeend',`${alert.id==='prayer'?'<button type="button" data-action="snooze-alert" data-alert-id="prayer" data-prayed>Prayed</button>':''}${alert.id === 'cityItems' ? '<button type="button" data-action="hide-city-until-reset">Hide until reset</button>' : ''}${alert.id === 'googlePlayPoints' ? '<button type="button" data-action="claim-google-play-points">Claimed — remind in 7 days</button>' : ''}${['disposalUnique', 'arsonUnique'].includes(alert.id) ? `<button type="button" data-action="crime-unique-checked" data-alert-id="${escapeHtml(alert.id)}">Checked today</button>` : ''}${alert.id==='newspaper'?'':globalThis.SLINK_EFFICIENCY.SNOOZES.map(([label,ms])=>`<button type="button" data-action="snooze-alert" data-alert-id="${escapeHtml(alert.id)}" data-minutes="${ms/60000}">${label}</button>`).join('')}`);
   list.append(card);
 }
 if(crimes)renderPdaCrimeTools(root.querySelector('[data-crime-tools]'),model);
@@ -702,6 +708,8 @@ const {data:body, tradeEvents, tradeEventsUnavailable, cityItemsBought:currentBo
   current:() => request('/v2/user/personalstats?stat=cityitemsbought','city item total'),
   baseline:() => request(`/v2/user/personalstats?stat=cityitemsbought&timestamp=${Math.floor(reset / 1000) - 1}`,'city item baseline')
 });
+if(!alertRows.newsMuted) alertRows.news=await engine.refreshNewspaper(alertRows.news,energyObservedAt,
+  (path,label)=>request('/v2/'+path,label));
 let cityError = failure ? errorMessage(failure) : '';
 let stockCatalog = dataState.caches.stockCatalog?.data || null;
 if (!dataState.caches.stockCatalog?.at || Date.now() - dataState.caches.stockCatalog.at >= 7 * 86_400_000) {

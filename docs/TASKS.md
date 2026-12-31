@@ -1,3 +1,7 @@
+# NEWS-01 · 2026-12-31
+
+Source 6c0f81930b69 uses the shared ticker filter. Only the current session retains PDA headline IDs and mute choice. No launcher or storage changes. Check a live newspaper link and notification after a silent initial load. MKT-09 depends on the central grants.
+
 # MKT-10 through MKT-13 · Stock upgrades and bank comparisons · 2026-12-31
 
 PDA source 19f21f44c459. Verify the stock sale comparison and payout timing on active holdings, and compare bank scenario totals to Torn. Additional APR samples last for this session only pending permission for longer retention. No storage or launcher changes.

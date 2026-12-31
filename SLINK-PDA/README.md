@@ -2,6 +2,8 @@
 
 On Torn’s Stocks page, load stock data to compare selling one holding to fund a benefit block. On Bank, compare base, TCI, full merits and combined payouts. APR trends use observed days only. PDA keeps additional observations for the current session.
 
+Efficiency checks Torn’s news ticker for newspaper announcements during alert refresh. The first successful check is silent. The on/off switch in Alert settings lasts for the current PDA session.
+
 ## Installation and runtime updates
 
 2026-12-31 · Item Market shows available Fair Fight scores on Weaver seller cards. Backup estimates carry a dagger. No Market Watch tier is required.

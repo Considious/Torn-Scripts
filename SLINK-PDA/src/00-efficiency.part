@@ -47,6 +47,7 @@
     Object.freeze({ id:'stockBenefits', label:'Stock benefits ready', group:'Benefits', groupedLabel:'Stock benefit ready', groupedOrder:15 }),
     Object.freeze({ id:'googlePlayPoints', label:'Google Play Points weekly prize', group:'Reminders', groupedLabel:'Weekly Google Play Points', groupedOrder:17 }),
     Object.freeze({ id:'factionOnboarding', external:true, label:'New faction member equipment check' }),
+    ...(SLINK ? [Object.freeze({ id:'newspaper', label:'Newspaper announcements', group:'Daily activity', groupedOrder:11 })] : []),
     Object.freeze({ id:'tradeUpdates', label:'Trade updates (Torn events)', group:'Daily activity', groupedLabel:'Trade updates (Torn events)', groupedOrder:10, defaultEnabled:false }),
     ...CRIME_UNIQUE_DEFINITIONS
   ]);
@@ -397,6 +398,57 @@
       tradeEvents:updateTradeEvents(previous?.tradeEvents, events, tradeUpdates ? since : 0, now)};
   }
 
+  const NEWSPAPER_INTERVAL = 10 * 60_000;
+  function newspaperEntry(row, now) {
+    const start = Number(row?.start_at) * 1000, end = Number(row?.end_at) * 1000;
+    if (!(start > 0 && start <= now) || (end > 0 && end <= now)) return null;
+    const text = String(row.headline || '').replace(/<[^>]*>/g,'').replace(/\s+/g,' ').trim().slice(0,240);
+    if (!text) return null;
+    const home = 'https://www.torn.com/newspaper.php';
+    let url;
+    try { url = new URL(row.link || home,home); } catch { return null; }
+    if (!['www.torn.com','torn.com'].includes(url.hostname) || url.port || url.username || url.password
+        || !['https:','http:'].includes(url.protocol)) return null;
+    const news = /^\/newspaper(?:\.php)?\/?$/i.test(url.pathname)
+      || (url.pathname === '/page.php' && url.searchParams.get('sid')?.toLowerCase() === 'newspaper');
+    if (!(row.link && news) && !/^newspaper(?:[ _-](article|announcement))?$/i.test(row.type)) return null;
+    url.protocol = 'https:';
+    const href = news ? url.href : home;
+    const key = Number.isSafeInteger(row.id) && row.id > 0 ? 'id:'+row.id : 'time:'+start+':'+href;
+    return {key, text, href, end};
+  }
+
+  async function refreshNewspaper(previous, now, request) {
+    if (previous?.checkedAt > now - NEWSPAPER_INTERVAL && previous.checkedAt <= now) return previous;
+    try {
+      const response = await request('torn/headlines?striptags=true','Newspaper headlines');
+      if (!Array.isArray(response?.headlines)) throw new Error('Missing headlines');
+      const seen = new Map(previous?.seen || []);
+      let active = (previous?.active || []).filter(item => item.until > now);
+      for (const row of response.headlines) {
+        const item = newspaperEntry(row, now);
+        if (!item) continue;
+        if (previous?.seeded && !seen.has(item.key)) {
+          active.push({...item, until:Math.min(item.end > 0 ? item.end : Infinity, now + 30 * 60_000)});
+        }
+        seen.delete(item.key);
+        seen.set(item.key, now);
+      }
+      return {checkedAt:now, seeded:true, seen:[...seen].filter(([,at]) => at >= now-30*DAY_MS).slice(-250),
+        active:active.slice(-10)};
+    } catch {
+      return {...previous, checkedAt:now, unavailable:true};
+    }
+  }
+
+  function newspaperAlerts(state, now) {
+    return (state?.active || []).filter(item => item.until > now).map(item => ({
+      id:'newspaper', settingId:'newspaper', soundId:'newspaper:'+item.key, notificationKey:'newspaper:'+item.key,
+      active:true, title:'New Torn newspaper announcement', detail:item.text, tone:'daily',
+      links:[['Read newspaper',item.href]]
+    }));
+  }
+
   function notificationChanges(rows, prior, pending=[]) {
     const keyed = new Map(rows.map(row => [row.notificationKey || row.soundId || row.id, row]));
     const known = new Set(Array.isArray(prior) ? prior : keyed.keys());
@@ -514,6 +566,7 @@
       { id:'disposalUnique', active:dailyCrimeUniqueDue(crimeById.disposalUnique, settings, now), title:'Check today’s Disposal jobs for missing uniques', detail:`${crimeById.disposalUnique?.completed || 0}/${crimeById.disposalUnique?.total || 0} unique outcomes completed. Jobs refresh daily; check for starred options before using today’s jobs.`, tone:'unique', links:[['Check Disposal','https://www.torn.com/page.php?sid=crimes#/disposal']] },
       { id:'arsonUnique', active:dailyCrimeUniqueDue(crimeById.arsonUnique, settings, now), title:'Check today’s Arson targets for missing uniques', detail:`${crimeById.arsonUnique?.completed || 0}/${crimeById.arsonUnique?.total || 0} unique outcomes completed at skill ${Math.floor(crimeById.arsonUnique?.skill || 0)}. Only skill-eligible missing targets trigger this reminder.`, tone:'unique', links:[['Check Arson','https://www.torn.com/page.php?sid=crimes#/arson']] },
       ...cityStockAlerts,
+      ...(settings.enabled.newspaper !== false ? newspaperAlerts(snapshot.newspaper,now) : []),
       ...(settings.enabled.tradeUpdates === true && Number(settings.tradeUpdatesSince) > 0
         ? (snapshot.tradeEvents || []).filter(alert => alert.at > Number(settings.tradeUpdatesSince) && alert.detectedAt >= now - 15 * 60_000)
           .map(alert => ({ ...alert, active:true, settingId:'tradeUpdates' })) : [])
@@ -650,7 +703,7 @@
   }
 
   global.SLINK_EFFICIENCY = Object.freeze({
-    USER_SELECTIONS, refreshInputs, notificationChanges, renderCard, googlePlayPointsAccess,
+    USER_SELECTIONS, refreshInputs, refreshNewspaper, notificationChanges, renderCard, googlePlayPointsAccess,
     ALERT_DEFINITIONS, GROUPED_ALERTS, SNOOZES,
     ALL_ALERT_IDS,
     ALERT_SCOPE,

@@ -1520,8 +1520,15 @@ moduleState.access.error = '';
 setTheme('slink-dark');
 renderAllModules();
 }
+if (action === 'news-session') {
+alertRows.newsMuted=!alertRows.newsMuted;
+alertRows.news=null;
+renderAlerts();
+return;
+}
 if (action === 'alerts-enable-all' || action === 'alerts-disable-all') {
 const enabled = action === 'alerts-enable-all';
+if(activeModuleName()!=='crimes'){alertRows.newsMuted=!enabled;if(!enabled)alertRows.news=null;}
 const types = normalizePdaAlertTypes(dataState.settings.alerts.enabledTypes);
 for (const definition of PDA_ALERT_TYPES) if (isPdaCrimeAlert(definition.id) === (activeModuleName() === 'crimes')) types[definition.id] = enabled;
 dataState.settings.alerts.enabledTypes = types;
