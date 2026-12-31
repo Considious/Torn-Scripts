@@ -1,6 +1,6 @@
 # AND-31 · Fair Fight seller badges · 2026-12-31
 
-PDA 700f27abf58b uses the existing Fair Fight provider and in-memory cache. The chat switch still controls chat only. Verify seller identity, unavailable scores and the backup marker after switching items. No storage or launcher change.
+PDA 1f3f4aacfe67 uses the existing Fair Fight provider and in-memory cache. The chat switch still controls chat only. Verify seller identity, unavailable scores and the backup marker after switching items. No storage or launcher change.
 
 # AND-31 / AND-37 · Weaver controls · 2026-12-31
 

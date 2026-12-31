@@ -218,5 +218,3 @@
  }
  global.SLINK_CHAT_FF=Object.freeze({playerId,mentionId,textMentions,fromRow,fromIntelligence,createLookup,sellerBadges,mount});
 })(globalThis);
-
-
