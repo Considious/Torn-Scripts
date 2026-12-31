@@ -241,5 +241,124 @@
     return {quantity,readRows,decorate,renderTrade,readLife,currentHospital,medicalSignature};
   }
 
-  global.SLINK_QOL=Object.freeze({createItemView,inventoryQuantity,decorations,BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
+  const hideMinutes=[5,60,180,720], refreshMinutes=[10,30,60,180,720,'daily'];
+  const floor=600000,day=86400000;
+  function weaverState(raw={},now=Date.now()){
+    const hidden={};
+    for(const [id,end] of Object.entries(raw?.hidden||{}))
+      if(/^[1-9]\d{0,9}$/.test(id)&&Number.isSafeInteger(end)&&end>now)hidden[id]=end;
+    return {hidden,duration:hideMinutes.includes(raw?.duration)?raw.duration:0,
+      schedule:refreshMinutes.includes(raw?.schedule)?raw.schedule:0,
+      since:Number(raw?.since)||0,last:Number(raw?.last)||0};
+  }
+  function weaverDue(state){
+    if(!state.schedule)return Infinity;
+    const anchor=Math.max(state.last,state.since);
+    return Math.max(state.last+floor,state.schedule==='daily'?
+      (Math.floor(anchor/day)+1)*day:anchor+state.schedule*60000);
+  }
+  // The host supplies the authenticated owner. A caller never supplies a POST target.
+  function weaverService({owner,read,write,post,enabled=()=>true,clock=Date.now}){
+    let queue=Promise.resolve();
+    async function handle({action='read',value,seller,remember}={}){
+      const id=Number(await owner());
+      if(!Number.isSafeInteger(id)||id<=0)throw Error('Verify your SLINK identity.');
+      const raw=await read(id),now=clock(),state=weaverState(raw,now);
+      const send=action==='tick'||action==='manual';
+      if(action==='hide'&&hideMinutes.includes(value)&&/^[1-9]\d{0,9}$/.test(String(seller))){
+        state.hidden[seller]=now+value*60000;
+        if(remember===true)state.duration=value;
+      }else if(action==='duration'&&(!value||hideMinutes.includes(value)))state.duration=value||0;
+      else if(action==='schedule'&&(value===0||refreshMinutes.includes(value))){
+        if(state.schedule!==value){state.schedule=value;state.since=now;}
+      }else if(action==='restore')state.hidden={};
+      else if(send){
+        if(action==='tick'&&(now<weaverDue(state)||!await enabled(id)))return state;
+        if(state.last&&now<state.last+floor)throw Error('Wait '+Math.ceil((state.last+floor-now)/60000)+' min before refreshing again.');
+        state.last=now;
+      }else if(action==='read')return state;
+      else throw Error('Invalid Weaver setting.');
+      if(Number(await owner())!==id)throw Error('Account changed.');
+      await write(id,state);
+      if(send){
+        if(Number(await owner())!==id)throw Error('Account changed.');
+        const reply=await post('https://weav3r.dev/api/bazaar/refresh',{method:'POST',credentials:'omit',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({playerId:id})});
+        if(reply?.error||reply?.success===false)throw Error('Weaver declined the refresh.');
+      }
+      return state;
+    }
+    return input=>{
+      const task=queue.then(()=>handle(input));
+      queue=task.catch(()=>{});
+      return task;
+    };
+  }
+  function watchWeaver(call){
+    let busy=false;
+    async function tick(){
+      if(busy||global.document?.hidden)return;
+      busy=true;
+      try{await call({action:'tick'});}catch{}finally{busy=false;}
+    }
+    global.document?.addEventListener('visibilitychange',tick);
+    if(!global.setInterval)return;
+    global.setInterval(tick,60000);
+    void tick();
+  }
+  function ownBazaarButton(doc,call){
+    let control;
+    return function update(active){
+      if(!active||!doc.location){control?.remove();return;}
+      const url=new URL(doc.location.href);
+      const own=active&&(url.pathname==='/bazaar.php'||(url.pathname==='/page.php'&&url.searchParams.get('sid')==='bazaar'))&&
+        /^#\/(add|manage)([/?]|$)/i.test(url.hash)&&!url.searchParams.has('userId');
+      const anchor=own&&doc.querySelector('#bazaarRoot,[id*="bazaar-root"],[data-testid="bazaar"],.content-wrapper,#mainContainer');
+      if(!anchor){control?.remove();return;}
+      if(control?.isConnected)return;
+      control=doc.createElement('button');
+      control.type='button';control.textContent='Refresh my bazaar on Weaver';
+      control.style.cssText='margin:5px;padding:5px 9px;color:#a8efff;background:#172935;border:1px solid #53798a;border-radius:5px';
+      control.onclick=async event=>{
+        if(!event.isTrusted||control.disabled)return;
+        const b=control;b.disabled=true;
+        try{await call({action:'manual'});b.textContent='Weaver refresh requested';}
+        catch(e){b.textContent=e.message||'Refresh failed';}
+        finally{b.disabled=false;}
+      };
+      anchor.prepend(control);
+    };
+  }
+    function drawWeaver(manager,node,button,call){
+      const group=node('fieldset'),message=node('small','Loading…',{role:'status'});
+      group.append(node('legend','Weaver bazaars'),message);
+      group.style.cssText='min-width:0;margin:6px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px';
+      manager.append(group);
+      const update=async input=>{
+        group.disabled=true;
+        try{
+          const state=await call(input);
+          if(!group.isConnected)return;
+          const label=v=>v==='daily'?'Daily at reset (00:00 TCT)':v<60?v+' min':v===60?'1 hour':v/60+' hours';
+          function select(key,title,choices,empty){
+            const row=node('label',title+' '),menu=node('select');
+            for(const v of [0,...choices])menu.append(node('option',v?label(v):empty,{value:String(v)}));
+            menu.value=String(state[key]);
+            menu.onchange=()=>update({action:key,value:menu.value==='daily'?'daily':Number(menu.value)});
+            row.style.cssText='display:grid;gap:3px;min-width:0';menu.style.maxWidth='100%';row.append(menu);group.insertBefore(row,message);
+          }
+          group.replaceChildren(node('legend','Weaver bazaars'),message);
+          select('duration','Hide seller for',hideMinutes,'Ask every time');
+          select('schedule','Auto-refresh my bazaar',refreshMinutes,'Off');
+          const count=Object.keys(state.hidden).length;
+          if(count)group.insertBefore(button('Restore hidden ('+count+')',()=>update({action:'restore'})),message);
+          group.insertBefore(button('Refresh my bazaar now',()=>update({action:'manual'})),message);
+          message.style.display='block';
+          message.textContent=(input.action==='manual'?'Refresh requested. ':'')+'Refresh sends your player ID to Weaver while SLINK is open. Minimum 10 minutes.';
+        }catch(error){message.textContent=error.message||'Weaver settings unavailable.';}
+        finally{group.disabled=false;}
+      };
+      void update({action:'read'});
+    }
+  global.SLINK_QOL=Object.freeze({drawWeaver,weaverState,weaverDue,weaverService,watchWeaver,ownBazaarButton,hideMinutes,refreshMinutes,createItemView,inventoryQuantity,decorations,BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
 })(globalThis);

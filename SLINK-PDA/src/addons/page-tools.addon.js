@@ -11,7 +11,25 @@
     return {items};
   }
   const bazaarQuote=global.SLINK_BAZAAR_PRICING.create(path=>api.tornJson(path,'SLINK Bazaar pricing', { priority:'high' }));
+  const weaverRecords=()=>api.settings(ID,{accounts:{}}).weaver ||= {};
+  const weaver=Q.weaverService({
+    owner:account,read:id=>weaverRecords()[id],
+    write:async(id,state)=>{
+      const records=weaverRecords(),old=records[id];
+      records[id]=state;
+      try{await api.save();}catch(error){records[id]=old;throw error;}
+    },
+    enabled:()=>settings().enabled!==false,
+    post:(_url,options)=>api.refreshOwnWeaver(JSON.parse(options.body).playerId)
+  });
+  global.SLINK_WEAVER_PREFS=async input=>{
+    if(!['read','hide'].includes(input?.action))return;
+    const {duration,hidden}=await weaver(input);
+    return {duration,hidden};
+  };
+  Q.watchWeaver(weaver);
   const controller=global.SLINK_QOL_UI.create({
+    weaver,
     wheel:api.quickWheel,
     allowed:()=>api.hasScope('slink.adhd.alerts'),load:async()=>({allowed:api.hasScope('slink.adhd.alerts'),settings:settings()}),
     save:value=>{const task=queue.then(async()=>{const old={...settings()};Object.assign(settings(),value);try{await api.save();}catch(error){Object.assign(settings(),old);throw error;}});queue=task.catch(()=>{});return task;},

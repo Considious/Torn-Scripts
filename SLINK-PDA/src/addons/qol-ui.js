@@ -68,6 +68,7 @@
       const guide=globalThis.SLINK_HELP?.forRoot(manager.getRootNode())||globalThis.SLINK_HELP?.forRoot(doc.body);
       guide?.entry(manager.querySelector('.qw-editor summary'),'page-tools.wheel');
       manager.append(node('h3','Page tools'));
+      if(host.weaver&&allowed)Q.drawWeaver(manager,node,button,host.weaver);
       for(const [key,label]of [['enabled','Enable page tools'],['quickItems','Quick-use favorites'],['customLinks','Custom links'],['effects','Item effects'],['values','Item values'],['hideBazaarDescription','Hide Bazaar description'],['timers','Enable SLINK timers']]){
         const l=node('label'),input=node('input',undefined,{type:'checkbox',role:'switch',class:'slink-switch'});input.dataset.helpSetting=key;input.checked=config[key];input.addEventListener('change',()=>void mutate(s=>({...s,[key]:input.checked})).catch(e=>notice(e.message)));l.append(input,doc.createTextNode(label));manager.append(l);
       }
@@ -161,7 +162,9 @@
       });
       observer.observe(scope,{childList:true,subtree:true,characterData:true,attributeFilter:['data-qty','data-quantity','hidden']});
     }
+    const ownButton=host.weaver&&Q.ownBazaarButton(doc,host.weaver);
     function syncBazaarDescription(){
+      ownButton?.(active()&&config.enabled);
       seller?.refresh();
       trade?.refresh();
       const url=new URL(global.location.href);

@@ -121,3 +121,18 @@ for(const info of [
   assert.equal(await host.updates(),info);
 }
 assert.deepEqual(updateSignals,['0.4.317']);
+
+id=1;fail=false;
+await host.weaver({action:'hide',seller:15,value:720,remember:true});
+assert.equal((await host.weaver()).duration,720);
+id=2;
+assert.equal((await host.weaver()).duration,0);
+fail=true;
+await assert.rejects(host.weaver({action:'schedule',value:30}),/Simulated/);
+assert.equal((await host.weaver()).schedule,0);
+fail=false;
+let posted;
+api.refreshOwnWeaver=player=>{posted=player;};
+await host.weaver({action:'manual',playerId:777});
+assert.equal(posted,2);
+assert.equal(await box.SLINK_WEAVER_PREFS({action:'manual'}),undefined);

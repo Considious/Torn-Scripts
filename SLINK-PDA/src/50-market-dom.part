@@ -1135,11 +1135,69 @@ if (delay === 1_500 && marketPurchaseState.pendingBazaarPurchase === pending) ma
 }
 // Shared inline seller view. The host supplies only normalized public market data.
 function inlineBazaars(load) {
-  let box, item=0, rev=0, timer, lastTry=0;
+  let box, item=0, rev=0, timer, lastTry=0, expiry, resize, reload;
+  let local={duration:0,hidden:{}};
+  const prefs=input=>globalThis.SLINK_WEAVER_PREFS?.(input) ?? window.slinkTornTools?.weaver?.(input);
+  function picker(root, name, onChoice) {
+    const prevFocus = root.activeElement;
+    const dlg = document.createElement('dialog');
+    dlg.setAttribute('aria-modal', 'true');
+    dlg.setAttribute('aria-label', `Remove ${name} from listings for how long?`);
+    dlg.tabIndex = -1;
+
+    const msg = document.createElement('div');
+    msg.textContent = `Remove ${name} from listings for how long?`;
+    dlg.appendChild(msg);
+
+    const times = [
+      ['5 min', 5],
+      ['1 hour', 60],
+      ['3 hours', 180],
+      ['12 hours', 720]
+    ];
+
+    const btns = times.map(([label, mins]) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => finish(mins);
+      dlg.appendChild(b);
+      return b;
+    });
+
+    const label = document.createElement('label');
+    const chk = document.createElement('input');
+    chk.type = 'checkbox';
+    label.append(chk, ' Make this my default choice (editable in Quality of Life > Page Tools)');
+    dlg.appendChild(label);
+
+    const cancel = document.createElement('button');
+    cancel.textContent = 'Cancel';
+    cancel.onclick = () => finish(null);
+    dlg.appendChild(cancel);
+
+    function finish(mins) {
+      dlg.close();
+      dlg.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (mins !== null) onChoice(mins, chk.checked);
+    }
+
+    dlg.oncancel = (e) => {
+      e.preventDefault();
+      finish(null);
+    };
+
+    root.appendChild(dlg);
+    dlg.showModal();
+    btns[0].focus();
+  }
+
   const num=n=>Number(n).toLocaleString('en-US');
   const money=n=>n>0?'$'+num(n):'—';
   function remove(){
-    clearTimeout(timer);
+    clearTimeout(timer);clearTimeout(expiry);resize?.disconnect();
+    if(reload)window.removeEventListener('focus',reload);
+    reload=null;
     box?.remove();
     box=null;
     item=0;
@@ -1179,7 +1237,16 @@ function inlineBazaars(load) {
       label{display:grid;color:#b3c6d6;font-size:11px}
       select,input,button{box-sizing:border-box;border:1px solid #445764;color:inherit;background:#0b121a;border-radius:4px;padding:4px;min-height:30px;font:inherit}
       input{width:70px}button{margin-left:auto;color:#7dddec;cursor:pointer}button:disabled{opacity:.55}
-      section{display:flex;overflow-x:auto;gap:5px;margin-top:6px;scroll-snap-type:x proximity}
+      section{display:flex;overflow-x:auto;gap:5px;margin-top:6px;touch-action:pan-x pan-y pinch-zoom;overscroll-behavior-x:contain;scrollbar-color:#659bb4 #0b121a}
+      article{position:relative;flex:0 0 126px;min-width:0;display:flex}
+      article button{position:absolute;right:1px;top:1px;min-height:24px;width:24px;padding:0;font-size:16px;border:0;background:transparent}
+      article button:hover{background:#405262}
+      b{padding-right:20px}
+      input[type=range]{width:100%;accent-color:#76d3ed;min-height:18px;padding:0;cursor:grab;touch-action:pan-y}
+      dialog{background:#172935;color:inherit;border:1px solid #53798a;border-radius:6px;max-width:min(300px,78vw);font:13px/1.5 system-ui}
+      dialog::backdrop{background:#0009}dialog button{margin:5px 3px 5px 0;padding:6px}
+      dialog label{display:flex;align-items:center;gap:6px;font-size:12px}
+      dialog input{width:18px;flex:none}
       a{display:grid;flex:0 0 112px;min-width:0;border:1px solid #334655;border-radius:5px;padding:6px;background:#202e3b;color:inherit;text-decoration:none;scroll-snap-align:start}
       b{color:#87e5fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
       a:hover,a:focus{border-color:#87e5fa}
@@ -1189,15 +1256,56 @@ function inlineBazaars(load) {
     <label>Min qty<input type="number" min="0" inputmode="numeric"></label>
     <label>Max price<input type="number" min="0" inputmode="numeric"></label>
     <label>Results<input type="number" min="1" max="100" value="100" inputmode="numeric"></label></form>
-    <section></section><footer><span role="status">Checking Weaver…</span><button>Refresh</button></footer></details>`;
+    <section tabindex="0" aria-label="Bazaar sellers"></section><input type="range" aria-label="Scroll bazaars" min="0" value="0" hidden><footer><span role="status">Checking Weaver…</span><button>Refresh</button></footer></details>`;
     list.before(box);
     const get=s=>root.querySelector(s);
     const [sort,order,min,max,limit]=root.querySelectorAll('select,input');
     const status=get('[role=status]'), button=get('button'), rail=get('section');
-    let data;
+    const slider=get('[type=range]');
+    function measure(){
+      const width=Math.max(0,rail.scrollWidth-rail.clientWidth);
+      slider.hidden=!width;
+      slider.max=String(width);
+      slider.value=String(rail.scrollLeft);
+    }
+    slider.oninput=()=>{rail.scrollLeft=Number(slider.value);};
+    rail.onscroll=measure;
+    // Keep horizontal gestures inside the rail without cancelling vertical scrolling.
+    rail.addEventListener('touchmove',e=>e.stopPropagation(),{passive:true});
+    resize=new ResizeObserver(measure);
+    resize.observe(rail);
+    let data,change=0;
+    async function readPrefs(){
+      const ticket=++change;
+      try{
+        const state=await prefs({action:'read'});
+        if(state?.hidden&&ticket===change&&box?.shadowRoot===root){local=state;paint();}
+      }catch{} // Public results never wait for account settings.
+    }
+    async function hide(row,value,remember){
+      const ticket=++change;
+      const seller=row.sellerId;
+      let saved=false;
+      try{
+        const state=await prefs({action:'hide',seller,value,remember});
+        if(ticket!==change||box?.shadowRoot!==root)return;
+        if(state?.hidden){local=state;saved=true;}
+      }catch{}
+      if(ticket!==change||box?.shadowRoot!==root)return;
+      if(!saved){
+        local.hidden[seller]=Date.now()+value*60000;
+        if(remember)local.duration=value;
+      }
+      paint();
+      if(!saved)status.textContent+=' · hidden in this tab only';
+    }
     function paint(){
-      if(!data) return;
-      const rows=data.rows.map(([sellerId,sellerName,price,quantity,updatedAt])=>({sellerId,sellerName,price,quantity,updatedAt})).filter(r=>r.quantity>=Number(min.value)&&(!max.value||r.price<=Number(max.value)))
+      if(!data||box?.shadowRoot!==root) return;
+      clearTimeout(expiry);
+      const now=Date.now(),ends=Object.values(local.hidden).filter(t=>t>now);
+      if(ends.length)expiry=setTimeout(paint,Math.min(...ends)-now+10);
+      const offset=rail.scrollLeft;
+      const rows=data.rows.map(([sellerId,sellerName,price,quantity,updatedAt])=>({sellerId,sellerName,price,quantity,updatedAt})).filter(r=>!(local.hidden[r.sellerId]>now)&&r.quantity>=Number(min.value)&&(!max.value||r.price<=Number(max.value)))
         .sort((a,b)=>(a[sort.value]-b[sort.value])*Number(order.value)).slice(0,Math.min(100,Math.max(1,Number(limit.value)||100)));
       rail.replaceChildren();
       for(const row of rows){
@@ -1208,8 +1316,18 @@ function inlineBazaars(load) {
         const mins=Math.max(0,Math.floor((Date.now()-row.updatedAt)/60000));
         age.textContent=!row.updatedAt?'Age unknown':mins<1?'Just now':mins<60?mins+' min ago':Math.floor(mins/60)+' h ago';
         card.append(name,money(row.price)+' × '+num(row.quantity),age);
-        rail.append(card);
+        const wrapper=document.createElement('article'),close=document.createElement('button');
+        close.type='button'; close.textContent='×';
+        close.setAttribute('aria-label','Hide '+row.sellerName);
+        close.onclick=event=>{
+          event.preventDefault();event.stopPropagation();
+          if(local.duration)void hide(row,local.duration,false);
+          else picker(root,row.sellerName,(minutes,remember)=>hide(row,minutes,remember));
+        };
+        wrapper.append(card,close);rail.append(wrapper);
       }
+      rail.scrollLeft=offset;
+      measure();
       status.textContent=rows.length?rows.length+' bazaars · '+num(rows.reduce((n,r)=>n+r.quantity,0))+' items · Weaver':data.rows.length?'No matches in the first 100 offers':'No bazaar offers';
     }
     get('form').oninput=paint;
@@ -1238,6 +1356,7 @@ function inlineBazaars(load) {
         }
         if(!Array.isArray(result.rows)) throw Error();
         data=result;
+        void readPrefs();
         get('summary').textContent='SLINK · '+(data.name||image?.alt||'Item #'+id)+' · Bazaars';
         get('small').textContent='Value '+money(data.value)+'   ·   Average '+money(data.average);
         paint();
@@ -1249,6 +1368,8 @@ function inlineBazaars(load) {
       }
     }
     button.onclick=refresh;
+    reload=readPrefs;
+    window.addEventListener('focus',reload);
     button.disabled=true;
     timer=setTimeout(refresh,Math.max(250,1000-(Date.now()-lastTry)));
   }
