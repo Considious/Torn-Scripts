@@ -52,12 +52,51 @@
     const token=row.id.toUpperCase();
     return [...market().values()].find(s=>String(s.acronym).toUpperCase()===token)?.id??null;
   }
+  let upgrade,destination,armory,comparisons;
+  function drawUpgrade(){
+    const old=destination.value;
+    const targets=(data?.benefitRows||[]).filter(row=>!hidden.has(row.id)&&row.periodDays>0);
+    upgrade.hidden=!targets.length;
+    destination.replaceChildren(...targets.map(row=>{
+      const option=element('option',row.acronym+' · Tier '+row.tier+' · '+compact(row.incrementalCost));
+      option.value=String(row.id);return option;
+    }));
+    if(targets.some(row=>String(row.id)===old))destination.value=old;
+    armory.disabled=!(data?.factionCash>0);
+    compareUpgrade();
+  }
+  function compareUpgrade(){
+    const target=data?.benefitRows?.find(row=>String(row.id)===destination.value);
+    comparisons.replaceChildren();
+    if(!target)return;
+    const funds=armory.checked?data.availableCash:data.cash;
+    if(!Number.isFinite(funds)){comparisons.textContent='Cash unavailable. Refresh before comparing sales.';return;}
+    const daily=target.payoutValue/target.periodDays;
+    comparisons.append(element('p','Next block adds '+money(target.payoutValue)+' · '+target.cadenceLabel+' · '+money(daily)+'/day. Funds '+money(funds)+'.'));
+    if(funds>=target.incrementalCost){comparisons.append('Already affordable. No sale needed.');return;}
+    const candidates=model.saleOptions(data,target,funds).filter(option=>!hidden.has(option.row.id));
+    comparisons.append(element('strong',money(target.incrementalCost-funds)+' still needed'));
+    if(!candidates.length)comparisons.append(element('p','No other visible, priced repeatable holdings to compare.'));
+    for(const {row,quantity,fee,net,lost,lostDaily,shortfall,delta,recoveryDays} of candidates){
+      const line=element('details'), label=element('summary');
+      const verdict=shortfall?compact(shortfall)+' short':delta>0?'+'+money(delta)+'/day':delta===0?'Same income · keep':money(delta)+'/day · keep';
+      label.textContent=row.acronym+' · '+quantity.toLocaleString()+' shares · '+verdict;
+      label.style.color=shortfall||delta<=0?'inherit':'var(--sp-success)';
+      line.append(label,element('div','Sell '+quantity.toLocaleString()+' at '+money(row.price)+' → '+money(net)+' net · fee '+money(fee)),
+        element('div','Hold: '+money(row.currentPayout/row.periodDays)+'/day · '+(row.currentPayout?row.timing:'No active block')),
+        ...(shortfall?[]:[element('div','After upgrade: '+money(row.currentPayout/row.periodDays+delta)+'/day from remaining shares and the new block')]),
+        element('div','Lose '+lost+' block'+(lost===1?'':'s')+' ('+money(lostDaily)+'/day)'+(lost?' · Check pending payouts before selling.':'')),
+        element('div',shortfall?'Cannot fund this upgrade alone.':recoveryDays!==null?'Sale fee recovered in about '+recoveryDays+' days at average income.':'No income gain to recover the fee.'));
+      comparisons.append(line);
+    }
+    comparisons.append(element('small','Each alternative sells one holding. Excludes passive and unpriced benefits. Estimates use current prices, a 0.1% fee and average income. Actual payouts follow the benefit timer. No trades are placed.'));
+  }
   function refreshDisplay(){
     const prices=new Map([...market()].map(([id,s])=>[id,s.market?.price]));
     const result=model.portfolio(data?.holdings,prices);
     summary.textContent=result?`Portfolio value: ${money(result.value)} · Unrealized profit/loss before fees: ${money(result.profit)}`:'Load stock data to see your portfolio and benefit costs.';
     controls.textContent=showHidden?'Hide filtered stocks':`Show hidden stocks (${hidden.size})`;
-    renderRecommendations();
+    renderRecommendations();drawUpgrade();
   }
   function renderRecommendations(){
     if(!recommendationList)return;
@@ -69,8 +108,8 @@
       const item=element('li');
       const label=element('strong',stock.acronym+' · Tier '+(stock.tier||1)+' · '+stock.name);
       const detail=stock.education ? stock.benefitDescription+' · Education still in progress'
-        : compact(stock.weeklyValue)+'/week · '+compact(stock.monthlyValue)+'/month · '+
-          (stock.monthlyRoi*100).toFixed(2)+'% monthly ROI · '+(stock.payoutRoi*100).toFixed(2)+'% per payout';
+        : compact(stock.dailyValue??stock.weeklyValue/7)+'/day · '+compact(stock.weeklyValue)+'/week · '+compact(stock.monthlyValue)+'/month · '+
+          ((stock.weeklyRoi??stock.monthlyRoi*7/30.4375)*100).toFixed(2)+'% weekly ROI · '+(stock.monthlyRoi*100).toFixed(2)+'% monthly ROI · '+(stock.payoutRoi*100).toFixed(2)+'% per payout';
       item.append(label,element('div',compact(stock.incrementalCost)+' to buy · '+detail));
       return item;
     });
@@ -159,14 +198,32 @@
       const h=holding(id),price=stock?.market?.price,shares=h?.shares??0;
       const income=data?.benefitRows?.find(entry=>Number(entry.id)===id);
       const goal=income?.nextThreshold??(data&&stock&&model.threshold(stock.bonus?.requirement,shares,{passive:stock.bonus?.passive===true,cap:stock.acronym==='MCS'?10:Infinity}));
-      const show=info&&goal!=null&&price>0&&!info.querySelector('.tt-cost-to-next');
+      const duplicate=info?.querySelector('.tt-cost-to-next');
+      const payout=income?.currentPayout>0?'Next payout '+compact(income.currentPayout):'';
+      const show=info&&goal!=null&&price>0&&(!duplicate||payout);
       if(show){
         if(!benefit){benefit=element('small');benefit.className='slink-stock-benefit';globalThis.SLINK_TORN_COMPONENTS?.mark(benefit,'slink-page-positive');info.append(benefit);}
-        const text=(income?'Tier '+income.tier+': ':'Next benefit: ')+compact(income?.incrementalCost??(goal-shares)*price);
+        const cost=(income?'Tier '+income.tier+': ':'Next benefit: ')+compact(income?.incrementalCost??(goal-shares)*price);
+        const text=[payout,duplicate?'':cost].filter(Boolean).join(' · ');
         if(benefit.textContent!==text)benefit.textContent=text;
-        const detail=(goal-shares).toLocaleString()+' more shares · estimated '+money(income?.incrementalCost??(goal-shares)*price);
+        const detail=(goal-shares).toLocaleString()+' more shares · estimated '+money(income?.incrementalCost??(goal-shares)*price)
+          +(payout?' · '+income.timing:'');
         if(benefit.title!==detail)benefit.title=detail;
       }else if(benefit)benefit.remove();
+      let stats=row.querySelector('.slink-stock-rates');
+      if(info&&income?.periodDays>0){
+        if(!stats){
+          stats=element('details');stats.className='slink-stock-rates';
+          stats.style.cssText='font:11px/1.4 system-ui;overflow-wrap:anywhere';
+          stats.onclick=event=>event.stopPropagation();
+          stats.append(element('summary'),element('div'));info.append(stats);
+        }
+        const caption='ROI · '+(income.weeklyRoi*100).toFixed(2)+'%/wk';
+        const body=(payout?income.timing+' · ':'')+'Tier '+income.tier+' · '+(income.monthlyRoi*100).toFixed(2)+'%/mo · '+money(income.payoutValue/income.periodDays)+'/day average';
+        if(stats.title!==body)stats.title=body;
+        if(stats.firstChild.textContent!==caption)stats.firstChild.textContent=caption;
+        if(stats.lastChild.textContent!==body)stats.lastChild.textContent=body;
+      }else stats?.remove();
     }
     const blocks=new Set(Array.from(root.querySelectorAll(tradeSelector)).filter(block=>
       shown(block)&&Array.from(block.querySelectorAll(quantitySelector)).some(shown)));
@@ -204,6 +261,10 @@
       return;
     }
     const style=element('style',`
+      .slink-upgrade{margin:8px 0;min-width:0;overflow-wrap:anywhere;font:12px/1.5 system-ui}
+      .slink-upgrade summary{cursor:pointer;font-weight:600;padding:6px 0}
+      .slink-upgrade select{max-width:100%;margin:4px 8px 4px 0}
+      .slink-upgrade details{border-top:1px solid #8885;padding:2px 0}
       .slink-stock-filtered{display:none!important}
       #stockmarketroot .slink-stock-hide{display:block!important;inline-size:max-content!important;min-inline-size:0!important;min-block-size:0!important;block-size:auto!important;margin:2px 0 0!important;padding:0 2px!important;border:0!important;border-radius:2px!important;background:transparent!important;color:var(--sp-link)!important;font:11px/1.25 Arial,sans-serif!important;text-decoration:underline;white-space:nowrap!important}
       #stockmarketroot .slink-stock-hide:hover{color:var(--sp-text)!important}
@@ -231,9 +292,16 @@
     sort.addEventListener('change',renderRecommendations);affordable.addEventListener('change',renderRecommendations);
     recommendationList=element('ol');recommendationStatus=element('small');recommendationStatus.setAttribute('role','status');
     recommendations.append(element('strong','Next stock benefits'),affordLabel,sort,recommendationList,showAll,recommendationStatus);
+    upgrade=element('details');upgrade.className='slink-upgrade';
+    destination=element('select');destination.setAttribute('aria-label','Target benefit block');
+    destination.onchange=compareUpgrade;
+    const source=element('label');armory=element('input');armory.type='checkbox';
+    armory.onchange=compareUpgrade;source.append(armory,' Include faction balance');
+    comparisons=element('div');
+    upgrade.append(element('summary','Compare selling stocks to upgrade'),destination,source,comparisons);
     tradeTools=element('div');
     tradeTools.hidden=true;
-    panel.append(element('summary','SLINK Stocks'),summary,picker,controls,ownership,savePreset,resetFilters,status,recommendations,tradeTools,style);
+    panel.append(element('summary','SLINK Stocks'),summary,picker,controls,ownership,savePreset,resetFilters,status,recommendations,upgrade,tradeTools,style);
     globalThis.SLINK_HELP?.nativeEntry(panel,'page-tools.bank');
     root.before(panel);
     refreshDisplay();

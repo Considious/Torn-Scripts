@@ -43,26 +43,96 @@ function bankRateRows(body) {
   return bank.filter(row=>BANK_TERMS.some(term=>term.days===Number(row.days)) && row.rate!==null && row.rate!=='' && Number.isFinite(Number(row.rate)) && Number(row.rate)>=0)
     .map(row=>({days:Number(row.days),baseApr:Number(row.rate)}));
 }
+const DAY=86400000;
+function rateHistory(previous,rates,fetchedAt){
+  if(!Number.isFinite(fetchedAt)||fetchedAt<=0||fetchedAt>8640000000000000)return [];
+  const today=Math.floor(fetchedAt/DAY),days=new Map();
+  for(const sample of Array.isArray(previous)?previous:[]){
+    if(!Number.isInteger(sample?.day)||sample.day>today||sample.day<=today-30)continue;
+    const values={};
+    for(const {days:term} of BANK_TERMS){
+      const rate=sample.values?.[term];
+      if(Number.isFinite(rate)&&rate>=0)values[term]=rate;
+    }
+    if(Object.keys(values).length)days.set(sample.day,values);
+  }
+  const latest=days.get(today)||{};
+  for(const {days:term,baseApr} of bankRateRows(rates))latest[term]=baseApr;
+  if(Object.keys(latest).length)days.set(today,latest);
+  return [...days].sort(([a],[b])=>a-b).map(([day,values])=>({day,values}));
+}
+function bankTrend(samples,days,span){
+  const end=samples.at(-1)?.day;
+  const observed=samples.filter(sample=>sample.day>end-span&&Number.isFinite(sample.values[days]));
+  const values=observed.map(sample=>sample.values[days]);
+  const current=samples.at(-1)?.values[days];
+  if(!Number.isFinite(current)||values.length<2)return {span,count:values.length};
+  const low=Math.min(...values),high=Math.max(...values),mean=values.reduce((n,v)=>n+v,0)/values.length;
+  const label=low===high?'Flat':current===high?'High':current===low?'Low':current>mean?'Above average':current<mean?'Below average':'Average';
+  return {span,count:values.length,first:new Date(observed[0].day*DAY).toISOString().slice(5,10),low,high,mean,label,change:current-values[0]};
+}
+function bankPayout(principal,baseApr,days,merits,tci){
+  const effectiveApr=baseApr*((1+merits*.05)*(tci?1.1:1));
+  const roi=effectiveApr/100*days/365;
+  const profit=Math.floor(principal*roi);
+  return {effectiveApr,roi,profit,total:principal+profit,perDay:profit/days,dailyRoi:roi/days};
+}
+function bankCharts(report){
+  const usd=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2});
+  const money=n=>usd.format(n);
+  const terms=report.rows.filter(r=>r.available);
+  if(!terms.length)return '';
+  const labels=['Base','TCI','10 merits','Both'];
+  const bestTotal=Math.max(...terms.map(r=>r.profit));
+  const bestDay=Math.max(...terms.map(r=>r.perDay));
+  const line=(label,value)=>`<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><span>${label}</span><b>${value}</b></div>`;
+  const cards=terms.map(row=>{
+    const title=row.label+(row.perDay===bestDay&&bestDay>0?' · Best daily':'')+(row.profit===bestTotal&&bestTotal>0?' · Most interest':'');
+    const width=bestDay?100*row.perDay/bestDay:0;
+    const options=row.scenarios.map((p,i)=>line(labels[i],money(p.profit)+' · '+money(p.perDay)+'/d')).join('');
+    return `<div style="min-width:0;border:1px solid #879ca955;padding:8px;border-radius:6px">
+      <strong>${title}</strong>
+      <div style="height:4px;background:#8098a52e;margin:6px 0;border-radius:4px"><div style="height:100%;background:var(--sp-success,#26ab94);width:${width}%"></div></div>
+      ${line('Yours',money(row.profit)+' · '+money(row.perDay)+'/d')}
+      <div style="border-top:1px solid #879ca955;margin-top:5px;padding-top:4px">${options}</div></div>`;
+  }).join('');
+  const trends=terms.map(row=>{
+    const periods=row.trends.map(t=>{
+      const coverage=t.count+'/'+t.span+' days';
+      if(!t.label)return line(coverage,'Collecting rates');
+      const delta=(t.change>0?'+':'')+t.change.toFixed(2)+' pp';
+      return line(coverage,t.label+' · '+delta)+`<small>Since ${t.first} · range ${t.low.toFixed(2)}–${t.high.toFixed(2)}% · avg ${t.mean.toFixed(2)}%</small>`;
+    }).join('');
+    return `<div style="min-width:0;padding:6px;border-top:1px solid #879ca955"><strong>${row.label} · ${row.baseApr.toFixed(2)}% base</strong>${periods}</div>`;
+  }).join('');
+  const grid='display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:6px;margin:6px 0';
+  return `<div style="min-width:0;font:12px/1.55 system-ui;overflow-wrap:anywhere;font-variant-numeric:tabular-nums">
+    <strong>Interest on ${money(report.amount)}</strong> · total and daily average. Bars compare your daily returns.
+    <div style="${grid}">${cards}</div>
+    <details><summary style="cursor:pointer">Base APR history · 7 / 14 / 30 days</summary>
+    Last observation per TCT day through ${report.asOf||'the latest load'}. Changes in percentage points (pp) since the first observed day in each window. Missing days are excluded.
+    <div style="${grid}">${trends}</div></details></div>`;
+}
 function bankComparison(input, amount) {
   const principal=Number(amount);
   if(!Number.isFinite(principal)||principal<0||principal>BANK_AMOUNT_LIMIT)return {error:'Enter an amount from $0 to $2,000,000,000.',rows:[]};
   const meritLevel=bankMeritLevel(input?.userMerits,input?.meritCatalog);
   const stock=bankStockBonus(input?.userStocks,input?.tornStocks);
   if(meritLevel===null||stock.active===null)return {error:'Your bank interest bonuses could not be verified. Refresh to load your merits and stock benefit.',rows:[],meritLevel,stock};
-  const multiplier=(1+meritLevel*.05)*(stock.active?1.1:1);
+  const history=rateHistory(input.history,input.rates,input.fetchedAt);
   const rates=bankRateRows(input?.rates);
   const comparisons=BANK_TERMS.map(term=>{
     const rate=rates.find(row=>row.days===term.days);
     if(!rate)return {...term,available:false};
     // Torn's rate is the base APR for THIS term, expressed as a percent.
     // Use each term independently; 30/60/90 days are Torn's fixed month terms.
-    const effectiveApr=rate.baseApr*multiplier;
-    const roi=effectiveApr/100*term.days/365;
-    const profit=Math.floor(principal*roi);
-    return {...term,available:true,baseApr:rate.baseApr,effectiveApr,roi,profit,total:principal+profit,perDay:profit/term.days,dailyRoi:roi/term.days};
+    const payout=(level,tci)=>bankPayout(principal,rate.baseApr,term.days,level,tci);
+    return {...term,available:true,baseApr:rate.baseApr,...payout(meritLevel,stock.active),
+      scenarios:[payout(0,false),payout(0,true),payout(10,false),payout(10,true)],
+      trends:[7,14,30].map(span=>bankTrend(history,term.days,span))};
   });
   const best=comparisons.filter(row=>row.available).sort((a,b)=>b.dailyRoi-a.dailyRoi||a.days-b.days)[0]?.days ?? null;
-  return {amount:principal,meritLevel,stock,rows:comparisons,best,error:rates.length?'':'Bank rates are unavailable. Refresh to try again.'};
+  return {amount:principal,meritLevel,stock,asOf:history.length?new Date(history.at(-1).day*DAY).toISOString().slice(0,10):null,rows:comparisons,best,error:rates.length?'':'Bank rates are unavailable. Refresh to try again.'};
 }
   const STOCKS_URL = 'https://www.torn.com/page.php?sid=stocks';
   const PROPERTY_URL = 'https://www.torn.com/properties.php';
@@ -275,7 +345,7 @@ function bankComparison(input, amount) {
     BANK_RATE_CACHE_MS,
     BANK_AMOUNT_LIMIT,
     bankMeritLevel, bankStockBonus, integer,
-    bankComparison,
+    bankComparison,bankCharts,rateHistory,
     bankRateRows,
     CATALOG_MS,
     BANK_URL,

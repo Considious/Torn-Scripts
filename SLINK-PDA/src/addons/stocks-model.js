@@ -153,7 +153,51 @@
     return describedQuantity * Math.max(0, firstFinite(match?.marketPrice, match?.market_value, match?.marketValue) || 0);
   }
 
-  function stockRows(userStocks, tornStocks, itemCatalog = [], availableCash = 0) {
+  function payoutTiming(bonus,period){
+    if(bonus?.available===true||Number(bonus?.available)>0)return 'Ready to collect';
+    const progress=finite(bonus?.progress);
+    if(progress===null||progress<0||!(period>0)||progress>period)return 'Timing unavailable';
+    const left=Math.ceil(period-progress);
+    return left?'Ready in '+left+(left===1?' day':' days'):'Due now';
+  }
+
+  // Each extra repeatable benefit costs twice as many shares as its predecessor.
+  function blockCount(base,shares){
+    let blocks=0;
+    for(let goal=base;goal>0&&goal<=shares&&valid(goal);goal=goal*2+base)blocks++;
+    return blocks;
+  }
+
+  function saleOptions(snapshot,target,cash=snapshot?.availableCash){
+    if(!target||!Number.isFinite(cash)||cash<0||!(target.payoutValue>0&&target.periodDays>0))return [];
+    const gap=Math.max(0,target.incrementalCost-cash);
+    if(!gap)return [];
+    const results=[];
+    for(const row of snapshot.benefitRows||[]){
+      if(row.id===target.id||!row.repeatBase||!valid(row.sharesOwned)||!row.sharesOwned||!(row.periodDays>0))continue;
+      const cents=Math.round(row.price*100);
+      if(!valid(cents)||!cents||Math.abs(cents/100-row.price)>1e-8)continue;
+      // Round up to fund the gap after the 0.1% sale fee. Never round proceeds up.
+      const need=Math.round(target.incrementalCost*100)-Math.round(cash*100);
+      const unit=BigInt(cents)*BigInt(Math.round(1000*(1-SELL_FEE)));
+      if(!valid(need)||!need)continue;
+      const quantity=Math.min(row.sharesOwned,Number((BigInt(need)*1000n+unit-1n)/unit));
+      const gross=BigInt(quantity)*BigInt(cents);
+      const proceeds=BigInt(quantity)*unit/1000n;
+      if(!valid(Number(gross)))continue;
+      const net=Number(proceeds)/100;
+      const fee=Number(gross-proceeds)/100;
+      const lost=blockCount(row.repeatBase,row.sharesOwned)-blockCount(row.repeatBase,row.sharesOwned-quantity);
+      const lostDaily=lost*row.payoutValue/row.periodDays;
+      const delta=target.payoutValue/target.periodDays-lostDaily;
+      const shortfall=Math.max(0,need-Math.round(net*100))/100;
+      results.push({row,quantity,net,fee,lost,lostDaily,shortfall,delta,
+        recoveryDays:!shortfall&&delta>0?Math.ceil(fee/delta):null});
+    }
+    return results.sort((a,b)=>a.shortfall-b.shortfall||b.delta-a.delta||a.fee-b.fee);
+  }
+
+  function stockRows(userStocks, tornStocks, itemCatalog = [], availableCash = 0, preview = false) {
     const owned = ownedStocks(userStocks);
     return catalogStocks(tornStocks).flatMap(stock => {
       const definitions = benefitDefinitions(stock);
@@ -175,8 +219,9 @@
       const previous = next.benefit.repeatable ? (target-next.requirement)/2 : tiers[tier-2]?.requirement || 0;
       // Partial purchases lower the cash still needed, not the capital earning this payout.
       const sharesNeeded = target - sharesOwned;
-      const incrementalCost = Math.ceil(sharesNeeded * stock.price);
-      const blockCost = Math.ceil((target - previous) * stock.price);
+      const buyCost=shares=>Math.ceil(Math.round(shares*stock.price*100)/100);
+      const incrementalCost = buyCost(sharesNeeded);
+      const blockCost = buyCost(target-previous);
       const benefitValue = benefitEstimate(next.benefit, itemCatalog);
       const periodDays = daysFromFrequency(next.benefit.frequency ?? next.benefit.interval, next.benefit.description);
       if (!(benefitValue > 0) || !(periodDays > 0)) return [];
@@ -195,6 +240,12 @@
         blockCost,
         affordable:incrementalCost > 0 && availableCash >= incrementalCost,
         benefitDescription:String(next.benefit.description || next.benefit.name || 'Income benefit'),
+        ...(preview ? {
+          repeatBase:next.benefit.repeatable?next.requirement:null,
+          currentPayout:next.benefit.repeatable?(tier-1)*benefitValue:null,
+          timing:payoutTiming(holding.bonus,periodDays),
+          dailyValue:benefitValue/periodDays
+        } : {}),
         payoutValue:benefitValue,
         payoutRoi:benefitValue / blockCost,
         periodDays,
@@ -226,17 +277,18 @@
   function snapshot(holdings,market,money,items,education,educationCourses) {
     const funds=balances(money);
     return {holdings:holdings.stocks,market:market.stocks,...funds,education,educationCourses,
-      benefitRows:stockRows(holdings,market,items?.items||[],funds.availableCash),fetchedAt:Date.now()};
+      benefitRows:stockRows(holdings,market,items?.items||[],funds.availableCash,true),fetchedAt:Date.now()};
   }
 
-  const orders=Object.freeze({monthlyRoi:'Monthly ROI',payoutRoi:'ROI per payout',weeklyValue:'Return per week ($)',monthlyValue:'Return per month ($)'});
+  const orders=Object.freeze({monthlyRoi:'Monthly ROI',weeklyRoi:'Weekly ROI',payoutRoi:'ROI per payout',dailyValue:'Average per day ($)',weeklyValue:'Return per week ($)',monthlyValue:'Return per month ($)'});
   function orderOptions(sort) {
     return Object.entries(orders).map(([key,label])=>`<option value="${key}"${key===sort?' selected':''}>${label}</option>`).join('');
   }
   function ordered(rows,sort) {
     const key=Object.hasOwn(orders,sort)?sort:'monthlyRoi';
+    const value=row=>key==='dailyValue'?row.weeklyValue/7:row[key];
     return [...rows].sort((a,b)=>Number(Boolean(b.education))-Number(Boolean(a.education))||
-      (b[key]||0)-(a[key]||0)||Number(a.id)-Number(b.id));
+      (value(b)||0)-(value(a)||0)||Number(a.id)-Number(b.id));
   }
 
   function recommendations(snapshot, {affordableOnly=false,sort='monthlyRoi',hidden=[],showAll=false}={}){
@@ -259,5 +311,5 @@
     return ordered(choices.filter(row=>!affordableOnly||(cash!==null&&row.incrementalCost<=cash)),sort)
       .slice(0,showAll?undefined:3);
   }
-  g.SLINK_STOCKS_MODEL=Object.freeze({balances,currentRows,snapshot,stockRows,catalogStocks,cadenceLabel,ordered,orders,orderOptions,threshold,portfolio,amount,quote,educationRemaining,recommendations});
+  g.SLINK_STOCKS_MODEL=Object.freeze({saleOptions,balances,currentRows,snapshot,stockRows,catalogStocks,cadenceLabel,ordered,orders,orderOptions,threshold,portfolio,amount,quote,educationRemaining,recommendations});
 })(globalThis);

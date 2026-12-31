@@ -1,3 +1,7 @@
+# MKT-10 through MKT-13 · Stock upgrades and bank comparisons · 2026-12-31
+
+PDA source 19f21f44c459. Verify the stock sale comparison and payout timing on active holdings, and compare bank scenario totals to Torn. Additional APR samples last for this session only pending permission for longer retention. No storage or launcher changes.
+
 # AND-31 · Fair Fight seller badges · 2026-12-31
 
 PDA 1f3f4aacfe67 uses the existing Fair Fight provider and in-memory cache. The chat switch still controls chat only. Verify seller identity, unavailable scores and the backup marker after switching items. No storage or launcher change.

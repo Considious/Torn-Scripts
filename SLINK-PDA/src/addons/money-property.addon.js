@@ -11,6 +11,8 @@ const {SCOPE,CACHE_MS,CATALOG_MS,BANK_RATE_CACHE_MS,BANK_AMOUNT_LIMIT,
 const URLS={bank:model.BANK_URL,loan:model.LOAN_URL,property:model.PROPERTY_URL,
  stocks:model.STOCKS_URL,items:'https://www.torn.com/item.php'};
 let stockOrder='monthlyRoi';
+let sessionRates=[];
+const plannerWithRates=()=>({...cache().bankPlanner,history:sessionRates});
 let busy = false;
 let error = '';
 
@@ -46,10 +48,10 @@ function buildAlerts(status, now) {
 }
 function summaryCard(label,value,detail='') { return '<article class="card"><span class="muted">'+api.escapeHtml(label)+'</span><h2>'+api.escapeHtml(value)+'</h2>'+(detail?'<p>'+api.escapeHtml(detail)+'</p>':'')+'</article>'; }
 function bankResultsHtml(amount) {
-const comparison=bankComparison(cache().bankPlanner,amount);
+const comparison=bankComparison(plannerWithRates(),amount);
 if(comparison.error)return api.moduleMessage(comparison.error,'error');
 const pct=value=>(value*100).toFixed(4).replace(/0+$/,'').replace(/\.$/,'')+'%';
-return '<p>Bank interest merits: '+comparison.meritLevel+'/10 (+ '+comparison.meritLevel*5+'%) · '+api.escapeHtml(comparison.stock.label)+'</p><div class="grid">'+comparison.rows.map(row=>'<article class="card"><h3>'+row.label+(row.days===comparison.best?' · Best daily ROI':'')+'</h3>'+(row.available?'<p>APR: '+row.effectiveApr.toFixed(3)+'% · '+row.days+' days</p><p><strong>Profit: '+exactMoney(row.profit)+'</strong><br>Per day: '+exactMoney(row.perDay)+'<br>Total returned: '+exactMoney(row.total)+'<br>Term ROI: '+pct(row.roi)+' · Daily ROI: '+pct(row.dailyRoi)+'</p>':'<p>No rate returned for this term.</p>')+'</article>').join('')+'</div>';
+return '<p>Bank interest merits: '+comparison.meritLevel+'/10 (+ '+comparison.meritLevel*5+'%) · '+api.escapeHtml(comparison.stock.label)+'</p><details><summary>Compare payouts and APR trends</summary>'+model.bankCharts(comparison)+'</details><div class="grid">'+comparison.rows.map(row=>'<article class="card"><h3>'+row.label+(row.days===comparison.best?' · Best daily ROI':'')+'</h3>'+(row.available?'<p>APR: '+row.effectiveApr.toFixed(3)+'% · '+row.days+' days</p><p><strong>Profit: '+exactMoney(row.profit)+'</strong><br>Per day: '+exactMoney(row.perDay)+'<br>Total returned: '+exactMoney(row.total)+'<br>Term ROI: '+pct(row.roi)+' · Daily ROI: '+pct(row.dailyRoi)+'</p>':'<p>No rate returned for this term.</p>')+'</article>').join('')+'</div>';
 }
 function bankPlannerHtml() {
 const current=cache();
@@ -140,8 +142,10 @@ try{
 if(force||!bankRateRows(rates).length||Date.now()-Number(fetchedAt||0)>=BANK_RATE_CACHE_MS){
 const updatedRates=await api.tornJson('/v2/torn/bank','SLINK PDA bank term rates');
 if(!bankRateRows(updatedRates).length)throw new Error('Torn returned no usable bank term rates.');
+sessionRates=model.rateHistory(sessionRates,rates,fetchedAt);
 rates=updatedRates;
 fetchedAt=Date.now();
+sessionRates=model.rateHistory(sessionRates,rates,fetchedAt);
 }
 if(!meritCatalog||Date.now()-Number(previousPlanner.meritCatalogAt||0)>=CATALOG_MS){
 meritCatalog=await api.tornJson('/v2/torn/merits','SLINK PDA merit names');
@@ -173,7 +177,7 @@ global.SLINK_PDA_BANK_PREVIEW=Object.freeze({
     if(!api.hasScope(SCOPE))throw Error('Money & Property access is required.');
     if(busy)throw Error('Money & Property is already refreshing. Try again in a moment.');
     await refresh(true);
-    return cache().bankPlanner;
+    return plannerWithRates();
   }
 });
 function alerts() {
