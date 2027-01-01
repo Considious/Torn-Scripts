@@ -1,3 +1,7 @@
+# PC-02 · Shared KAL UI
+
+Generated the shared KAL UI and source manifest for 0.19.226 parity. Combined submission applies inside an Access form only. Standalone KAL controls retain explicit consent. Build verified. No launcher, storage or delivery change.
+
 # AND-73 · 2026-12-31
 
 Launcher 0.4.318. Owner approved persistent failed release and pending notice in runtime cache only. Verify physical rollback, opt-in reporting and dismissal offline. Player settings unchanged.

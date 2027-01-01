@@ -13,7 +13,22 @@
     root.append(element(doc,'h3','KAL — Loadout Intelligence'));
     root.append(element(doc,'p','Connect your registered KAL account to view equipment intelligence on player profiles. Equipment collection remains with the official KAL script. This opt-in integration keeps your registered key on this device and sends it only to api.kalends.dev; it is not included in SLINK cloud backups.'));
     const label=element(doc,'label','KAL API Key'), input=element(doc,'input');input.type='password';input.autocomplete='off';input.maxLength=16;input.setAttribute('aria-label','KAL API Key');label.append(input);keyRoot.append(label);
-    const consentLabel=element(doc,'label'),consent=element(doc,'input');consent.type='checkbox';consentLabel.append(consent,doc.createTextNode(' Send this registered key only to KAL to validate and use my account. Register and accept policies on KAL’s website first.'));root.append(consentLabel);
+    const form=keyRoot.closest?.('form');
+    const consentLabel=element(doc,'label'),consent=element(doc,'input');consent.type='checkbox';consentLabel.append(consent,doc.createTextNode(' Send this registered key only to KAL to validate and use my account. Register and accept policies on KAL’s website first.'));if(form){
+      const note=element(doc,'small','Optional. Save & verify sends an entered KAL key only to KAL. Register and accept their policies first. Leave blank to keep your current settings.');
+      keyRoot.append(note);
+      form.verifyKal=async()=>{
+        const key=input.value.trim();
+        if(!key)return false;
+        input.disabled=true;
+        try{
+          const value=await client.connect(key,true);
+          input.value='';show(value);
+          root.dispatchEvent(new Event('kal-settings-changed',{bubbles:true}));
+          return true;
+        }finally{input.disabled=false;}
+      };
+    }else root.append(consentLabel);
     const status=element(doc,'p');status.setAttribute('role','status');
     const controls=element(doc,'div'),displayLabel=element(doc,'label','Equipment display '),display=element(doc,'select');controls.style.cssText='display:flex;flex-wrap:wrap;gap:6px;';
     for(const [value,text]of [['slink','Automatically open SLINK equipment'],['manual','Open SLINK equipment manually']]){const option=element(doc,'option',text);option.value=value;display.append(option);}displayLabel.append(display);root.append(displayLabel);
@@ -21,10 +36,11 @@
     const show=value=>{state=value;input.placeholder=value.connected?'Saved — leave blank to keep':'Enter your registered KAL key';display.value=value.display;enable.textContent=value.enabled?'Disable integration':'Enable integration';status.textContent=(value.connected?'KAL key validated. ':'Not connected. ')+(value.enabled?'Integration enabled.':'Integration disabled.');};
     async function run(work){if(busy)return;busy=true;for(const b of controls.querySelectorAll('button'))b.disabled=true;try{show(await work());root.dispatchEvent(new Event('kal-settings-changed',{bubbles:true}));}catch(error){status.textContent=error.message;}finally{busy=false;for(const b of controls.querySelectorAll('button'))b.disabled=false;}}
     const connect=button(doc,'Save KAL key',()=>run(async()=>{const key=input.value.trim();if(!key){if(state?.connected)return client.status();throw Error('Enter your registered KAL key first.');}input.value='';return client.connect(key,consent.checked);}));
-    input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();connect.click();}});
+    if(!form)input.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();connect.click();}});
     const enable=button(doc,'Enable integration',()=>run(()=>client.configure({enabled:!state?.enabled,display:display.value})));
     const disconnect=button(doc,'Remove KAL key',()=>run(()=>{input.value='';consent.checked=false;return client.disconnect();}));
-    controls.append(connect,enable,disconnect,button(doc,'Refresh diagnostics',()=>run(()=>client.status())));root.append(controls,status);
+    if(!form)controls.append(connect);
+    controls.append(enable,disconnect,button(doc,'Refresh diagnostics',()=>run(()=>client.status())));root.append(controls,status);
     display.addEventListener('change',()=>run(()=>client.configure({enabled:state?.enabled===true,display:display.value})));
     for(const [title,url]of [['KAL website / registration','https://kalends.dev/'],['API documentation','https://kalends.dev/api-docs'],['Official forum thread','https://www.torn.com/forums.php#/p=threads&f=67&t=16597240']]){const a=element(doc,'a',title);a.href=url;a.target='_blank';a.rel='noopener noreferrer';root.append(a,doc.createTextNode(' · '));}
     root.append(element(doc,'p',attribution));
