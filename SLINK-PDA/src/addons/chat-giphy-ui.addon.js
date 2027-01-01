@@ -211,17 +211,28 @@
     async function reloadSettings(){try{applySettings(await client.get());return true;}catch(error){if(!stopped){const message='Could not load media settings: '+((globalThis.SLINK_ERRORS?.message(error))||String(error?.message||'The action failed. Please retry.'));saveStatus.textContent=message;if(mediaType!=='mote'){status.textContent=message;$('[data-load-retry]').hidden=false;}}return false;}}
     const ready=reloadSettings();
     function suspend(){suspended=true;revision++;queued=null;clearTimeout(searchTimer);stopMedia();}
+    // Reparent the existing controls, preserving the original client, consent,
+    // validation and save handlers. No credential input stays in Chat.
+    const access=document.createElement('section');
+    if(!options.chatWindow){
+      const privateUi=access.attachShadow({mode:'closed'});
+      privateUi.append(root.querySelector('style').cloneNode(true));
+      const box=document.createElement('div');
+      box.className='panel';
+      box.append(mode.closest('label'),keyLabel,clearButton.closest('.actions'),saveStatus);
+      privateUi.append(box);
+    }
     if(options.chatWindow){
       host.dataset.chatPicker='';
       $('[data-slinkmotes]').hidden=false;
       root.querySelector('h3').remove();root.querySelector('[aria-label="Media type"]').remove();
-      // Keep the on/off switch in chat; API key and display configuration stay in QOL > Chat.
+      // Keep the on/off switch in chat; key configuration lives in Access.
       for(const control of [mode,key,inlineControl,youtubeControl])control.closest('label')?.remove();
       clearButton.closest('.actions').remove();
       for(const p of root.querySelectorAll('.panel>p'))if(p!==status)p.remove();
       $('[data-link-label]').remove();
     }
-    return {host,ready,suspend,async open(type,focus=false){
+    return {host,access,ready,suspend,async open(type,focus=false){
       const queryInput=$('[data-query]');
       const target=type==='mote'?'mote':type==='sticker'?'sticker':'gif';
       if(target!==mediaType){queryInput.value='';stopMedia();results.replaceChildren();}

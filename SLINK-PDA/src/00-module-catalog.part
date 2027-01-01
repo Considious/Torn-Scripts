@@ -32,7 +32,7 @@
   add('quality-of-life','chain-watcher','Chain Watcher','slink.war');
   add('quality-of-life','travel-safety','Travel Safety',[],'SLINK Travel Safety');
   add('access','access','Access',[]);
-  add('other','contribution','API Donation',[],'API Donation',false);
+  add('access','contribution','API Donation',[],'API Donation',false);
 
   // Only shell-paused modules use the generic paused panel. Others manage
   // their own controls, alarms or page services while the tab stays usable.

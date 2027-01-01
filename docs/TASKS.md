@@ -1,3 +1,7 @@
+# PC-02 · Access credentials
+
+Moved the personal GIF key controls into Access using the existing handlers. Updated the shared module catalog and runtime manifest. No storage or launcher changes. Verify Access and Chat on the next PDA release.
+
 # PC-02 · Shared KAL UI
 
 Generated the shared KAL UI and source manifest for 0.19.226 parity. Combined submission applies inside an Access form only. Standalone KAL controls retain explicit consent. Build verified. No launcher, storage or delivery change.

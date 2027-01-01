@@ -42,10 +42,13 @@ ${moduleState.access.notice ? moduleMessage(moduleState.access.notice, 'ready') 
 ${moduleCatalog.monitors.map(({key,label})=>`<label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="${key}" ${moduleMonitoringEnabled(key)?'checked':''}>${escapeHtml(label)}</label>`).join('')}
 <label class="check-row"><input class="slink-switch" type="checkbox" role="switch" data-access-monitor="kal" ${moduleMonitoringEnabled('kal')?'checked':''}>KAL equipment</label><p data-kal-module-status role="status"></p></article>
 <article class="card wide"><div data-kal-settings></div></article>
+<details class="card wide" data-gif-settings><summary>GIPHY key (optional)</summary><div data-gif-controls></div></details>
 <article class="card wide" data-access-usage aria-label="Torn API usage"></article>
 </div>`;
 if(usagePanel)root.querySelector('[data-access-usage]').replaceWith(usagePanel);
 global.SLINK_PDA_KAL?.renderAccess(moduleRoot('access'));
+const gifs=root.querySelector('[data-gif-settings]');
+if(gifs)gifs.ontoggle=()=>{if(gifs.open)global.SLINK_CHAT_KEY_CONTROLS?.(gifs.querySelector('[data-gif-controls]'));};
 updateAccessUsage();
 applyPermissionGates();
 }
