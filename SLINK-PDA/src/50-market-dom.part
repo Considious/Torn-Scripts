@@ -1146,7 +1146,7 @@ function inlineBazaars(load) {
     dlg.tabIndex = -1;
 
     const msg = document.createElement('div');
-    msg.textContent = `Remove ${name} from listings for how long?`;
+    msg.textContent = `Hide ${name} for how long? Newer Weaver listings will appear sooner.`;
     dlg.appendChild(msg);
 
     const times = [
@@ -1295,7 +1295,9 @@ function inlineBazaars(load) {
       }catch{}
       if(ticket!==change||box?.shadowRoot!==root)return;
       if(!saved){
-        local.hidden[seller]=Date.now()+value*60000;
+        const now=Date.now();
+        local.hidden[seller]=now+value*60000;
+        (local.hiddenAt??={})[seller]=now;
         if(remember)local.duration=value;
       }
       paint();
@@ -1307,7 +1309,13 @@ function inlineBazaars(load) {
       const now=Date.now(),ends=Object.values(local.hidden).filter(t=>t>now);
       if(ends.length)expiry=setTimeout(paint,Math.min(...ends)-now+10);
       const offset=rail.scrollLeft;
-      const rows=data.rows.map(([sellerId,sellerName,price,quantity,updatedAt])=>({sellerId,sellerName,price,quantity,updatedAt})).filter(r=>!(local.hidden[r.sellerId]>now)&&r.quantity>=Number(min.value)&&(!max.value||r.price<=Number(max.value)))
+      // Compare each offer independently so stale cached rows stay hidden.
+      function visible({sellerId,updatedAt}){
+        if(!(local.hidden[sellerId]>now))return true;
+        const start=local.hiddenAt?.[sellerId];
+        return Number.isSafeInteger(start)&&start>0&&Number.isSafeInteger(updatedAt)&&updatedAt>start&&updatedAt<=now;
+      }
+      const rows=data.rows.map(([sellerId,sellerName,price,quantity,updatedAt])=>({sellerId,sellerName,price,quantity,updatedAt})).filter(r=>visible(r)&&r.quantity>=Number(min.value)&&(!max.value||r.price<=Number(max.value)))
         .sort((a,b)=>(a[sort.value]-b[sort.value])*Number(order.value)).slice(0,Math.min(100,Math.max(1,Number(limit.value)||100)));
       rail.replaceChildren();
       for(const row of rows){

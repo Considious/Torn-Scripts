@@ -24,8 +24,8 @@
   });
   global.SLINK_WEAVER_PREFS=async input=>{
     if(!['read','hide'].includes(input?.action))return;
-    const {duration,hidden}=await weaver(input);
-    return {duration,hidden};
+    const {duration,hidden,hiddenAt}=await weaver(input);
+    return {duration,hidden,hiddenAt};
   };
   Q.watchWeaver(weaver);
   const controller=global.SLINK_QOL_UI.create({

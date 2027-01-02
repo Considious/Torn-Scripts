@@ -244,10 +244,14 @@
   const hideMinutes=[5,60,180,720], refreshMinutes=[10,30,60,180,720,'daily'];
   const floor=600000,day=86400000;
   function weaverState(raw={},now=Date.now()){
-    const hidden={};
+    const hidden={},hiddenAt={};
     for(const [id,end] of Object.entries(raw?.hidden||{}))
-      if(/^[1-9]\d{0,9}$/.test(id)&&Number.isSafeInteger(end)&&end>now)hidden[id]=end;
-    return {hidden,duration:hideMinutes.includes(raw?.duration)?raw.duration:0,
+      if(/^[1-9]\d{0,9}$/.test(id)&&Number.isSafeInteger(end)&&end>now){
+        hidden[id]=end;
+        const start=raw?.hiddenAt?.[id];
+        if(Number.isSafeInteger(start)&&start>0&&start<end)hiddenAt[id]=start;
+      }
+    return {hidden,hiddenAt,duration:hideMinutes.includes(raw?.duration)?raw.duration:0,
       schedule:refreshMinutes.includes(raw?.schedule)?raw.schedule:0,
       since:Number(raw?.since)||0,last:Number(raw?.last)||0,lastExit:Number(raw?.lastExit)||0};
   }
@@ -267,11 +271,12 @@
       const exit=action==='exit',send=exit||action==='tick'||action==='manual';
       if(action==='hide'&&hideMinutes.includes(value)&&/^[1-9]\d{0,9}$/.test(String(seller))){
         state.hidden[seller]=now+value*60000;
+        state.hiddenAt[seller]=now;
         if(remember===true)state.duration=value;
       }else if(action==='duration'&&(!value||hideMinutes.includes(value)))state.duration=value||0;
       else if(action==='schedule'&&(value===0||refreshMinutes.includes(value))){
         if(state.schedule!==value){state.schedule=value;state.since=now;}
-      }else if(action==='restore')state.hidden={};
+      }else if(action==='restore'){state.hidden={};state.hiddenAt={};}
       else if(send){
         if(exit){
           // A passive attempt never consumes the independent departure allowance.

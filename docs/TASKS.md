@@ -1,3 +1,7 @@
+# AND-37 · Weaver listing freshness · 0.19.230
+
+A hidden seller reappears for offers Weaver timestamps after the hide. Older, undated and previously saved expiry-only offers stay hidden until expiry. Owner approved per-player hiddenAt metadata. Verify a new timestamp restores the offer while unchanged data stays hidden.
+
 # AND-37 · Weaver exit refresh · 0.19.229
 
 With Weaver auto-refresh enabled, leaving your own bazaar can refresh it once every ten minutes, even after a recent scheduled refresh. Each accepted exit restarts the passive cooldown. Switching focus does nothing. Owner approved lastExit in existing per-player preferences. Launcher and storage engine unchanged. Verify on PDA, where unloading can interrupt a final save or request. Test a scheduled refresh at minute 0, leave at 2, leave again at 4 and expect only the first exit to send. The ten-minute schedule resumes at 12. Check Off and other sellers too.
