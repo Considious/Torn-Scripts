@@ -33,9 +33,16 @@
     if(signal?.aborted||document.visibilityState==='hidden')return;
     const target=id(), anchor=document.querySelector('.profile-wrapper:has(.profile-information-wrapper .box-value)');
     const parent=anchor?.parentElement;
-    const top=pda||bridge?document.querySelector('#mainContainer,.content-wrapper[role="main"],#mainwrap'):null;
-    const host=top||((anchor?.getClientRects().length&&parent&&!parent.matches('#mainContainer,#mainwrap')&&['block','flow-root'].includes(getComputedStyle(parent).display))?parent:null);
-    if(panel?.target===target&&(top||panel.node.previousElementSibling===anchor)&&panel.node.parentNode===host)return;
+    // Outer Torn containers can be flex rows shared with the sidebar.
+    // Wait for profile content and use only a vertical flow inside that column.
+    const flow=node=>node&&!node.matches('html,body,#mainContainer,#mainwrap')&&
+      (['block','flow-root'].includes(getComputedStyle(node).display)||
+       (getComputedStyle(node).display==='flex'&&getComputedStyle(node).flexDirection==='column'));
+    const visible=anchor?.getClientRects().length;
+    const column=anchor?.querySelector('.profile-left-wrapper');
+    const host=visible&&flow(parent)?parent:visible&&flow(column)?column:null;
+    if(panel?.target===target&&panel.node.parentNode===host&&
+       (host===column||panel.node.previousElementSibling===anchor))return;
     panel?.node.remove();panel=null;
     const seq=++revision;if(!target||!host)return;
     const node=el('details');globalThis.SLINK_TORN_COMPONENTS?.card(node);
@@ -47,7 +54,7 @@
     const status=el('p','Loading…');status.setAttribute('role','status');
     node.append(title,el('p','Only saved on this device. Clear the text and save to remove your note.'),label,button,status);
     globalThis.SLINK_HELP?.nativeEntry(node,'page-tools.notes');
-    const instance={target,node,account:null};panel=instance;if(top)host.prepend(node);else anchor.after(node);
+    const instance={target,node,account:null};panel=instance;if(host===column)host.append(node);else anchor.after(node);
     let account=null,saved='';
     const current=()=>seq===revision&&node.isConnected&&id()===target;
     void (async()=>{

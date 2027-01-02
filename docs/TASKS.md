@@ -1,3 +1,7 @@
+# PC-02C · Shared profile placement
+
+Synced the shared controller and refreshed the source manifest. The launcher and PDA storage are unchanged. Profile persistence and account isolation passed offline. Verify live positioning.
+
 # PC-02 · Access credentials
 
 Moved the personal GIF key controls into Access using the existing handlers. Updated the shared module catalog and runtime manifest. No storage or launcher changes. Verify Access and Chat on the next PDA release.
