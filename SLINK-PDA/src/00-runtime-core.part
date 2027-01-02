@@ -38,18 +38,50 @@ return;
 }
 const { finite, escapeHtml, profileUrl, attackUrl, sessionAccountId, normalizeChatHtml, fairFightNumber: ffNumber,
   playerId: validPlayerIntelligenceId } = global.SLINK_CORE.values;
-// PDA visibility is authoritative; WebView hasFocus() is not reliable.
+// Shared Torn input lease. No input contents or identifiers are retained.
+function tornInteraction(win, change) {
+  const doc=win.document, limit=180000;
+  const later=win.setTimeout.bind(win), cancel=win.clearTimeout.bind(win);
+  let at=null, timer;
+  const visible=()=>doc.visibilityState==='visible' && doc.hasFocus()===true;
+  const recent=()=>at!==null && Date.now()>=at && Date.now()-at<limit && visible();
+  function revoke(){
+    if(at===null)return;
+    at=null;cancel(timer);change(false);
+  }
+  function expire(){
+    if(!recent())return revoke();
+    timer=later(expire,limit-(Date.now()-at));
+  }
+  function input(event){
+    if(!event.isTrusted||event.repeat||!visible()||
+       ['slink-extension-panel','slink-pda-dashboard-host'].includes(event.target?.id))return;
+    if(at!==null&&!recent())revoke();
+    const first=at===null;
+    at=Date.now();
+    if(first){timer=later(expire,limit);change(true);}
+  }
+  for(const name of ['pointerdown','touchstart','touchmove','keydown','beforeinput','wheel'])
+    doc.addEventListener(name,input,{capture:true,passive:true});
+  win.addEventListener('blur',revoke);
+  win.addEventListener('pagehide',revoke);
+  doc.addEventListener('visibilitychange',()=>{if(!visible())revoke()});
+  doc.addEventListener('freeze',revoke);
+  return {recent,revoke};
+}
+// End shared Torn input lease.
+const pdaInput=tornInteraction(global,pdaActivityChanged);
 let pdaPagePresent = true;
 let pdaActivityGeneration = 0;
 const pdaActivitySubscribers = new Set();
 const pdaDomTimers = new Set();
-function pdaDomActive() { return pdaPagePresent && document.visibilityState !== 'hidden'; }
+function pdaDomActive() { return pdaPagePresent && pdaInput.recent(); }
 let lastPdaBasicInput=0;
 function pdaPlayerBasicActive() {
 return pdaDomActive() && document.hasFocus() && lastPdaBasicInput>0 && Date.now()-lastPdaBasicInput<=120_000;
 }
 for(const event of ['pointerdown','keydown','wheel','touchstart']) document.addEventListener(event,e=>{
-if(e.isTrusted && pdaDomActive() && document.hasFocus()) lastPdaBasicInput=Date.now();
+if(e.isTrusted && !e.repeat && e.target?.id!==HOST_ID && pdaDomActive() && document.hasFocus()) lastPdaBasicInput=Date.now();
 },{capture:true,passive:true});
 let pdaLastActive=pdaDomActive();
 function pdaActivityChanged() {

@@ -1,3 +1,7 @@
+# Torn activity · 0.19.231
+
+SLINK page readers require visible, focused Torn and recent input in that pane. Focus loss immediately invalidates the session. After three minutes without input, interact with Torn to resume. The timeout is a SLINK precaution. It does not establish a Torn-approved limit. PDA uses trusted WebView input, focus and visibility. No native lock API is available to this userscript. Test focus reporting on actual PDA. Verify a fresh page, blur, return without input, device lock, 180 seconds of inactivity and a fresh interaction on device. Check that old replies cannot cross sessions. No storage changes.
+
 # AND-37 · Weaver listing freshness · 0.19.230
 
 A hidden seller reappears for offers Weaver timestamps after the hide. Older, undated and previously saved expiry-only offers stay hidden until expiry. Owner approved per-player hiddenAt metadata. Verify a new timestamp restores the offer while unchanged data stays hidden.

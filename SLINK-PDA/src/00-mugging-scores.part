@@ -298,7 +298,9 @@
         return lifecycle;
     }
 
-    function watchPayouts(send) {
+    function watchPayouts(send,activity) {
+        let epoch=0;
+        const live=()=>enabled && (!activity || activity.eligible());
         const selector = 'div[class*="dialog___"] div[class*="title___"],div[class*="green___"] div[class*="title___"]';
         const seen = new WeakSet();
         let last = null;
@@ -306,7 +308,8 @@
         let watchedRoot = null;
 
         async function inspect(node) {
-            if (!enabled || seen.has(node)) return;
+            if (!live() || seen.has(node)) return;
+            const session=epoch, ticket=activity?.token();
             const url = new URL(global.location.href);
             const target = playerId(url.searchParams.get('user2ID'));
             const result = node.textContent.trim().replace(/\s+/g, ' ').match(/^You mugged .+? and stole \$([\d,]+)[.!]?$/i);
@@ -328,7 +331,7 @@
                     const digest = await global.crypto.subtle.digest('SHA-256', new TextEncoder().encode(logId.toLowerCase()));
                     id = 'attack:' + [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2,'0')).join('');
                 }
-                if (enabled) await send({target, amount, at, id});
+                if (session===epoch && live() && (!activity || activity.current(ticket))) await send({target, amount, at, id});
             } catch (error) {
                 console.warn('[SLINK] Mug payout could not be queued:', error?.message || 'Try again after enabling Mugging.');
             }
@@ -341,6 +344,7 @@
         }
 
         const observer = new global.MutationObserver(records => {
+            if (!live()) return;
             if (watchedRoot === global.document.body &&
                 !['/page.php','/loader.php'].includes(global.location.pathname)) { refresh(); return; }
             for (const record of records) {
@@ -351,7 +355,7 @@
         });
         function refresh() {
             const url = new URL(global.location.href);
-            const root = enabled && ['/page.php','/loader.php'].includes(url.pathname) &&
+            const root = live() && ['/page.php','/loader.php'].includes(url.pathname) &&
                 url.searchParams.get('sid') === 'attack' ? global.document.body : null;
             if (root === watchedRoot) return;
             observer.disconnect();
@@ -362,6 +366,7 @@
         }
         return value => {
             if (enabled !== value) {
+                epoch++;
                 enabled = value;
                 for (const event of ['popstate','hashchange']) {
                     if (enabled) global.addEventListener(event, refresh);
