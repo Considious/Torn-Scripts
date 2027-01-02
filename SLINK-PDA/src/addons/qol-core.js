@@ -249,7 +249,7 @@
       if(/^[1-9]\d{0,9}$/.test(id)&&Number.isSafeInteger(end)&&end>now)hidden[id]=end;
     return {hidden,duration:hideMinutes.includes(raw?.duration)?raw.duration:0,
       schedule:refreshMinutes.includes(raw?.schedule)?raw.schedule:0,
-      since:Number(raw?.since)||0,last:Number(raw?.last)||0};
+      since:Number(raw?.since)||0,last:Number(raw?.last)||0,lastExit:Number(raw?.lastExit)||0};
   }
   function weaverDue(state){
     if(!state.schedule)return Infinity;
@@ -264,7 +264,7 @@
       const id=Number(await owner());
       if(!Number.isSafeInteger(id)||id<=0)throw Error('Verify your SLINK identity.');
       const raw=await read(id),now=clock(),state=weaverState(raw,now);
-      const send=action==='tick'||action==='manual';
+      const exit=action==='exit',send=exit||action==='tick'||action==='manual';
       if(action==='hide'&&hideMinutes.includes(value)&&/^[1-9]\d{0,9}$/.test(String(seller))){
         state.hidden[seller]=now+value*60000;
         if(remember===true)state.duration=value;
@@ -273,8 +273,12 @@
         if(state.schedule!==value){state.schedule=value;state.since=now;}
       }else if(action==='restore')state.hidden={};
       else if(send){
-        if(action==='tick'&&(now<weaverDue(state)||!await enabled(id)))return state;
-        if(state.last&&now<state.last+floor)throw Error('Wait '+Math.ceil((state.last+floor-now)/60000)+' min before refreshing again.');
+        if(exit){
+          // A passive attempt never consumes the independent departure allowance.
+          if(!state.schedule||(state.lastExit&&now<state.lastExit+floor)||!await enabled(id))return state;
+          state.lastExit=now;
+        }else if(action==='tick'&&(now<weaverDue(state)||!await enabled(id)))return state;
+        if(!exit&&state.last&&now<state.last+floor)throw Error('Wait '+Math.ceil((state.last+floor-now)/60000)+' min before refreshing again.');
         state.last=now;
       }else if(action==='read')return state;
       else throw Error('Invalid Weaver setting.');
@@ -294,7 +298,38 @@
       return task;
     };
   }
+  function ownBazaar(url){
+    return url.origin==='https://www.torn.com'&&
+      (url.pathname==='/bazaar.php'||(url.pathname==='/page.php'&&url.searchParams.get('sid')==='bazaar'))&&
+      ![...url.searchParams.keys()].some(k=>/^(userid|xid|id)$/i.test(k))&&
+      !/[?&](userid|xid|id)=/i.test(url.hash)&&
+      /^(?:#\/?|#\/(?:add|manage)(?:[/?].*)?)?$/i.test(url.hash);
+  }
+  // Hosts report transitions per tab. Switching focus never ends a visit.
+  function weaverVisits(call){
+    const inside=new Set();
+    return (tab,own)=>{
+      if(own){inside.add(tab);return;}
+      if(inside.delete(tab))void call({action:'exit'}).catch(()=>{});
+    };
+  }
   function watchWeaver(call){
+    if(!global.chrome?.runtime?.id&&global.location?.origin==='https://www.torn.com'&&global.top===global.self){
+      const visit=weaverVisits(call);
+      const sync=()=>visit(1,ownBazaar(new URL(global.location.href)));
+      let reload=false;
+      global.navigation?.addEventListener('navigate',event=>{
+        reload=event.navigationType==='reload';
+        event.signal?.addEventListener('abort',()=>{reload=false},{once:true});
+      });
+      global.navigation?.addEventListener('currententrychange',sync);
+      for(const type of ['hashchange','popstate','pageshow'])global.addEventListener(type,sync);
+      global.addEventListener('pagehide',event=>{
+        if(event.isTrusted&&!reload)visit(1,false);
+        reload=false;
+      });
+      sync();
+    }
     let busy=false;
     async function tick(){
       if(busy||global.document?.hidden)return;
@@ -311,8 +346,7 @@
     return function update(active){
       if(!active||!doc.location){control?.remove();return;}
       const url=new URL(doc.location.href);
-      const own=active&&(url.pathname==='/bazaar.php'||(url.pathname==='/page.php'&&url.searchParams.get('sid')==='bazaar'))&&
-        /^#\/(add|manage)([/?]|$)/i.test(url.hash)&&!url.searchParams.has('userId');
+      const own=ownBazaar(url)&&/^#\/(add|manage)([/?]|$)/i.test(url.hash);
       const anchor=own&&doc.querySelector('#bazaarRoot,[id*="bazaar-root"],[data-testid="bazaar"],.content-wrapper,#mainContainer');
       if(!anchor){control?.remove();return;}
       if(control?.isConnected)return;
@@ -354,11 +388,11 @@
           if(count)group.insertBefore(button('Restore hidden ('+count+')',()=>update({action:'restore'})),message);
           group.insertBefore(button('Refresh my bazaar now',()=>update({action:'manual'})),message);
           message.style.display='block';
-          message.textContent=(input.action==='manual'?'Refresh requested. ':'')+'Refresh sends your player ID to Weaver while SLINK is open. Minimum 10 minutes.';
+          message.textContent=(input.action==='manual'?'Refresh requested. ':'')+'Refresh sends your player ID to Weaver. Auto-refresh also runs when you leave your own bazaar, once per 10 min, and restarts the schedule.';
         }catch(error){message.textContent=error.message||'Weaver settings unavailable.';}
         finally{group.disabled=false;}
       };
       void update({action:'read'});
     }
-  global.SLINK_QOL=Object.freeze({drawWeaver,weaverState,weaverDue,weaverService,watchWeaver,ownBazaarButton,hideMinutes,refreshMinutes,createItemView,inventoryQuantity,decorations,BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
+  global.SLINK_QOL=Object.freeze({drawWeaver,weaverState,weaverDue,weaverService,ownBazaar,weaverVisits,watchWeaver,ownBazaarButton,hideMinutes,refreshMinutes,createItemView,inventoryQuantity,decorations,BLOOD,SPECIAL,finite,blood,compatible,safeUrl,normalize,normalizeWheel,wheelIcon,wheelHotkey,wheelLocations,wheelModules,favoriteKey,addFavorite,move,bonuses,effect,chooseBlood,healPlan,catalog,versionCompare});
 })(globalThis);

@@ -1,3 +1,7 @@
+# AND-37 · Weaver exit refresh · 0.19.229
+
+With Weaver auto-refresh enabled, leaving your own bazaar can refresh it once every ten minutes, even after a recent scheduled refresh. Each accepted exit restarts the passive cooldown. Switching focus does nothing. Owner approved lastExit in existing per-player preferences. Launcher and storage engine unchanged. Verify on PDA, where unloading can interrupt a final save or request. Test a scheduled refresh at minute 0, leave at 2, leave again at 4 and expect only the first exit to send. The ten-minute schedule resumes at 12. Check Off and other sellers too.
+
 # PC-02C · Shared profile placement
 
 Synced the shared controller and refreshed the source manifest. The launcher and PDA storage are unchanged. Profile persistence and account isolation passed offline. Verify live positioning.
